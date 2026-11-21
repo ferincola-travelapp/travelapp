@@ -196,7 +196,7 @@ export default function HomeScreen() {
   const [routePolyline, setRoutePolyline] = useState<any>('');
   const [routeDistance, setRouteDistance] = useState<number>(0);
   const [routeDuration, setRouteDuration] = useState<number>(0);
-  const [activeSearchField, setActiveSearchField] = useState<'origin' | 'destination' | null>(null);
+  const [activeSearchField, setActiveSearchField] = useState<'origin' | 'destination' | 'stop-0' | 'stop-1' | 'stop-2' | null>(null);
   const [activeTariffs, setActiveTariffs] = useState<any[]>([]);
   const [notificationSoundUrl, setNotificationSoundUrl] = useState<string | null>(null);
   const [overlayMessage, setOverlayMessage] = useState<string | null>(null);
@@ -685,6 +685,8 @@ export default function HomeScreen() {
   const [hasReceivedPhotoBonus, setHasReceivedPhotoBonus] = useState(false);
   const [activeSubMode, setActiveSubMode] = useState<'urbana' | 'interurbano' | 'traslados'>('urbana');
   const [intermediateStops, setIntermediateStops] = useState<string[]>([]); // Hasta 3 paradas intermedias
+  const [intermediateStopCoords, setIntermediateStopCoords] = useState<Array<{ latitude: number; longitude: number } | null>>([]);
+  const [stopSuggestions, setStopSuggestions] = useState<Record<number, any[]>>({});
   const [scheduleCity, setScheduleCity] = useState('');
   const [schedulePassengers, setSchedulePassengers] = useState('1');
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -722,6 +724,7 @@ export default function HomeScreen() {
   const handleAddStop = () => {
     if (intermediateStops.length < 3) {
       setIntermediateStops([...intermediateStops, '']);
+      setIntermediateStopCoords([...intermediateStopCoords, null]);
     } else {
       Alert.alert('Límite alcanzado', 'Podés agregar un máximo de 3 paradas intermedias.');
     }
@@ -731,12 +734,52 @@ export default function HomeScreen() {
     const updated = [...intermediateStops];
     updated.splice(index, 1);
     setIntermediateStops(updated);
+
+    const updatedCoords = [...intermediateStopCoords];
+    updatedCoords.splice(index, 1);
+    setIntermediateStopCoords(updatedCoords);
+
+    setStopSuggestions(prev => {
+      const next: Record<number, any[]> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        const ki = Number(k);
+        if (ki < index) next[ki] = v;
+        else if (ki > index) next[ki - 1] = v;
+      });
+      return next;
+    });
+    setActiveSearchField(null);
   };
 
   const handleUpdateStop = (index: number, text: string) => {
     const updated = [...intermediateStops];
     updated[index] = text;
     setIntermediateStops(updated);
+
+    const updatedCoords = [...intermediateStopCoords];
+    updatedCoords[index] = null;
+    setIntermediateStopCoords(updatedCoords);
+
+    if (placeAutocompleteTimerRef.current) {
+      clearTimeout(placeAutocompleteTimerRef.current);
+    }
+    if (!text || text.length < 3) {
+      setStopSuggestions(prev => ({ ...prev, [index]: [] }));
+      return;
+    }
+    placeAutocompleteTimerRef.current = setTimeout(async () => {
+      try {
+        const url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(text)}&key=${GOOGLE_MAPS_KEY}&language=es&components=country:ar`;
+        const res = await fetch(url);
+        const data = await res.json();
+        setStopSuggestions(prev => ({
+          ...prev,
+          [index]: Array.isArray(data.predictions) ? data.predictions : [],
+        }));
+      } catch {
+        setStopSuggestions(prev => ({ ...prev, [index]: [] }));
+      }
+    }, 350);
   };
 
 
@@ -1590,17 +1633,39 @@ export default function HomeScreen() {
     }, 350);
   };
 
-  const handleSelectSuggestion = async (suggestion: any, field: 'origin' | 'destination') => {
+  const handleSelectSuggestion = async (
+    suggestion: any,
+    field: 'origin' | 'destination' | 'stop-0' | 'stop-1' | 'stop-2'
+  ) => {
     const { place_id, description } = suggestion;
-    
+    const isStopField = field.startsWith('stop-');
+    const stopIdx = isStopField ? Number(field.split('-')[1]) : -1;
+
     if (field === 'origin') {
       setOrigin(description);
       setOriginSuggestions([]);
-    } else {
+    } else if (field === 'destination') {
       setDestination(description);
       setDestSuggestions([]);
+    } else if (isStopField && stopIdx >= 0) {
+      const nextStops = [...intermediateStops];
+      nextStops[stopIdx] = description;
+      setIntermediateStops(nextStops);
+      setStopSuggestions(prev => ({ ...prev, [stopIdx]: [] }));
     }
     setActiveSearchField(null);
+
+    const assignCoords = (coords: { latitude: number; longitude: number }) => {
+      if (field === 'origin') setOriginCoords(coords);
+      else if (field === 'destination') setDestinationCoords(coords);
+      else if (isStopField && stopIdx >= 0) {
+        setIntermediateStopCoords(prev => {
+          const next = [...prev];
+          next[stopIdx] = coords;
+          return next;
+        });
+      }
+    };
 
     // 1. Prioridad: Google Place Details usando place_id (funciona 100% con la API key de Google)
     if (place_id && !place_id.startsWith('mock-')) {
@@ -1610,9 +1675,7 @@ export default function HomeScreen() {
         const detailsData = await detailsRes.json();
         if (detailsData.result?.geometry?.location) {
           const loc = detailsData.result.geometry.location;
-          const coords = { latitude: loc.lat, longitude: loc.lng };
-          if (field === 'origin') setOriginCoords(coords);
-          else setDestinationCoords(coords);
+          assignCoords({ latitude: loc.lat, longitude: loc.lng });
           return;
         }
       } catch (dErr) {
@@ -1627,9 +1690,7 @@ export default function HomeScreen() {
       const geoData = await geoRes.json();
       if (geoData.results && geoData.results.length > 0) {
         const loc = geoData.results[0].geometry.location;
-        const coords = { latitude: loc.lat, longitude: loc.lng };
-        if (field === 'origin') setOriginCoords(coords);
-        else setDestinationCoords(coords);
+        assignCoords({ latitude: loc.lat, longitude: loc.lng });
         return;
       }
     } catch (gErr) {
@@ -1643,9 +1704,7 @@ export default function HomeScreen() {
       const osmRes = await fetch(osmUrl, { headers: { 'User-Agent': 'TravelAppClient/1.0' } });
       const osmData = await osmRes.json();
       if (Array.isArray(osmData) && osmData.length > 0) {
-        const coords = { latitude: parseFloat(osmData[0].lat), longitude: parseFloat(osmData[0].lon) };
-        if (field === 'origin') setOriginCoords(coords);
-        else setDestinationCoords(coords);
+        assignCoords({ latitude: parseFloat(osmData[0].lat), longitude: parseFloat(osmData[0].lon) });
         return;
       }
     } catch (osmErr) {
@@ -1723,8 +1782,32 @@ export default function HomeScreen() {
       if (dCoords) setDestinationCoords(dCoords);
     }
 
+    // Resolver paradas intermedias con coordenadas
+    const resolvedStops: Array<{ latitude: number; longitude: number } | null> = [...intermediateStopCoords];
+    let stopsUpdated = false;
+    for (let i = 0; i < intermediateStops.length; i++) {
+      const txt = (intermediateStops[i] || '').trim();
+      if (!txt) {
+        if (resolvedStops[i] !== null) {
+          resolvedStops[i] = null;
+          stopsUpdated = true;
+        }
+        continue;
+      }
+      if (!resolvedStops[i]) {
+        const sCoords = await resolveAddressCoordinates(txt);
+        if (sCoords) {
+          resolvedStops[i] = sCoords;
+          stopsUpdated = true;
+        }
+      }
+    }
+    if (stopsUpdated) {
+      setIntermediateStopCoords(resolvedStops);
+    }
+
     if (oCoords && dCoords) {
-      await fetchRouteDetailsWithCoords(oCoords, dCoords);
+      await fetchRouteDetailsWithCoords(oCoords, dCoords, resolvedStops);
       return true;
     }
 
@@ -1741,27 +1824,45 @@ export default function HomeScreen() {
 
   useEffect(() => {
     if (originCoords && destinationCoords) {
-      fetchRouteDetailsWithCoords(originCoords, destinationCoords);
+      fetchRouteDetailsWithCoords(originCoords, destinationCoords, intermediateStopCoords);
     }
-  }, [originCoords, destinationCoords]);
+  }, [originCoords, destinationCoords, intermediateStopCoords]);
 
-  const fetchRouteDetailsWithCoords = async (oCoords: any, dCoords: any) => {
+  const fetchRouteDetailsWithCoords = async (
+    oCoords: any,
+    dCoords: any,
+    stopCoordsOverride?: Array<{ latitude: number; longitude: number } | null>
+  ) => {
     const lat1 = oCoords.latitude ?? oCoords.lat;
     const lon1 = oCoords.longitude ?? oCoords.lng;
     const lat2 = dCoords.latitude ?? dCoords.lat;
     const lon2 = dCoords.longitude ?? dCoords.lng;
 
-    // 1. Google Directions API con Tránsito en Tiempo Real
+    const validWaypoints = (stopCoordsOverride ?? intermediateStopCoords).filter(
+      (pt): pt is { latitude: number; longitude: number } =>
+        Boolean(pt && typeof pt.latitude === 'number' && typeof pt.longitude === 'number')
+    );
+
+    // 1. Google Directions API con Tránsito en Tiempo Real + Paradas Intermedias (Waypoints)
     try {
-      const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${lat1},${lon1}&destination=${lat2},${lon2}&departure_time=now&traffic_model=best_guess&language=es&key=${GOOGLE_MAPS_KEY}`;
+      const waypointsParam =
+        validWaypoints.length > 0
+          ? `&waypoints=${encodeURIComponent(validWaypoints.map(p => `${p.latitude},${p.longitude}`).join('|'))}`
+          : '';
+      const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${lat1},${lon1}&destination=${lat2},${lon2}${waypointsParam}&departure_time=now&traffic_model=best_guess&language=es&key=${GOOGLE_MAPS_KEY}`;
       const res = await fetch(url);
       const data = await res.json();
       if (data.routes && data.routes.length > 0) {
         const route = data.routes[0];
-        const leg = route.legs[0];
-        const durationSec = leg.duration_in_traffic?.value || leg.duration.value;
-        setRouteDistance(Math.round((leg.distance.value / 1000) * 10) / 10);
-        setRouteDuration(Math.round(durationSec / 60));
+        const legs = Array.isArray(route.legs) ? route.legs : [];
+        let totalMeters = 0;
+        let totalSec = 0;
+        for (const leg of legs) {
+          totalMeters += Number(leg.distance?.value || 0);
+          totalSec += Number(leg.duration_in_traffic?.value || leg.duration?.value || 0);
+        }
+        setRouteDistance(Math.round((totalMeters / 1000) * 10) / 10);
+        setRouteDuration(Math.max(1, Math.round(totalSec / 60)));
         setRoutePolyline(route.overview_polyline.points);
         return;
       }
@@ -1769,9 +1870,14 @@ export default function HomeScreen() {
       console.warn("Google Directions API failed:", e);
     }
 
-    // 2. Fallback: OSRM (Open Source Routing Machine) - Rutas de calles reales garantizadas
+    // 2. Fallback: OSRM (Open Source Routing Machine) - Soporta múltiples paradas
     try {
-      const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${lon1},${lat1};${lon2},${lat2}?overview=full&geometries=polyline`;
+      const osrmPoints = [
+        `${lon1},${lat1}`,
+        ...validWaypoints.map(p => `${p.longitude},${p.latitude}`),
+        `${lon2},${lat2}`,
+      ].join(';');
+      const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${osrmPoints}?overview=full&geometries=polyline`;
       const osrmRes = await fetch(osrmUrl, { headers: { 'User-Agent': 'TravelAppClient/1.0' } });
       const osrmData = await osrmRes.json();
       if (osrmData.routes && osrmData.routes.length > 0) {
@@ -1787,12 +1893,22 @@ export default function HomeScreen() {
       console.warn("OSRM fallback routing failed:", osrmErr);
     }
 
-    // 3. Fallback en línea recta geodésica si no hay conexión a APIs de ruta
-    const dist = Math.sqrt(Math.pow(lat2 - lat1, 2) + Math.pow(lon2 - lon1, 2)) * 111.32;
+    // 3. Fallback en línea recta geodésica sumando cada tramo
+    const allPts = [
+      { latitude: lat1, longitude: lon1 },
+      ...validWaypoints,
+      { latitude: lat2, longitude: lon2 },
+    ];
+    let dist = 0;
+    for (let i = 0; i < allPts.length - 1; i++) {
+      const a = allPts[i];
+      const b = allPts[i + 1];
+      dist += Math.sqrt(Math.pow(b.latitude - a.latitude, 2) + Math.pow(b.longitude - a.longitude, 2)) * 111.32;
+    }
     const finalDist = dist > 0.5 ? Math.round(dist * 10) / 10 : 3.0;
     setRouteDistance(finalDist);
     setRouteDuration(Math.round(finalDist * 2.5));
-    setRoutePolyline([{ latitude: lat1, longitude: lon1 }, { latitude: lat2, longitude: lon2 }]);
+    setRoutePolyline(allPts);
   };
 
   const fetchRouteDetails = async () => {
@@ -1834,6 +1950,11 @@ export default function HomeScreen() {
       const cat = activeSubMode === 'traslados' ? 'TRANSFER' : activeSubMode === 'interurbano' ? 'ARC' : 'MU';
       const isTripScheduled = isScheduled || Boolean(scheduleDate && scheduleTime);
 
+      const validStops = intermediateStops.map(s => s.trim()).filter(Boolean);
+      const validStopCoords = intermediateStopCoords
+        .filter((pt): pt is { latitude: number; longitude: number } => Boolean(pt))
+        .map(pt => ({ lat: pt.latitude, lng: pt.longitude, latitude: pt.latitude, longitude: pt.longitude }));
+
       const tripData: any = {
         passengerId: user.uid,
         passengerName: firstName,
@@ -1842,6 +1963,8 @@ export default function HomeScreen() {
         passengerPhone: userPhone || '',
         origin,
         destination,
+        stops: validStops,
+        stopCoords: validStopCoords,
         originCoords: originCoords ? { 
           lat: originCoords.latitude ?? originCoords.lat, 
           lng: originCoords.longitude ?? originCoords.lng,
@@ -2392,12 +2515,14 @@ export default function HomeScreen() {
 
     const distance = routeDistance > 0 ? routeDistance : 1;
     const duration = routeDuration > 0 ? routeDuration : Math.round(distance * 2);
+    const validStopsCount = intermediateStops.filter(s => s.trim().length > 0).length;
 
     if (!matchedTariff) {
       // Fallback si la base de datos no tiene tarifarios creados aún
       const baseFare = targetNorm.includes('prem') ? 600 : targetNorm.includes('tax') ? 450 : 400;
       const pricePerKm = targetNorm.includes('prem') ? 550 : targetNorm.includes('tax') ? 450 : 350;
-      return Math.round(baseFare + pricePerKm * distance);
+      const fallbackStopPrice = 300;
+      return Math.round(baseFare + pricePerKm * distance + validStopsCount * fallbackStopPrice);
     }
 
     // 3. Usar valores del tarifario real configurado en el Dashboard
@@ -2405,8 +2530,13 @@ export default function HomeScreen() {
     const pricePerKm = Number(matchedTariff.pricePerKm || 0);
     const travelMinutePrice = Number(matchedTariff.travelMinutePrice || 0);
     const minimumFare = Number(matchedTariff.minimumFare || 0);
+    const additionalStopPrice = Number(matchedTariff.additionalStopPrice || 0);
 
-    const calculatedFare = baseFare + (pricePerKm * distance) + (travelMinutePrice * duration);
+    const calculatedFare =
+      baseFare +
+      pricePerKm * distance +
+      travelMinutePrice * duration +
+      validStopsCount * additionalStopPrice;
     let base = Math.max(minimumFare, Math.round(calculatedFare));
 
     // Aplicar recargo de tarifa especial (días y horarios / nocturno) si está configurado
@@ -2885,7 +3015,13 @@ export default function HomeScreen() {
             <View style={styles.vectorMapHeaderBadgeLight}>
               <Ionicons name="navigate-circle" size={20} color={Colors.accent} />
               <Text style={styles.vectorMapBadgeTextLight} numberOfLines={1}>
-                {origin ? `${origin.split(',')[0]} ➔ ${destination ? destination.split(',')[0] : 'Destino'}` : 'Ruta Calculada'}
+                {origin
+                  ? `${origin.split(',')[0]}${
+                      intermediateStops.filter(s => s.trim()).length > 0
+                        ? ` ➔ ${intermediateStops.filter(s => s.trim()).length} parada(s)`
+                        : ''
+                    } ➔ ${destination ? destination.split(',')[0] : 'Destino'}`
+                  : 'Ruta Calculada'}
               </Text>
             </View>
           </View>
@@ -2893,7 +3029,15 @@ export default function HomeScreen() {
           {/* 38% Inferior: Tarifas y Selección (Estilo Canva) */}
           <View style={[styles.bottomHalfContainer, { paddingBottom: insets.bottom }]}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.bottomHalfScrollContent}>
-              <Text style={styles.canvaPricingTitle}>Tarifa aproximada</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <Text style={styles.canvaPricingTitle}>Tarifa aproximada</Text>
+                <Text style={{ fontSize: 11, fontFamily: Fonts.bold, color: Colors.textSecondary }}>
+                  {routeDistance > 0 ? `${routeDistance} km · ${routeDuration} min` : 'Calculando ruta...'}
+                  {intermediateStops.filter(s => s.trim()).length > 0
+                    ? ` · ${intermediateStops.filter(s => s.trim()).length} parada(s)`
+                    : ''}
+                </Text>
+              </View>
               
               <View style={{ gap: 10 }}>
                 {availableCategories.length > 0 ? (
@@ -3210,11 +3354,28 @@ export default function HomeScreen() {
                             placeholderTextColor="#A0AEC0"
                             value={stopText}
                             onChangeText={(val) => handleUpdateStop(idx, val)}
+                            onFocus={() => setActiveSearchField(`stop-${idx}` as any)}
                           />
                           <TouchableOpacity onPress={() => handleRemoveStop(idx)}>
                             <Ionicons name="close-circle" size={18} color={Colors.danger} />
                           </TouchableOpacity>
                         </View>
+                        {activeSearchField === `stop-${idx}` && (stopSuggestions[idx]?.length || 0) > 0 && (
+                          <View style={styles.suggestionsContainer}>
+                            {stopSuggestions[idx].map((item: any) => (
+                              <TouchableOpacity
+                                key={item.place_id}
+                                style={styles.suggestionItem}
+                                onPress={() => handleSelectSuggestion(item, `stop-${idx}` as any)}
+                              >
+                                <Ionicons name="location-outline" size={16} color={Colors.textMuted} style={{ marginRight: 6 }} />
+                                <Text style={styles.suggestionText} numberOfLines={1}>
+                                  {item.description}
+                                </Text>
+                              </TouchableOpacity>
+                            ))}
+                          </View>
+                        )}
                       </View>
                     ))}
 

@@ -8,12 +8,14 @@ import {
   Linking,
   Image,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { auth } from '../lib/firebase';
 import { subscribeToRealFleet, DriverItem } from '../lib/supervisorService';
 import { FleetMapView, FleetVehicle } from '../components/FleetMapView';
 
 export default function FleetMapScreen({ route, navigation }: any) {
+  const insets = useSafeAreaInsets();
   const initialSelectedId = route.params?.driverId || null;
   const [fleet, setFleet] = useState<FleetVehicle[]>([]);
   const [rawDrivers, setRawDrivers] = useState<DriverItem[]>([]);
@@ -86,7 +88,7 @@ export default function FleetMapScreen({ route, navigation }: any) {
   return (
     <View style={styles.container}>
       {/* Top Header Bar */}
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
@@ -175,7 +177,7 @@ export default function FleetMapScreen({ route, navigation }: any) {
 
       {/* Floating Selected Driver Card */}
       {selectedDriver && (
-        <View style={styles.driverCard}>
+        <View style={[styles.driverCard, { bottom: Math.max(insets.bottom + 14, 24) }]}>
           <View style={styles.driverCardHeader}>
             {selectedDriver.vehiclePhotoUrl ? (
               <Image
@@ -264,7 +266,7 @@ export default function FleetMapScreen({ route, navigation }: any) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F8FAFC',
   },
   header: {
     flexDirection: 'row',
@@ -273,15 +275,15 @@ const styles = StyleSheet.create({
     paddingTop: 48,
     paddingHorizontal: 16,
     paddingBottom: 14,
-    backgroundColor: '#1E293B',
+    backgroundColor: '#0A2A5B',
     borderBottomWidth: 1,
-    borderBottomColor: '#334155',
+    borderBottomColor: '#071D3F',
   },
   backBtn: {
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: '#0F172A',
+    backgroundColor: 'rgba(255,255,255,0.14)',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -307,7 +309,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#10B981',
   },
   headerSub: {
-    color: '#94A3B8',
+    color: '#CBD5E1',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -315,15 +317,15 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: '#0F172A',
+    backgroundColor: 'rgba(255,255,255,0.14)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   filterBar: {
-    backgroundColor: '#1E293B',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#334155',
+    borderBottomColor: '#E2E8F0',
   },
   filterScroll: {
     paddingHorizontal: 16,
@@ -333,21 +335,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 20,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
   },
   filterChipActive: {
-    backgroundColor: '#38BDF8',
-    borderColor: '#38BDF8',
+    backgroundColor: '#0284C7',
+    borderColor: '#0284C7',
   },
   filterText: {
-    color: '#94A3B8',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '700',
   },
   filterTextActive: {
-    color: '#0F172A',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   mapContainer: {
@@ -358,14 +360,14 @@ const styles = StyleSheet.create({
     bottom: 24,
     left: 16,
     right: 16,
-    backgroundColor: '#1E293B',
-    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
     padding: 16,
     borderWidth: 1.5,
-    borderColor: '#38BDF8',
-    shadowColor: '#000',
+    borderColor: '#BAE6FD',
+    shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.45,
+    shadowOpacity: 0.16,
     shadowRadius: 16,
     elevation: 10,
   },
@@ -377,17 +379,17 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 14,
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    backgroundColor: '#E0F2FE',
     justifyContent: 'center',
     alignItems: 'center',
   },
   driverName: {
-    color: '#FFFFFF',
+    color: '#0A2A5B',
     fontSize: 15,
     fontWeight: '800',
   },
   driverVehicle: {
-    color: '#94A3B8',
+    color: '#64748B',
     fontSize: 12,
     marginTop: 2,
   },
@@ -397,10 +399,12 @@ const styles = StyleSheet.create({
   cardMetricsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     padding: 10,
     marginVertical: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   metricItem: {
     flex: 1,
@@ -408,15 +412,15 @@ const styles = StyleSheet.create({
   },
   metricDivider: {
     width: 1,
-    backgroundColor: '#334155',
+    backgroundColor: '#E2E8F0',
   },
   metricLabel: {
-    color: '#64748B',
+    color: '#94A3B8',
     fontSize: 9,
     fontWeight: '800',
   },
   metricValue: {
-    color: '#F8FAFC',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
     marginTop: 2,
@@ -437,7 +441,7 @@ const styles = StyleSheet.create({
   },
   btnDetail: {
     flex: 1.2,
-    backgroundColor: '#38BDF8',
+    backgroundColor: '#0284C7',
     borderRadius: 12,
     paddingVertical: 11,
     flexDirection: 'row',
@@ -455,22 +459,22 @@ const styles = StyleSheet.create({
     top: 16,
     left: 16,
     right: 16,
-    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
     borderRadius: 14,
     padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderColor: '#38BDF8',
-    shadowColor: '#000',
+    borderColor: '#BAE6FD',
+    shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.12,
     shadowRadius: 6,
   },
   emptyFleetText: {
     flex: 1,
-    color: '#E2E8F0',
+    color: '#0A2A5B',
     fontSize: 11,
     lineHeight: 16,
     fontWeight: '600',

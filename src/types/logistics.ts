@@ -64,6 +64,7 @@ export interface MUTariff {
   waitMinutePrice: number;      // Minuto de Espera
   courtesyTimeMinutes: number;  // Tiempo de Cortesía en espera
   travelMinutePrice: number;    // Minuto en Viaje
+  additionalStopPrice?: number; // Precio fijo adicional por cada parada intermedia ($)
   penalties?: TariffPenalties;  // Políticas de penalidades pasajero y chofer
   iva: number;                  // IVA % sobre comisión de plataforma (ej: 21)
   iibb: number;                 // IIBB % sobre comisión de plataforma (ej: 3.5)

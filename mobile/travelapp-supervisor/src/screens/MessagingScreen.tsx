@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { collection, query, doc, updateDoc, deleteDoc, addDoc, serverTimestamp, onSnapshot, where } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
@@ -14,6 +15,7 @@ interface AnnouncementItem {
 }
 
 export default function MessagingScreen({ route, navigation }: any) {
+  const insets = useSafeAreaInsets();
   const [broadcastText, setBroadcastText] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -160,11 +162,17 @@ export default function MessagingScreen({ route, navigation }: any) {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[
+        styles.content,
+        { paddingTop: Math.max(insets.top + 8, 24), paddingBottom: Math.max(insets.bottom + 24, 32) },
+      ]}
+    >
       {/* Top Navigation */}
       <View style={styles.navBar}>
         <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
+          <Ionicons name="arrow-back" size={20} color="#0A2A5B" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Centro de Mensajería & Avisos</Text>
       </View>
@@ -260,42 +268,62 @@ export default function MessagingScreen({ route, navigation }: any) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0F172A' },
+  container: { flex: 1, backgroundColor: '#F8FAFC' },
   content: { padding: 16 },
   navBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 8,
-    paddingTop: 8,
+    marginBottom: 6,
   },
   backBtn: {
-    padding: 6,
-    borderRadius: 10,
-    backgroundColor: '#1E293B',
+    padding: 8,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
-  headerTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
-  headerSub: { color: '#94A3B8', fontSize: 12, marginBottom: 16, marginTop: 4 },
-  card: { backgroundColor: '#1E293B', borderRadius: 18, padding: 16, borderWidth: 1, borderColor: '#334155', marginBottom: 24 },
+  headerTitle: { color: '#0A2A5B', fontSize: 19, fontWeight: '900' },
+  headerSub: { color: '#64748B', fontSize: 12, marginBottom: 16, marginTop: 2 },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 24,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
-  cardTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  textArea: { backgroundColor: '#0F172A', borderRadius: 12, padding: 12, color: '#FFFFFF', fontSize: 13, minHeight: 90, textAlignVertical: 'top', borderWidth: 1, borderColor: '#334155', marginBottom: 14 },
-  sendBtn: { backgroundColor: '#A855F7', borderRadius: 12, paddingVertical: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  cardTitle: { color: '#0F172A', fontSize: 14, fontWeight: '800' },
+  textArea: { backgroundColor: '#F8FAFC', borderRadius: 12, padding: 12, color: '#0F172A', fontSize: 13, minHeight: 90, textAlignVertical: 'top', borderWidth: 1, borderColor: '#E2E8F0', marginBottom: 14 },
+  sendBtn: { backgroundColor: '#9333EA', borderRadius: 14, paddingVertical: 13, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
   sendBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
-  sectionTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginBottom: 12 },
+  sectionTitle: { color: '#0F172A', fontSize: 15, fontWeight: '800', marginBottom: 12 },
   emptyCard: {
-    backgroundColor: '#1E293B',
-    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
     padding: 24,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', marginTop: 8 },
-  emptySub: { color: '#94A3B8', fontSize: 12, textAlign: 'center', marginTop: 4, lineHeight: 18 },
-  historyCard: { backgroundColor: '#1E293B', borderRadius: 14, padding: 14, borderWidth: 1, borderColor: '#334155', marginBottom: 10 },
-  historyDate: { color: '#94A3B8', fontSize: 10, fontWeight: '700', marginBottom: 4 },
-  historyText: { color: '#E2E8F0', fontSize: 12, marginBottom: 6, lineHeight: 18 },
-  historyBadge: { color: '#10B981', fontSize: 10, fontWeight: '800' },
+  emptyTitle: { color: '#0F172A', fontSize: 14, fontWeight: '800', marginTop: 8 },
+  emptySub: { color: '#64748B', fontSize: 12, textAlign: 'center', marginTop: 4, lineHeight: 18 },
+  historyCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 10,
+  },
+  historyDate: { color: '#64748B', fontSize: 10, fontWeight: '700', marginBottom: 4 },
+  historyText: { color: '#0F172A', fontSize: 13, marginBottom: 6, lineHeight: 18 },
+  historyBadge: { color: '#059669', fontSize: 10, fontWeight: '800' },
 });

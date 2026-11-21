@@ -889,11 +889,12 @@ export default function DashboardScreen() {
               ? [{ id: auth.currentUser?.uid || 'me', name: 'Tu Vehículo Online', location: currentLocation, heading: 0 }]
               : []
           }
+          reportBtnTop={(insets.top > 0 ? insets.top + 8 : 40) + (activeTrip ? 142 : 66)}
         />
       )}
 
       {/* Visor de recaudación del día en la parte superior */}
-      <View style={[styles.topBar, { top: insets.top > 0 ? insets.top + 8 : 40 }]}>
+      <View style={[styles.topBar, { top: insets.top > 0 ? insets.top + 8 : 40, zIndex: 30 }]}>
         <TouchableOpacity style={styles.menuButton} onPress={() => setMenuVisible(true)}>
           <Ionicons name="menu" size={28} color={Colors.primary} />
         </TouchableOpacity>
@@ -949,7 +950,7 @@ export default function DashboardScreen() {
       )}
 
       {/* Panel Inferior Flotante */}
-      <View style={styles.bottomCard}>
+      <View style={[styles.bottomCard, { bottom: Math.max(insets.bottom + 14, 24), zIndex: 25 }]}>
         {/* Switch de Online / Offline */}
         <View style={[styles.onlineRow, isOnline && styles.onlineRowActive]}>
           <Animated.View style={[styles.onlineIndicator, { transform: [{ scale: pulseAnim }], backgroundColor: isOnline ? Colors.online : Colors.offline }]} />
@@ -1009,9 +1010,9 @@ export default function DashboardScreen() {
           </TouchableOpacity>
         )}
 
-        {/* Botón de Pánico SOS (Mantener 2s para no disparar accidentalmente) */}
-        {isOnline && panicConfig.enabled && (
-          <View style={{ marginTop: 10 }}>
+        {/* Botón de Pánico SOS (Siempre visible en pantalla principal · Mantener para no disparar por accidente) */}
+        {panicConfig.enabled !== false && (
+          <View style={{ marginTop: 6 }}>
             <PanicSosButton
               holdSeconds={panicConfig.holdSeconds}
               activeTrip={activeTrip}
@@ -1088,7 +1089,7 @@ export default function DashboardScreen() {
         }}
       >
         <View style={styles.taximeterOverlay}>
-          <View style={styles.taximeterSheet}>
+          <View style={[styles.taximeterSheet, { paddingBottom: Math.max(insets.bottom + 20, 28) }]}>
             {/* Pull Bar */}
             <View style={styles.sheetHandle} />
 

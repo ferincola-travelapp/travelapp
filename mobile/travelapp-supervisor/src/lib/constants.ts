@@ -1,18 +1,19 @@
 export const Colors = {
-  primary: '#0F172A',      // Midnight Slate
-  primaryDark: '#020617',
-  accent: '#38BDF8',       // Sky Blue Accent
+  primary: '#0A2A5B',      // Corporate TravelApp Navy
+  primaryDark: '#071D3F',
+  accent: '#0284C7',       // Friendly Sky Blue Accent
+  orange: '#FF5A19',       // TravelCab Orange Accent
   success: '#10B981',
   danger: '#EF4444',
   warning: '#F59E0B',
   white: '#FFFFFF',
-  background: '#0F172A',
-  card: '#1E293B',
-  border: '#334155',
+  background: '#F8FAFC',   // Soft Light Slate Surface
+  card: '#FFFFFF',         // Elevated White Card
+  border: '#E2E8F0',       // Soft Hairline Border
   textDark: '#0F172A',
-  textPrimary: '#F8FAFC',
-  textSecondary: '#94A3B8',
-  textMuted: '#64748B',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#94A3B8',
 };
 
 export const GOOGLE_MAPS_KEY =

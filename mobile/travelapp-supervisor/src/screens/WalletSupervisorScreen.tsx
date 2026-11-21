@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, TextInput } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { collection, query, where, doc, getDoc, setDoc, addDoc, serverTimestamp, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
@@ -14,6 +15,7 @@ interface PayoutItem {
 }
 
 export default function WalletSupervisorScreen({ route, navigation }: any) {
+  const insets = useSafeAreaInsets();
   const [metrics, setMetrics] = useState<FleetMetrics>(
     route.params?.metrics || {
       totalRecruited: 0,
@@ -150,11 +152,17 @@ export default function WalletSupervisorScreen({ route, navigation }: any) {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[
+        styles.content,
+        { paddingTop: Math.max(insets.top + 8, 24), paddingBottom: Math.max(insets.bottom + 24, 32) },
+      ]}
+    >
       {/* Top Navigation */}
       <View style={styles.navBar}>
         <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
+          <Ionicons name="arrow-back" size={20} color="#0A2A5B" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Liquidación de Haberes</Text>
       </View>
@@ -173,18 +181,18 @@ export default function WalletSupervisorScreen({ route, navigation }: any) {
 
         <TextInput
           style={{
-            backgroundColor: '#0F172A',
+            backgroundColor: '#F8FAFC',
             borderRadius: 12,
             borderWidth: 1,
-            borderColor: '#334155',
+            borderColor: '#E2E8F0',
             paddingHorizontal: 14,
-            paddingVertical: 10,
-            color: '#FFFFFF',
+            paddingVertical: 11,
+            color: '#0F172A',
             fontSize: 13,
             marginBottom: 14,
           }}
           placeholder="Ingresá tu CBU, CVU o Alias bancario..."
-          placeholderTextColor="#64748B"
+          placeholderTextColor="#94A3B8"
           value={cbuAlias}
           onChangeText={setCbuAlias}
           autoCapitalize="none"
@@ -194,7 +202,7 @@ export default function WalletSupervisorScreen({ route, navigation }: any) {
           disabled={submitting}
           style={[
             styles.payoutBtn,
-            { backgroundColor: availableCommission > 0 ? '#10B981' : '#334155' },
+            { backgroundColor: availableCommission > 0 ? '#10B981' : '#94A3B8' },
           ]}
           onPress={handleRequestPayout}
           activeOpacity={0.85}
@@ -261,33 +269,39 @@ export default function WalletSupervisorScreen({ route, navigation }: any) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0F172A' },
+  container: { flex: 1, backgroundColor: '#F8FAFC' },
   content: { padding: 16 },
   navBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 8,
-    paddingTop: 8,
+    marginBottom: 6,
   },
   backBtn: {
-    padding: 6,
-    borderRadius: 10,
-    backgroundColor: '#1E293B',
+    padding: 8,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
-  headerTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
-  headerSub: { color: '#94A3B8', fontSize: 12, marginBottom: 16, marginTop: 4 },
+  headerTitle: { color: '#0A2A5B', fontSize: 19, fontWeight: '900' },
+  headerSub: { color: '#64748B', fontSize: 12, marginBottom: 16, marginTop: 2 },
   card: {
-    backgroundColor: '#1E293B',
+    backgroundColor: '#FFFFFF',
     borderRadius: 20,
     padding: 20,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     marginBottom: 24,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  cardLabel: { color: '#94A3B8', fontSize: 10, fontWeight: '800' },
-  cardAmount: { color: '#10B981', fontSize: 32, fontWeight: '900', marginVertical: 6 },
-  cardSub: { color: '#CBD5E1', fontSize: 11, marginBottom: 16 },
+  cardLabel: { color: '#64748B', fontSize: 10, fontWeight: '800' },
+  cardAmount: { color: '#059669', fontSize: 32, fontWeight: '900', marginVertical: 6 },
+  cardSub: { color: '#475569', fontSize: 11, marginBottom: 16 },
   payoutBtn: {
     borderRadius: 14,
     paddingVertical: 14,
@@ -297,31 +311,31 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   payoutBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
-  sectionTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginBottom: 12 },
+  sectionTitle: { color: '#0F172A', fontSize: 15, fontWeight: '800', marginBottom: 12 },
   emptyCard: {
-    backgroundColor: '#1E293B',
-    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
     padding: 24,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', marginTop: 8 },
-  emptySub: { color: '#94A3B8', fontSize: 12, textAlign: 'center', marginTop: 4, lineHeight: 18 },
+  emptyTitle: { color: '#0F172A', fontSize: 14, fontWeight: '800', marginTop: 8 },
+  emptySub: { color: '#64748B', fontSize: 12, textAlign: 'center', marginTop: 4, lineHeight: 18 },
   historyCard: {
-    backgroundColor: '#1E293B',
-    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     marginBottom: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  itemTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  itemId: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
-  itemAmount: { color: '#F1F5F9', fontSize: 15, fontWeight: '900' },
+  itemTitle: { color: '#0F172A', fontSize: 14, fontWeight: '800' },
+  itemId: { color: '#64748B', fontSize: 11, marginTop: 2 },
+  itemAmount: { color: '#0A2A5B', fontSize: 15, fontWeight: '900' },
   itemBadge: { fontSize: 11, fontWeight: '800', marginTop: 2 },
 });

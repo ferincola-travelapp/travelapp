@@ -551,10 +551,11 @@ export default function ActiveTripScreen() {
             : trip?.destinationCoords) || null
         }
         routeCoordinates={liveRouteCoords || (trip?.routePolyline ? decodePolyline(trip.routePolyline) : null)}
+        reportBtnTop={(insets.top > 0 ? insets.top + 10 : 40) + 64}
       />
 
       {/* Header + Botón Pánico SOS compacto */}
-      <View style={[styles.header, { paddingTop: insets.top > 0 ? insets.top + 10 : 40 }]}>
+      <View style={[styles.header, { paddingTop: insets.top > 0 ? insets.top + 10 : 40, zIndex: 30 }]}>
         <View style={[styles.statusDot, { backgroundColor: Colors.success }]} />
         <Text style={[styles.headerTitle, { flex: 1 }]} numberOfLines={1}>
           {currentStep?.label || 'Viaje activo'}
@@ -614,7 +615,8 @@ export default function ActiveTripScreen() {
       )}
 
       {/* Panel inferior */}
-      <View style={styles.panel}>
+      <View style={[styles.panel, { maxHeight: '62%', paddingBottom: Math.max(insets.bottom + 14, 24), zIndex: 25 }]}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
         {/* Pasajero (con foto), Chat y Llamada */}
         <View style={styles.passengerRow}>
           {trip.passengerPhoto || trip.userPhoto ? (
@@ -756,7 +758,7 @@ export default function ActiveTripScreen() {
         {/* Opción para que el conductor cancele antes de iniciar el viaje */}
         {['accepted', 'on_way', 'arrived'].includes(trip.status) && (
           <TouchableOpacity
-            style={{ marginTop: 10, paddingVertical: 10, alignItems: 'center' }}
+            style={{ marginTop: 6, paddingVertical: 10, alignItems: 'center' }}
             onPress={handleDriverCancelTrip}
             disabled={loading}
           >
@@ -765,6 +767,7 @@ export default function ActiveTripScreen() {
             </Text>
           </TouchableOpacity>
         )}
+        </ScrollView>
 
         {/* Modal de Verificación Obligatoria de PIN (4 dígitos numéricos) */}
         <Modal visible={showPinModal} transparent animationType="slide">

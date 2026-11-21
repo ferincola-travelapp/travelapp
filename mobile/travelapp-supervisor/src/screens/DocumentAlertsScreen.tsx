@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, Linking, ActivityIndicator } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { auth } from '../lib/firebase';
 import { subscribeToRealFleet, DriverItem } from '../lib/supervisorService';
@@ -15,6 +16,7 @@ interface RealAlertItem {
 }
 
 export default function DocumentAlertsScreen({ navigation }: any) {
+  const insets = useSafeAreaInsets();
   const [alerts, setAlerts] = useState<RealAlertItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -89,9 +91,9 @@ export default function DocumentAlertsScreen({ navigation }: any) {
   return (
     <View style={styles.container}>
       {/* Top Navigation */}
-      <View style={styles.navBar}>
+      <View style={[styles.navBar, { paddingTop: Math.max(insets.top + 8, 24) }]}>
         <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
+          <Ionicons name="arrow-back" size={20} color="#0A2A5B" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Semáforo de Documentación</Text>
       </View>
@@ -146,7 +148,7 @@ export default function DocumentAlertsScreen({ navigation }: any) {
                 <Text style={styles.expiry}>Fecha de Vencimiento: {item.expiryDate}</Text>
 
                 <TouchableOpacity
-                  style={[styles.notifyBtn, { backgroundColor: isCritical ? '#EF4444' : '#334155' }]}
+                  style={[styles.notifyBtn, { backgroundColor: isCritical ? '#EF4444' : '#0284C7' }]}
                   onPress={() => handleNotify(item)}
                   activeOpacity={0.8}
                 >
@@ -163,35 +165,47 @@ export default function DocumentAlertsScreen({ navigation }: any) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0F172A', padding: 16 },
+  container: { flex: 1, backgroundColor: '#F8FAFC', paddingHorizontal: 16 },
   navBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 8,
-    paddingTop: 8,
+    marginBottom: 6,
   },
   backBtn: {
-    padding: 6,
-    borderRadius: 10,
-    backgroundColor: '#1E293B',
+    padding: 8,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
-  headerTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
-  headerSub: { color: '#94A3B8', fontSize: 12, marginBottom: 16, marginTop: 4 },
-  list: { paddingBottom: 20 },
-  card: { backgroundColor: '#1E293B', borderRadius: 16, padding: 16, marginBottom: 12, borderWidth: 1.5 },
+  headerTitle: { color: '#0A2A5B', fontSize: 19, fontWeight: '900' },
+  headerSub: { color: '#64748B', fontSize: 12, marginBottom: 16, marginTop: 2 },
+  list: { paddingBottom: 32 },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1.5,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   statusIndicator: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   statusTag: { fontSize: 11, fontWeight: '800' },
-  daysText: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
-  driverName: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', marginTop: 4 },
-  docType: { color: '#94A3B8', fontSize: 13, marginTop: 2 },
+  daysText: { color: '#475569', fontSize: 11, fontWeight: '700' },
+  driverName: { color: '#0F172A', fontSize: 16, fontWeight: '800', marginTop: 4 },
+  docType: { color: '#475569', fontSize: 13, marginTop: 2 },
   expiry: { color: '#64748B', fontSize: 11, marginTop: 4, marginBottom: 12 },
-  notifyBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, paddingVertical: 10, borderRadius: 12 },
+  notifyBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, paddingVertical: 11, borderRadius: 12 },
   notifyBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  loadingText: { color: '#94A3B8', fontSize: 13, marginTop: 12 },
+  loadingText: { color: '#64748B', fontSize: 13, marginTop: 12 },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -202,13 +216,13 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: '#ECFDF5',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    borderColor: '#A7F3D0',
   },
-  okTitle: { color: '#10B981', fontSize: 18, fontWeight: '900', marginBottom: 6 },
-  okSub: { color: '#94A3B8', fontSize: 13, textAlign: 'center', lineHeight: 20 },
+  okTitle: { color: '#059669', fontSize: 18, fontWeight: '900', marginBottom: 6 },
+  okSub: { color: '#64748B', fontSize: 13, textAlign: 'center', lineHeight: 20 },
 });

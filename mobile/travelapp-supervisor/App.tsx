@@ -55,7 +55,7 @@ export default function App() {
 
   if (!fontsLoaded && !fontError) {
     return (
-      <View style={[styles.splashContainer, { backgroundColor: '#0F172A' }]}>
+      <View style={[styles.splashContainer, { backgroundColor: '#0A2A5B' }]}>
         <ActivityIndicator size="large" color="#38BDF8" />
       </View>
     );
@@ -93,7 +93,7 @@ export default function App() {
 const styles = StyleSheet.create({
   splashContainer: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0A2A5B',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 60,

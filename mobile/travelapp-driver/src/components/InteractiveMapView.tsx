@@ -12,6 +12,7 @@ interface InteractiveMapViewProps {
   routeCoordinates?: Array<any> | null;
   onlineDrivers?: Array<{ id?: string; name?: string; location?: any; heading?: number }>;
   allowTrafficReport?: boolean;
+  reportBtnTop?: number;
   style?: any;
 }
 
@@ -28,6 +29,7 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
   routeCoordinates,
   onlineDrivers = [],
   allowTrafficReport = true,
+  reportBtnTop,
   style,
 }) => {
   const webViewRef = useRef<WebView>(null);
@@ -452,7 +454,10 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
       {allowTrafficReport && (
         <>
           <TouchableOpacity
-            style={styles.reportTrafficBtn}
+            style={[
+              styles.reportTrafficBtn,
+              reportBtnTop !== undefined ? { top: reportBtnTop } : null,
+            ]}
             onPress={() => setShowReportModal(true)}
             activeOpacity={0.85}
           >
@@ -515,8 +520,9 @@ const styles = StyleSheet.create({
   },
   reportTrafficBtn: {
     position: 'absolute',
-    bottom: 305,
-    right: 12,
+    top: 120,
+    right: 14,
+    zIndex: 25,
     backgroundColor: '#DC2626',
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -524,7 +530,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    elevation: 6,
+    elevation: 7,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.3,

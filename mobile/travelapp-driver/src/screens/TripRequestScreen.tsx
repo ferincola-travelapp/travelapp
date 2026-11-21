@@ -10,7 +10,10 @@ import {
   Vibration,
   Image,
   AppState,
+  ScrollView,
+  Dimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
   doc,
@@ -65,6 +68,7 @@ function formatDistanceVoice(km: number): string {
 }
 
 export default function TripRequestScreen() {
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const { trip } = route.params;
@@ -490,6 +494,7 @@ export default function TripRequestScreen() {
         style={[
           styles.panel,
           {
+            paddingBottom: Math.max(insets.bottom + 14, 22),
             transform: [
               {
                 translateY: slideAnim.interpolate({
@@ -526,6 +531,12 @@ export default function TripRequestScreen() {
             </Text>
           </View>
         </View>
+
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          style={{ maxHeight: Dimensions.get('window').height * 0.62 }}
+          contentContainerStyle={{ gap: 10, paddingBottom: 4 }}
+        >
 
         {/* Distancia y ETA para buscar al pasajero */}
         <View style={styles.etaBadgeBox}>
@@ -618,6 +629,21 @@ export default function TripRequestScreen() {
               </Text>
             </View>
           </View>
+          {Array.isArray(trip.stops) &&
+            trip.stops.filter(Boolean).map((stopAddr: string, idx: number) => (
+              <React.Fragment key={`req-stop-${idx}`}>
+                <View style={styles.routeDash} />
+                <View style={styles.routeRow}>
+                  <View style={[styles.dotGreen, { backgroundColor: '#F59E0B' }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.routeLabel}>Parada intermedia {idx + 1}</Text>
+                    <Text style={styles.routeText} numberOfLines={1}>
+                      {stopAddr}
+                    </Text>
+                  </View>
+                </View>
+              </React.Fragment>
+            ))}
           <View style={styles.routeDash} />
           <View style={styles.routeRow}>
             <View style={styles.dotRed} />
@@ -653,8 +679,9 @@ export default function TripRequestScreen() {
             </View>
           </View>
         </View>
+        </ScrollView>
 
-        {/* Acciones */}
+        {/* Acciones (Siempre visibles al pie del modal) */}
         <View style={styles.actionsRow}>
           <TouchableOpacity style={styles.rejectBtn} onPress={handleReject}>
             <Text style={styles.rejectBtnText}>Rechazar</Text>

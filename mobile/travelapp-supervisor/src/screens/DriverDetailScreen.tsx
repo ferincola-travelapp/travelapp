@@ -11,10 +11,12 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { DriverItem, updateDriverComplianceAndDocs } from '../lib/supervisorService';
 
 export default function DriverDetailScreen({ route, navigation }: any) {
+  const insets = useSafeAreaInsets();
   const initialDriver: DriverItem | null = route.params?.driver || null;
   const [driver, setDriver] = useState<DriverItem | null>(initialDriver);
   const [insuranceExpiry, setInsuranceExpiry] = useState(initialDriver?.insuranceExpiry || '');
@@ -27,7 +29,7 @@ export default function DriverDetailScreen({ route, navigation }: any) {
     return (
       <View style={[styles.container, { justifyContent: 'center', alignItems: 'center', padding: 20 }]}>
         <Ionicons name="alert-circle-outline" size={48} color="#EF4444" />
-        <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '800', marginTop: 12 }}>
+        <Text style={{ color: '#0A2A5B', fontSize: 16, fontWeight: '800', marginTop: 12 }}>
           Conductor no encontrado
         </Text>
         <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
@@ -134,9 +136,15 @@ export default function DriverDetailScreen({ route, navigation }: any) {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[
+        styles.content,
+        { paddingTop: Math.max(insets.top + 10, 24), paddingBottom: Math.max(insets.bottom + 28, 40) },
+      ]}
+    >
       <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-        <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
+        <Ionicons name="arrow-back" size={20} color="#0A2A5B" />
         <Text style={styles.backButtonText}>Volver</Text>
       </TouchableOpacity>
 
@@ -374,20 +382,22 @@ export default function DriverDetailScreen({ route, navigation }: any) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0F172A' },
+  container: { flex: 1, backgroundColor: '#F8FAFC' },
   content: { padding: 20, paddingBottom: 40 },
   profileHeader: { alignItems: 'center', marginBottom: 20 },
   avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1.5,
+    borderColor: '#FDE68A',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 10,
   },
-  name: { color: '#FFFFFF', fontSize: 20, fontWeight: '900' },
-  sub: { color: '#94A3B8', fontSize: 12, marginTop: 2, marginBottom: 8 },
+  name: { color: '#0A2A5B', fontSize: 21, fontWeight: '900' },
+  sub: { color: '#64748B', fontSize: 12, marginTop: 2, marginBottom: 8 },
   statusPill: {
     paddingHorizontal: 12,
     paddingVertical: 4,
@@ -411,7 +421,7 @@ const styles = StyleSheet.create({
   wsBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
   callBtn: {
     flex: 1,
-    backgroundColor: '#3B82F6',
+    backgroundColor: '#0284C7',
     borderRadius: 14,
     paddingVertical: 12,
     flexDirection: 'row',
@@ -422,7 +432,7 @@ const styles = StyleSheet.create({
   callBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
   mapBtn: {
     flex: 1.2,
-    backgroundColor: '#38BDF8',
+    backgroundColor: '#0A2A5B',
     borderRadius: 14,
     paddingVertical: 12,
     flexDirection: 'row',
@@ -430,41 +440,46 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  mapBtnText: { color: '#0F172A', fontWeight: '800', fontSize: 12 },
+  mapBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
   backButton: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 16 },
-  backButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  backButtonText: { color: '#0A2A5B', fontSize: 14, fontWeight: '800' },
   sectionCard: {
-    backgroundColor: '#1E293B',
-    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     marginBottom: 16,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
   },
-  sectionTitle: { color: '#F59E0B', fontSize: 13, fontWeight: '800', marginBottom: 12 },
+  sectionTitle: { color: '#0A2A5B', fontSize: 13, fontWeight: '800', marginBottom: 12 },
   row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#334155',
+    borderBottomColor: '#F1F5F9',
   },
-  rowLabel: { color: '#94A3B8', fontSize: 12 },
-  rowValue: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  inputLabel: { color: '#94A3B8', fontSize: 11, fontWeight: '700', marginBottom: 4, marginTop: 8 },
+  rowLabel: { color: '#64748B', fontSize: 12 },
+  rowValue: { color: '#0F172A', fontSize: 12, fontWeight: '700' },
+  inputLabel: { color: '#475569', fontSize: 11, fontWeight: '700', marginBottom: 4, marginTop: 8 },
   docInput: {
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E2E8F0',
     paddingHorizontal: 12,
     paddingVertical: 9,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
   },
   saveDocsBtn: {
     marginTop: 14,
-    backgroundColor: '#3B82F6',
+    backgroundColor: '#0284C7',
     borderRadius: 12,
     paddingVertical: 12,
     flexDirection: 'row',
