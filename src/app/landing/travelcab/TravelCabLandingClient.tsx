@@ -1,7 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
 import { TravisOmnichannelWidget } from '@/components/shared/TravisOmnichannelWidget';
+import {
+  COMPANY_LEGAL_INFO,
+  getDefaultPrivacyText,
+  getDefaultTermsText,
+} from '@/lib/legal-content';
 import { OtaPromoPushPop } from '@/components/ota/OtaPromoPushPop';
 import dynamic from 'next/dynamic';
 import { collection, onSnapshot, query, where, doc, addDoc, setDoc, updateDoc } from 'firebase/firestore';
@@ -310,8 +316,10 @@ const DEFAULT_CMS_DATA = {
     whatsapp: "https://wa.me/5493812000712"
   },
   sellosLegales: {
-    arcaQrUrl: "https://www.afip.gob.ar/images/f960/DATAWEB.jpg",
-    baseDatosSelloUrl: "https://www.argentina.gob.ar/sites/default/files/aaip-logo-sello.png"
+    arcaQr: "",
+    baseDatosSello: "",
+    arcaQrUrl: "",
+    baseDatosSelloUrl: ""
   },
   faq: {
     title: "Preguntas Frecuentes",
@@ -319,9 +327,9 @@ const DEFAULT_CMS_DATA = {
     items: LANDING_DATA_FALLBACK.faq.items
   },
   legales: {
-    quienesSomos: "### Quiénes Somos en TravelCab\n\nSomos una empresa de movilidad y transporte premium nacida con la misión de conectar a personas con choferes altamente calificados de forma segura, puntual y transparente.\n\nContamos con un soporte local dedicado las 24 horas y soporte inteligente de IA a través de Travis en WhatsApp. Creemos en esquemas justos para nuestros conductores asociados a través de nuestro modelo híbrido de comisión o membresía fija y en premiar la fidelidad de nuestros usuarios con el sistema Rewards.",
-    terminosCondiciones: "### Términos y Condiciones Generales de Uso de TravelCab\n\nBienvenido a TravelCab. Al acceder y utilizar nuestros servicios de transporte y movilidad, usted acepta de manera incondicional estar sujeto a los siguientes términos y condiciones de uso:\n\n1. **Naturaleza del Servicio:** TravelCab es una plataforma de tecnología de movilidad premium que conecta a pasajeros con choferes profesionales locales.\n2. **Uso de la Plataforma:** El usuario se compromete a hacer uso de los traslados y el despachador web únicamente con fines lícitos. Queda terminantemente prohibido cualquier tipo de conducta que atente contra la seguridad del chofer o la flota.\n3. **Tarifas y Estimaciones:** Las tarifas visualizadas en el Despachador Inteligente son estimaciones y pueden ser modificadas por tráfico congestionado, horarios especiales o condiciones climáticas adversas.\n4. **Monitoreo Satelital:** Con fines de seguridad, todos los trayectos son grabados y geolocalizados en tiempo real por nuestra central operativa de seguridad 24/7.",
-    politicasPrivacidad: "### Políticas de Privacidad y Protección de Datos Personales\n\nEn TravelCab estamos plenamente comprometidos con el resguardo, confidencialidad y protección de los datos de nuestros pasajeros y conductores. Al registrarse en la plataforma, usted acepta el tratamiento de su información conforme a lo siguiente:\n\n1. **Recolección de Información:** Al registrarse como pasajero o conductor, almacenamos sus datos personales identificativos (Nombre, Apellido, Email, Teléfono, Ubicación y en el caso de conductores, licencias y habilitaciones oficiales).\n2. **Uso del Perfil y Gamificación:** Los datos provistos por los pasajeros se utilizan para habilitar su cuenta y el programa de fidelización Rewards, otorgando el incentivo inicial de 300 puntos más 150 puntos extra al completar su fotografía de perfil.\n3. **Uso de las Imágenes:** La foto de perfil cargada se almacena únicamente con fines de verificación de identidad del pasajero para asegurar traslados tranquilos para toda la flota.\n4. **No divulgación:** TravelCab garantiza que en ningún caso comercializará o transferirá sus datos de carácter personal a terceras empresas sin su expreso consentimiento escrito previo."
+    quienesSomos: "### Quiénes Somos en TravelCab\n\nSomos una unidad de negocios de movilidad y transporte premium operada por TravelApp S.A.S. (CUIT 30-71922034-3), nacida con la misión de conectar a personas con choferes altamente calificados de forma segura, puntual y transparente.\n\nContamos con soporte local dedicado las 24 horas y asistencia inteligente de IA a través de Travis en WhatsApp. Creemos en esquemas justos para nuestros conductores asociados mediante nuestro modelo híbrido de comisión o membresía fija y en premiar la fidelidad de nuestros usuarios con el sistema TravelApp Rewards.",
+    terminosCondiciones: getDefaultTermsText("travelcab"),
+    politicasPrivacidad: getDefaultPrivacyText("travelcab")
   }
 };
 
@@ -2414,16 +2422,28 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
             </button>
             <button 
               onClick={() => setLegalModal({ isOpen: true, type: 'terms' })}
-              className="hover:text-vial-orange transition-colors"
+              className="hover:text-vial-orange transition-colors cursor-pointer"
             >
               Términos y Condiciones
             </button>
             <button 
               onClick={() => setLegalModal({ isOpen: true, type: 'privacy' })}
-              className="hover:text-vial-orange transition-colors"
+              className="hover:text-vial-orange transition-colors cursor-pointer"
             >
               Políticas de Privacidad
             </button>
+            <Link
+              href="/politica-de-cookies"
+              className="hover:text-vial-orange transition-colors"
+            >
+              Cookies
+            </Link>
+            <Link
+              href="/eliminacion-de-datos"
+              className="hover:text-vial-orange transition-colors"
+            >
+              Eliminación de Datos
+            </Link>
             <a 
               href="https://travelapp.ar/#trabaja-con-nosotros"
               target="_blank"
@@ -2522,7 +2542,9 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
 
           <div className="w-full border-t border-slate-900 pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[10px] text-slate-500 font-semibold">
             <p>{cmsData.footer?.copyright || DEFAULT_CMS_DATA.footer.copyright}</p>
-            <p>Una marca registrada de TravelApp s.a.s.</p>
+            <p>
+              {COMPANY_LEGAL_INFO.razonSocial} · CUIT {COMPANY_LEGAL_INFO.cuit} · {COMPANY_LEGAL_INFO.domicilioCorto} · {COMPANY_LEGAL_INFO.emailOficial}
+            </p>
           </div>
 
         </div>
@@ -2735,14 +2757,31 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
               </h3>
               <div className="text-xs text-slate-600 leading-relaxed space-y-4 whitespace-pre-line font-medium">
                 {legalModal.type === 'about' && (cmsData.legales?.quienesSomos || DEFAULT_CMS_DATA.legales.quienesSomos)}
-                {legalModal.type === 'terms' && (cmsData.legales?.terminosCondiciones || DEFAULT_CMS_DATA.legales.terminosCondiciones)}
-                {legalModal.type === 'privacy' && (cmsData.legales?.politicasPrivacidad || DEFAULT_CMS_DATA.legales.politicasPrivacidad)}
+                {legalModal.type === 'terms' &&
+                  (cmsData.legales?.terminosCondiciones?.trim()?.length > 1000
+                    ? cmsData.legales.terminosCondiciones
+                    : DEFAULT_CMS_DATA.legales.terminosCondiciones)}
+                {legalModal.type === 'privacy' &&
+                  (cmsData.legales?.politicasPrivacidad?.trim()?.length > 1200
+                    ? cmsData.legales.politicasPrivacidad
+                    : DEFAULT_CMS_DATA.legales.politicasPrivacidad)}
               </div>
             </div>
-            <div className="pt-4 border-t border-slate-100 mt-4 flex justify-end">
+            <div className="pt-4 border-t border-slate-100 mt-4 flex flex-wrap items-center justify-between gap-3">
+              {legalModal.type !== 'about' ? (
+                <Link
+                  href={legalModal.type === 'privacy' ? '/privacidad/travelcab' : '/terminos/travelcab'}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0a2a5b] hover:underline"
+                >
+                  <span>Abrir página legal completa</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </Link>
+              ) : (
+                <span />
+              )}
               <button
                 onClick={() => setLegalModal({ isOpen: false, type: 'terms' })}
-                className="rounded-xl bg-tech-blue px-6 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all"
+                className="rounded-xl bg-tech-blue px-6 py-2.5 text-xs font-bold text-white hover:brightness-110 transition-all cursor-pointer"
                 style={{ backgroundColor: '#0a2a5b' }}
               >
                 Cerrar

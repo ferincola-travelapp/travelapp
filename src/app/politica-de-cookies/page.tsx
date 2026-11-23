@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { ArrowLeft, Cookie, Shield, CheckCircle2, Lock, Sliders, ExternalLink } from "lucide-react";
+import { COMPANY_LEGAL_INFO } from "@/lib/legal-content";
 
 export default function PoliticaDeCookiesPage() {
   const triggerCookieSettings = () => {
@@ -37,7 +38,7 @@ export default function PoliticaDeCookiesPage() {
           </h1>
 
           <p className="text-sm sm:text-base text-slate-600 font-medium leading-relaxed mb-6">
-            Última actualización: Septiembre de 2026. Esta política describe cómo TravelApp utiliza cookies y tecnologías de almacenamiento local en cumplimiento con la <strong>Ley 25.326 de Protección de los Datos Personales de la República Argentina</strong> y los estándares internacionales de privacidad.
+            Última actualización: {COMPANY_LEGAL_INFO.ultimaActualizacion}. Esta política describe cómo <strong>{COMPANY_LEGAL_INFO.razonSocial}</strong> (CUIT {COMPANY_LEGAL_INFO.cuit}) utiliza cookies y tecnologías de almacenamiento local en todas sus unidades de negocio (TravelApp, Experience, TravelCab, Rewards, Afiliados y Luna Viajera) en cumplimiento con la <strong>Ley N.º 25.326 de Protección de los Datos Personales de la República Argentina</strong>.
           </p>
 
           <button
@@ -184,16 +185,30 @@ export default function PoliticaDeCookiesPage() {
           </section>
 
           {/* Sección 5: Contacto */}
-          <section className="pt-4 border-t border-slate-100">
+          <section className="pt-4 border-t border-slate-100 space-y-3">
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 mb-2 flex items-center gap-2">
               <span className="w-7 h-7 rounded-xl bg-slate-100 text-[#0a2a5b] flex items-center justify-center text-xs font-black">
                 5
               </span>
-              <span>Canal de Consultas de Privacidad</span>
+              <span>Canal de Consultas de Privacidad y Autoridad de Control</span>
             </h2>
             <p>
-              Si tiene dudas sobre nuestra política de cookies o el tratamiento de sus datos personales bajo la Ley 25.326, puede comunicarse con nuestro Oficial de Privacidad a través de <strong>privacidad@travelapp.ar</strong> o por correo postal a la sede legal de TravelApp.
+              Si tiene dudas sobre nuestra política de cookies o el tratamiento de sus datos personales bajo la Ley N.º 25.326, puede comunicarse con <strong>{COMPANY_LEGAL_INFO.razonSocial}</strong> (CUIT {COMPANY_LEGAL_INFO.cuit} · Responsable Registrado AAIP Legajo {COMPANY_LEGAL_INFO.rnbdResponsableLegajo}) a través de <strong>{COMPANY_LEGAL_INFO.emailOficial}</strong> o en nuestro domicilio legal y fiscal en <strong>{COMPANY_LEGAL_INFO.domicilioFiscal}</strong>.
             </p>
+            <p className="text-xs text-slate-500">
+              {COMPANY_LEGAL_INFO.aaipLeyendaAcceso} {COMPANY_LEGAL_INFO.aaipLeyendaOrganoControl}
+            </p>
+            <div className="flex flex-wrap gap-3 pt-2 text-xs font-bold">
+              <Link href="/privacidad" className="text-[#0a2a5b] underline hover:text-[#ff5a19]">
+                Ver Políticas de Privacidad por Unidad →
+              </Link>
+              <Link href="/terminos" className="text-[#0a2a5b] underline hover:text-[#ff5a19]">
+                Ver Términos y Condiciones →
+              </Link>
+              <Link href="/eliminacion-de-datos" className="text-red-700 underline hover:text-red-500">
+                Eliminación de Cuenta y Datos →
+              </Link>
+            </div>
           </section>
         </div>
       </div>

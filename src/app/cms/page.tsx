@@ -15,6 +15,11 @@ import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage
 import { db, storage } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
 import { DEFAULT_OTA_FLOATING_PROMOS } from '@/components/ota/OtaFloatingPromos';
+import {
+  COMPANY_LEGAL_INFO,
+  getDefaultPrivacyText,
+  getDefaultTermsText,
+} from '@/lib/legal-content';
 
 // Helper function to compress images using Canvas as fallback if Storage fails
 const compressImage = (file: File, maxWidth = 1200, maxHeight = 900, quality = 0.78): Promise<string> => {
@@ -284,6 +289,106 @@ const MediaFieldUploader = ({
           </button>
         </div>
       )}
+    </div>
+  );
+};
+
+// Editor especializado para Sello RNBD AAIP (permite pegar HTML oficial, URL o subir el isologo PNG/SVG y replicarlo a las 6 webs)
+const RnbdSealField = ({
+  label = "Sello Registro Nacional de Bases de Datos (AAIP)",
+  value,
+  onChange,
+}: {
+  label?: string;
+  value: string;
+  onChange: (val: string) => void;
+}) => {
+  const [uploading, setUploading] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [syncedMsg, setSyncedMsg] = useState(false);
+
+  const handleUploadSeal = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const url = await uploadMediaFile(file, 'cms_sellos');
+      onChange(url);
+    } catch (err) {
+      console.error("Error subiendo isologo AAIP:", err);
+      alert("No se pudo subir la imagen del isologo. Intentá nuevamente.");
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleApplyToAllSixWebs = async () => {
+    const trimmed = (value || '').trim();
+    if (!trimmed) {
+      alert("Primero cargá el código HTML oficial o subí la imagen del isologo AAIP.");
+      return;
+    }
+    setSyncingAll(true);
+    setSyncedMsg(false);
+    try {
+      const targets: [string, string][] = [
+        ['cms', 'landing_ecosistema'],
+        ['cms', 'landing_experience'],
+        ['cms', 'landing_travelcab'],
+        ['cms', 'landing_rewards'],
+        ['cms', 'landing_lunaviajera'],
+        ['cms_blocks', 'landing_afiliados'],
+      ];
+      await Promise.all(
+        targets.map(([col, docId]) =>
+          setDoc(
+            doc(db, col, docId),
+            { sellosLegales: { baseDatosSello: trimmed } },
+            { merge: true }
+          )
+        )
+      );
+      setSyncedMsg(true);
+      setTimeout(() => setSyncedMsg(false), 4000);
+    } catch (err) {
+      console.error("Error replicando sello RNBD:", err);
+      alert("No se pudo aplicar el sello a todas las webs. Verificá tu sesión de administrador.");
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <CMSTextarea
+        label={label}
+        value={value}
+        onChange={onChange}
+        placeholder="Pegá el código HTML o URL del isologo oficial AAIP (Legajo RL-2026-33764374-APN-DNPDP#AAIP) o subí el archivo abajo..."
+        rows={3}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <label className={`inline-flex cursor-pointer items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0a2a5b]/30 bg-white hover:bg-slate-50 text-[11px] font-bold text-[#0a2a5b] transition ${uploading ? 'opacity-60 pointer-events-none' : ''}`}>
+          {uploading ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+          <span>{uploading ? 'Subiendo...' : 'Subir Isologo AAIP (PNG/SVG)'}</span>
+          <input type="file" accept="image/*,.svg" className="hidden" onChange={handleUploadSeal} />
+        </label>
+        <button
+          type="button"
+          disabled={syncingAll || !value?.trim()}
+          onClick={handleApplyToAllSixWebs}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0a2a5b] hover:bg-[#071f45] text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-40"
+        >
+          {syncingAll ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Shield className="h-3.5 w-3.5" />}
+          <span>{syncingAll ? 'Aplicando...' : 'Aplicar a las 6 Webs'}</span>
+        </button>
+        {syncedMsg && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+            <CheckCircle2 className="h-3.5 w-3.5" /> ¡Sello RNBD publicado en las 6 webs!
+          </span>
+        )}
+      </div>
     </div>
   );
 };
@@ -689,8 +794,8 @@ const DEFAULT_CMS_DATA = {
   sellosLegales: {
     arcaQr: "",
     baseDatosSello: "",
-    arcaQrUrl: "https://www.afip.gob.ar/images/f960/DATAWEB.jpg",
-    baseDatosSelloUrl: "https://www.argentina.gob.ar/sites/default/files/aaip-logo-sello.png"
+    arcaQrUrl: "",
+    baseDatosSelloUrl: ""
   },
   faq: {
     title: "Preguntas Frecuentes",
@@ -739,9 +844,9 @@ const DEFAULT_CMS_DATA = {
     ]
   },
   legales: {
-    quienesSomos: "### Quiénes Somos en TravelCab\n\nSomos una empresa de movilidad y transporte premium nacida con la misión de conectar a personas con choferes altamente calificados de forma segura, puntual y transparente.\n\nContamos con un soporte local dedicado las 24 horas y soporte inteligente de IA a través de Travis en WhatsApp. Creemos en esquemas justos para nuestros conductores asociados a través de nuestro modelo híbrido de comisión o membresía fija y en premiar la fidelidad de nuestros usuarios con el sistema Rewards.",
-    terminosCondiciones: "### Términos y Condiciones Generales de Uso de TravelCab\n\nBienvenido a TravelCab. Al acceder y utilizar nuestros servicios de transporte y movilidad, usted acepta de manera incondicional estar sujeto a los siguientes términos y condiciones de uso:\n\n1. **Naturaleza del Servicio:** TravelCab es una plataforma de tecnología de movilidad premium que conecta a pasajeros con choferes profesionales locales.\n2. **Uso de la Plataforma:** El usuario se compromete a hacer uso de los traslados y el despachador web únicamente con fines lícitos. Queda terminantemente prohibido cualquier tipo de conducta que atente contra la seguridad del chofer o la flota.\n3. **Tarifas y Estimaciones:** Las tarifas visualizadas en el Despachador Inteligente son estimaciones y pueden ser modificadas por tráfico congestionado, horarios especiales o condiciones climáticas adversas.\n4. **Monitoreo Satelital:** Con fines de seguridad, todos los trayectos son grabados y geolocalizados en tiempo real por nuestra central operativa de seguridad 24/7.",
-    politicasPrivacidad: "### Políticas de Privacidad y Protección de Datos Personales\n\nEn TravelCab estamos plenamente comprometidos con el resguardo, confidencialidad y protección de los datos de nuestros pasajeros y conductores. Al registrarse en la plataforma, usted acepta el tratamiento de su información conforme a lo siguiente:\n\n1. **Recolección de Información:** Al registrarse como pasajero o conductor, almacenamos sus datos personales identificativos (Nombre, Apellido, Email, Teléfono, Ubicación y en el caso de conductores, licencias y habilitaciones oficiales).\n2. **Uso del Perfil y Gamificación:** Los datos provistos por los pasajeros se utilizan para habilitar su cuenta y el programa de fidelización Rewards, otorgando el incentivo inicial de 300 puntos más 150 puntos extra al completar su fotografía de perfil.\n3. **Uso de las Imágenes:** La foto de perfil cargada se almacena únicamente con fines de verificación de identidad del pasajero para asegurar traslados tranquilos para toda la flota.\n4. **No divulgación:** TravelCab garantiza que en ningún caso comercializará o transferirá sus datos de carácter personal a terceras empresas sin su expreso consentimiento escrito previo."
+    quienesSomos: "### Quiénes Somos en TravelCab\n\nSomos una unidad de negocios de movilidad y transporte premium operada por TravelApp S.A.S. (CUIT 30-71922034-3), nacida con la misión de conectar a personas con choferes altamente calificados de forma segura, puntual y transparente.\n\nContamos con soporte local dedicado las 24 horas y asistencia inteligente de IA a través de Travis en WhatsApp. Creemos en esquemas justos para nuestros conductores asociados a través de nuestro modelo híbrido de comisión o membresía fija y en premiar la fidelidad de nuestros usuarios con el sistema TravelApp Rewards.",
+    terminosCondiciones: getDefaultTermsText("travelcab"),
+    politicasPrivacidad: getDefaultPrivacyText("travelcab")
   }
 };
 
@@ -869,13 +974,13 @@ const DEFAULT_EXPERIENCE_CMS_DATA = {
     linkedin: "",
   },
   legales: {
-    privacidad: "En TravelApp Ecosistema protegemos los datos personales de nuestros usuarios conforme a la Ley N° 25.326 de Protección de Datos Personales.\n\nLa información recabada en las reservas de excursiones y traslados se utiliza exclusivamente para la coordinación operativa, emisión de seguros y facturación ante ARCA.",
-    terminos: "1. Tiempo de Reserva: Toda reserva respeta el plazo de confirmación y pago configurado según la anticipación del servicio.\n\n2. Operatoria Oficial: Todos los servicios son operados con vehículos habilitados y guías matriculados.",
+    privacidad: getDefaultPrivacyText("experience"),
+    terminos: getDefaultTermsText("experience"),
   },
   sellosLegales: {
     arcaQr: "",
-    atavyt: "ATAVyT",
-    baseDatosSello: "RNBD",
+    atavyt: "",
+    baseDatosSello: "",
   },
   footer: {
     brandText: "TravelApp Experience",
@@ -1070,11 +1175,11 @@ const DEFAULT_ECOSISTEMA_CMS_DATA = {
     copyrightText: "Todos los derechos reservados por TravelApp S.A.S. - 2026",
   },
   legales: {
-    razonSocial: "TravelApp S.A.S.",
-    cuit: "30-71829304-8",
-    domicilio: "San Miguel de Tucumán, Argentina",
-    terminos: "Al utilizar nuestros servicios, el usuario acepta los términos y condiciones vigentes de TravelApp S.A.S.",
-    privacidad: "TravelApp S.A.S. garantiza la protección de datos personales de conformidad con la Ley 25.326."
+    razonSocial: COMPANY_LEGAL_INFO.razonSocial,
+    cuit: COMPANY_LEGAL_INFO.cuit,
+    domicilio: COMPANY_LEGAL_INFO.domicilioCorto,
+    terminos: getDefaultTermsText("ecosistema"),
+    privacidad: getDefaultPrivacyText("ecosistema"),
   },
   redesSociales: {
     facebook: "",
@@ -1199,8 +1304,8 @@ const DEFAULT_REWARDS_CMS_DATA_FOR_CMS = {
     linkedin: "",
   },
   legales: {
-    privacidad: "TravelApp S.A.S. protege los datos personales y el historial transaccional de los miembros del programa TravelApp Rewards en cumplimiento de la Ley N° 25.326 de Protección de Datos Personales.",
-    terminos: "Los Puntos Travel se acreditan automáticamente por servicios efectivamente completados y abonados dentro del ecosistema TravelApp. Los vouchers emitidos en el catálogo de canjes están sujetos a disponibilidad y vigencia informada en cada comercio adherido.",
+    privacidad: getDefaultPrivacyText("rewards"),
+    terminos: getDefaultTermsText("rewards"),
   },
   sellosLegales: { arcaQr: "", baseDatosSello: "" },
   footer: {
@@ -1366,11 +1471,11 @@ const DEFAULT_AFILIADOS_CMS_DATA_FOR_CMS = {
     whatsappDisplay: '+54 9 381 200-0712',
   },
   legales: {
-    razonSocial: 'TravelApp S.A.S.',
-    cuit: '30-71829340-9',
-    domicilio: 'San Miguel de Tucumán, Argentina',
-    terminos: 'Al participar del Programa de Afiliados y Partners, el usuario acepta los términos comerciales y de atribución vigentes de TravelApp S.A.S.',
-    privacidad: 'TravelApp S.A.S. garantiza la confidencialidad y protección de los datos personales y bancarios de conformidad con la Ley N° 25.326.',
+    razonSocial: COMPANY_LEGAL_INFO.razonSocial,
+    cuit: COMPANY_LEGAL_INFO.cuit,
+    domicilio: COMPANY_LEGAL_INFO.domicilioCorto,
+    terminos: getDefaultTermsText("afiliados"),
+    privacidad: getDefaultPrivacyText("afiliados"),
   },
   redesSociales: {
     facebook: 'https://facebook.com/travelapp.ar',
@@ -1522,9 +1627,17 @@ const DEFAULT_LUNAVIAJERA_CMS_DATA = {
   contacto: {
     whatsapp: "381 398-1479",
     telefono: "0810-220-0018",
-    email: "lunaviajera@travelapp.ar",
+    email: "hola@travelapp.ar",
     instagram: "@lunaviajera.turismo",
-    ubicacion: "Yerba Buena — Tucumán"
+    ubicacion: "Perú 1961, Yerba Buena — Tucumán (CP 4107)"
+  },
+  legales: {
+    privacidad: getDefaultPrivacyText("lunaviajera"),
+    terminos: getDefaultTermsText("lunaviajera"),
+  },
+  sellosLegales: {
+    arcaQr: "",
+    baseDatosSello: "",
   },
   excursiones: [
     {
@@ -3154,11 +3267,10 @@ export default function CMSPage() {
                 onChange={(val) => updateField('sellosLegales', 'arcaQr', val)}
                 rows={3}
               />
-              <CMSTextarea
-                label="Código o URL del Sello Registro Nacional de Base de Datos"
+              <RnbdSealField
+                label="Código o URL del Sello Registro Nacional de Base de Datos (AAIP)"
                 value={data.sellosLegales?.baseDatosSello || ''}
                 onChange={(val) => updateField('sellosLegales', 'baseDatosSello', val)}
-                rows={3}
               />
             </div>
 
@@ -4201,7 +4313,11 @@ export default function CMSPage() {
             <CMSTextarea label="Términos y Condiciones (Modal Footer)" value={data.legales?.terminos || ''} onChange={(val) => updateField('legales', 'terminos', val)} rows={4} />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200">
               <CMSTextarea label="Sello ARCA / AFIP (HTML oficial o URL de imagen)" value={data.sellosLegales?.arcaQr || ''} onChange={(val) => updateField('sellosLegales', 'arcaQr', val)} rows={3} />
-              <CMSTextarea label="Sello Base de Datos (HTML o URL de imagen)" value={data.sellosLegales?.baseDatosSello || ''} onChange={(val) => updateField('sellosLegales', 'baseDatosSello', val)} rows={3} />
+              <RnbdSealField
+                label="Sello Base de Datos AAIP (HTML, URL o Subir Isologo)"
+                value={data.sellosLegales?.baseDatosSello || ''}
+                onChange={(val) => updateField('sellosLegales', 'baseDatosSello', val)}
+              />
             </div>
             <CMSTextarea label="Descripción institucional en Footer" value={data.footer?.description || ''} onChange={(val) => updateField('footer', 'description', val)} rows={2} />
             <CMSInput label="Texto de Copyright" value={data.footer?.copyrightText || ''} onChange={(val) => updateField('footer', 'copyrightText', val)} />
@@ -4321,16 +4437,15 @@ export default function CMSPage() {
                   rows={3}
                 />
                 <CMSTextarea
-                  label="ATAVyT (Texto o URL Logo)"
-                  value={data.sellosLegales?.atavyt ?? 'ATAVyT'}
+                  label="ATAVyT (Dejar vacío si no hay membresía activa)"
+                  value={data.sellosLegales?.atavyt || ''}
                   onChange={(val) => updateField('sellosLegales', 'atavyt', val)}
                   rows={3}
                 />
-                <CMSTextarea
-                  label="Base de Datos RNBD (Texto o URL Logo)"
-                  value={data.sellosLegales?.baseDatosSello ?? 'RNBD'}
+                <RnbdSealField
+                  label="Sello Base de Datos AAIP (HTML, URL o Subir Isologo)"
+                  value={data.sellosLegales?.baseDatosSello || ''}
                   onChange={(val) => updateField('sellosLegales', 'baseDatosSello', val)}
-                  rows={3}
                 />
               </div>
             </div>
@@ -5459,11 +5574,10 @@ export default function CMSPage() {
                   onChange={(val) => updateField('sellosLegales', 'arcaQr', val)}
                   rows={3}
                 />
-                <CMSTextarea
-                  label="Código o URL Sello Bases de Datos (Ley 25.326)"
+                <RnbdSealField
+                  label="Sello Bases de Datos AAIP (Ley 25.326)"
                   value={data.sellosLegales?.baseDatosSello || ''}
                   onChange={(val) => updateField('sellosLegales', 'baseDatosSello', val)}
-                  rows={3}
                 />
                 <CMSInput
                   label="ATAVyT (Código o URL Logo)"
@@ -6412,7 +6526,7 @@ export default function CMSPage() {
                   label="CUIT"
                   value={data.legales?.cuit || ''}
                   onChange={(val) => updateField('legales', 'cuit', val)}
-                  placeholder="30-71829340-9"
+                  placeholder="30-71922034-3"
                 />
                 <CMSInput
                   label="Domicilio Legal"
@@ -6447,11 +6561,10 @@ export default function CMSPage() {
                   onChange={(val) => updateField('sellosLegales', 'arcaQr', val)}
                   rows={2}
                 />
-                <CMSTextarea
-                  label="Sello Protección de Datos Personales (HTML o URL)"
+                <RnbdSealField
+                  label="Sello Protección de Datos Personales AAIP (HTML, URL o Subir Isologo)"
                   value={data.sellosLegales?.baseDatosSello || ''}
                   onChange={(val) => updateField('sellosLegales', 'baseDatosSello', val)}
-                  rows={2}
                 />
               </div>
             </div>
@@ -7341,6 +7454,38 @@ export default function CMSPage() {
                 value={data.contacto?.ubicacion || ''}
                 onChange={(val) => updateField('contacto', 'ubicacion', val)}
               />
+            </div>
+
+            {/* Legales y Sellos Luna Viajera */}
+            <div className="p-5 bg-slate-50 rounded-2xl border border-slate-200 space-y-4">
+              <h4 className="text-xs font-black text-[#0A2E20] uppercase tracking-wider">
+                Textos Legales &amp; Sellos Oficiales (ARCA + AAIP RNBD)
+              </h4>
+              <CMSTextarea
+                label="Política de Privacidad — Luna Viajera"
+                value={data.legales?.privacidad || ''}
+                onChange={(val) => updateField('legales', 'privacidad', val)}
+                rows={5}
+              />
+              <CMSTextarea
+                label="Términos y Condiciones — Luna Viajera"
+                value={data.legales?.terminos || ''}
+                onChange={(val) => updateField('legales', 'terminos', val)}
+                rows={5}
+              />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200">
+                <CMSTextarea
+                  label="Sello QR ARCA / AFIP (HTML oficial o URL)"
+                  value={data.sellosLegales?.arcaQr || ''}
+                  onChange={(val) => updateField('sellosLegales', 'arcaQr', val)}
+                  rows={3}
+                />
+                <RnbdSealField
+                  label="Sello Registro Nacional de Bases de Datos (AAIP)"
+                  value={data.sellosLegales?.baseDatosSello || ''}
+                  onChange={(val) => updateField('sellosLegales', 'baseDatosSello', val)}
+                />
+              </div>
             </div>
           </div>
         )}

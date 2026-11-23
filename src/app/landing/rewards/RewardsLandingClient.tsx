@@ -25,9 +25,16 @@ import {
   QrCode,
   ShieldCheck,
   Mail,
+  ExternalLink,
 } from "lucide-react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import {
+  COMPANY_LEGAL_INFO,
+  getDefaultPrivacyText,
+  getDefaultTermsText,
+} from "@/lib/legal-content";
+import { submitArrepentimientoRequest } from "@/lib/arrepentimiento";
 
 /* ════════════════════════════════════════════════════════════
    CMS DEFAULT DATA (Sincronizado con Concorde 360 -> cms/landing_rewards)
@@ -169,6 +176,10 @@ export default function RewardsLandingClient({ initialCms }: { initialCms?: any 
     "privacidad" | "terminos" | "arrepentimiento" | "contacto" | null
   >(null);
   const [arrepentimientoSent, setArrepentimientoSent] = useState(false);
+  const [arrepentimientoCode, setArrepentimientoCode] = useState("");
+  const [arrepentimientoEmail, setArrepentimientoEmail] = useState("");
+  const [arrepentimientoTracking, setArrepentimientoTracking] = useState("");
+  const [arrepentimientoLoading, setArrepentimientoLoading] = useState(false);
 
   // Sincronización en tiempo real con CMS Concorde 360
   useEffect(() => {
@@ -1147,13 +1158,27 @@ export default function RewardsLandingClient({ initialCms }: { initialCms?: any 
                     onClick={() => setLegalModal("terminos")}
                     className="hover:text-white transition-colors text-left cursor-pointer"
                   >
-                    Términos y condiciones de uso de la app
+                    Términos y condiciones
                   </button>
+                </li>
+                <li>
+                  <Link href="/politica-de-cookies" className="hover:text-white transition-colors">
+                    Política de cookies
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/eliminacion-de-datos" className="hover:text-white transition-colors">
+                    Eliminación de datos
+                  </Link>
                 </li>
                 <li className="pt-2">
                   <button
                     type="button"
-                    onClick={() => setLegalModal("arrepentimiento")}
+                    onClick={() => {
+                      setArrepentimientoSent(false);
+                      setArrepentimientoTracking("");
+                      setLegalModal("arrepentimiento");
+                    }}
                     className="px-4 py-2 rounded-full border border-white/30 hover:border-white text-white text-[12px] font-normal transition-colors cursor-pointer"
                   >
                     Botón de arrepentimiento
@@ -1163,10 +1188,10 @@ export default function RewardsLandingClient({ initialCms }: { initialCms?: any 
             </div>
           </div>
 
-          {/* Barra Institucional QR ARCA + ATAVyT + RNBD */}
+          {/* Barra Institucional QR ARCA + Sellos activos */}
           <div className="py-6 border-b border-white/10 flex flex-wrap items-center justify-between gap-6">
             <div className="flex flex-wrap items-center gap-6">
-              {cmsData.sellosLegales?.arcaQr?.trim() ? (
+              {cmsData.sellosLegales?.arcaQr?.trim() && (
                 <div className="flex items-center gap-2.5">
                   <RenderLegalSeal content={cmsData.sellosLegales.arcaQr} alt="ARCA" />
                   <div className="text-[11px] leading-tight">
@@ -1174,47 +1199,21 @@ export default function RewardsLandingClient({ initialCms }: { initialCms?: any 
                     <div className="text-white/60">Data Fiscal Oficial</div>
                   </div>
                 </div>
-              ) : (
-                <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 bg-white p-1 flex items-center justify-center shrink-0">
-                    <QrCode className="w-8 h-8 text-[#0a2a5b]" />
-                  </div>
-                  <div className="text-[11px] leading-tight">
-                    <div className="font-semibold text-white">Inscripción ARCA</div>
-                    <div className="text-white/60">Data Fiscal Oficial</div>
-                  </div>
-                </div>
               )}
 
-              <div className="flex items-center gap-2.5 pl-6 border-l border-white/15">
-                <div className="px-2.5 py-1.5 bg-white/10 border border-white/20 text-[11px] font-semibold text-white tracking-tight">
-                  ATAVyT
-                </div>
-                <div className="text-[11px] leading-tight">
-                  <div className="font-semibold text-white">Socio Activo</div>
-                  <div className="text-white/60">Agencias de Viajes y Turismo</div>
-                </div>
-              </div>
-
-              {cmsData.sellosLegales?.baseDatosSello?.trim() ? (
+              {cmsData.sellosLegales?.baseDatosSello?.trim() && (
                 <div className="flex items-center gap-2.5 pl-6 border-l border-white/15">
-                  <RenderLegalSeal content={cmsData.sellosLegales.baseDatosSello} alt="Base de Datos" />
-                </div>
-              ) : (
-                <div className="flex items-center gap-2.5 pl-6 border-l border-white/15">
-                  <div className="px-2.5 py-1.5 bg-white/10 border border-white/20 text-[11px] font-semibold text-white tracking-tight">
-                    RNBD
-                  </div>
+                  <RenderLegalSeal content={cmsData.sellosLegales.baseDatosSello} alt="Base de Datos AAIP" />
                   <div className="text-[11px] leading-tight">
-                    <div className="font-semibold text-white">Base de Datos</div>
-                    <div className="text-white/60">Ley N° 25.326 PDP</div>
+                    <div className="font-semibold text-white">Base de Datos AAIP</div>
+                    <div className="text-white/60">Ley N.º 25.326 PDP</div>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="text-[11px] text-white/50">
-              Ecosistema Auditado · Concorde 360
+            <div className="text-[11px] text-white/65">
+              {COMPANY_LEGAL_INFO.razonSocial} · CUIT {COMPANY_LEGAL_INFO.cuit}
             </div>
           </div>
 
@@ -1224,7 +1223,7 @@ export default function RewardsLandingClient({ initialCms }: { initialCms?: any 
               {cmsData.footer?.copyrightText ||
                 "Copyright © 2026 TravelApp S.A.S. Todos los derechos reservados."}
             </p>
-            <p>Tucumán · Argentina</p>
+            <p>{COMPANY_LEGAL_INFO.domicilioCorto}</p>
           </div>
         </div>
       </footer>
@@ -1238,12 +1237,12 @@ export default function RewardsLandingClient({ initialCms }: { initialCms?: any 
           onClick={() => setLegalModal(null)}
         >
           <div
-            className="bg-white text-[#1d1d1f] max-w-lg w-full p-8 border border-[#d2d2d7] shadow-2xl space-y-5"
+            className="bg-white text-[#1d1d1f] max-w-2xl w-full p-6 sm:p-8 border border-[#d2d2d7] shadow-2xl space-y-5 max-h-[85vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[#d2d2d7] pb-4">
               <h3 className="text-[20px] font-semibold tracking-tight text-[#0a2a5b]">
-                {legalModal === "privacidad" && "Política de Privacidad"}
+                {legalModal === "privacidad" && "Política de Privacidad — TravelApp Rewards"}
                 {legalModal === "terminos" && "Términos y Condiciones — TravelApp Rewards"}
                 {legalModal === "arrepentimiento" && "Botón de Arrepentimiento (Ley 24.240)"}
                 {legalModal === "contacto" && "Canales Oficiales TravelApp Rewards"}
@@ -1251,24 +1250,44 @@ export default function RewardsLandingClient({ initialCms }: { initialCms?: any 
               <button
                 type="button"
                 onClick={() => setLegalModal(null)}
-                className="p-1 text-[#6e6e73] hover:text-[#1d1d1f]"
+                className="p-1 text-[#6e6e73] hover:text-[#1d1d1f] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {legalModal === "privacidad" && (
-              <p className="text-[13px] text-[#515154] leading-relaxed whitespace-pre-line">
-                {cmsData.legales?.privacidad?.trim() ||
-                  `TravelApp S.A.S. protege los datos personales y el historial transaccional de los miembros del programa TravelApp Rewards en cumplimiento de la Ley N° 25.326 de Protección de Datos Personales. Podés ejercer tus derechos de acceso, rectificación o supresión escribiendo a ${officialEmail}.`}
-              </p>
+              <div className="overflow-y-auto pr-2 flex-1 space-y-4">
+                <p className="text-[13px] text-[#515154] leading-relaxed whitespace-pre-line">
+                  {cmsData.legales?.privacidad?.trim() && cmsData.legales.privacidad.trim().length > 260
+                    ? cmsData.legales.privacidad.trim()
+                    : getDefaultPrivacyText("rewards")}
+                </p>
+                <Link
+                  href="/privacidad/rewards"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0a2a5b] hover:underline"
+                >
+                  <span>Abrir página legal completa</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </Link>
+              </div>
             )}
 
             {legalModal === "terminos" && (
-              <p className="text-[13px] text-[#515154] leading-relaxed whitespace-pre-line">
-                {cmsData.legales?.terminos?.trim() ||
-                  "Los Puntos Travel se acreditan automáticamente por servicios efectivamente completados y abonados dentro del ecosistema TravelApp. Los vouchers emitidos en el catálogo de canjes están sujetos a disponibilidad y vigencia informada en cada comercio adherido."}
-              </p>
+              <div className="overflow-y-auto pr-2 flex-1 space-y-4">
+                <p className="text-[13px] text-[#515154] leading-relaxed whitespace-pre-line">
+                  {cmsData.legales?.terminos?.trim() && cmsData.legales.terminos.trim().length > 260
+                    ? cmsData.legales.terminos.trim()
+                    : getDefaultTermsText("rewards")}
+                </p>
+                <Link
+                  href="/terminos/rewards"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0a2a5b] hover:underline"
+                >
+                  <span>Abrir página legal completa</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </Link>
+              </div>
             )}
 
             {legalModal === "contacto" && (
@@ -1306,19 +1325,31 @@ export default function RewardsLandingClient({ initialCms }: { initialCms?: any 
                     <p className="text-[14px] font-semibold text-[#0a2a5b]">
                       Solicitud registrada correctamente
                     </p>
+                    {arrepentimientoTracking && (
+                      <p className="text-xs font-mono font-bold text-[#0a2a5b] bg-white px-3 py-1 inline-block border border-[#d2d2d7]">
+                        Código de trámite: {arrepentimientoTracking}
+                      </p>
+                    )}
                     <p className="text-[12px] text-[#6e6e73]">
-                      Te enviamos el código de gestión a tu correo electrónico.
+                      Te responderemos dentro de las 24 horas hábiles a tu correo electrónico.
                     </p>
                   </div>
                 ) : (
                   <form
-                    onSubmit={(e) => {
+                    onSubmit={async (e) => {
                       e.preventDefault();
+                      if (arrepentimientoLoading) return;
+                      setArrepentimientoLoading(true);
+                      const result = await submitArrepentimientoRequest({
+                        unit: "rewards",
+                        bookingCode: arrepentimientoCode,
+                        email: arrepentimientoEmail,
+                      });
+                      setArrepentimientoTracking(result.trackingCode);
+                      setArrepentimientoLoading(false);
                       setArrepentimientoSent(true);
-                      setTimeout(() => {
-                        setArrepentimientoSent(false);
-                        setLegalModal(null);
-                      }, 2500);
+                      setArrepentimientoCode("");
+                      setArrepentimientoEmail("");
                     }}
                     className="space-y-3 text-[13px]"
                   >
@@ -1328,20 +1359,25 @@ export default function RewardsLandingClient({ initialCms }: { initialCms?: any 
                     <input
                       required
                       type="text"
+                      value={arrepentimientoCode}
+                      onChange={(e) => setArrepentimientoCode(e.target.value)}
                       placeholder="Código de canje o reserva"
                       className="w-full px-3.5 py-2.5 border border-[#d2d2d7] text-[13px] focus:outline-none focus:border-[#0a2a5b]"
                     />
                     <input
                       required
                       type="email"
+                      value={arrepentimientoEmail}
+                      onChange={(e) => setArrepentimientoEmail(e.target.value)}
                       placeholder="Correo electrónico del titular"
                       className="w-full px-3.5 py-2.5 border border-[#d2d2d7] text-[13px] focus:outline-none focus:border-[#0a2a5b]"
                     />
                     <button
                       type="submit"
-                      className="w-full py-2.5 bg-[#d95b00] text-white font-medium text-[13px] cursor-pointer"
+                      disabled={arrepentimientoLoading}
+                      className="w-full py-2.5 bg-[#d95b00] text-white font-medium text-[13px] cursor-pointer disabled:opacity-60"
                     >
-                      Enviar solicitud de baja
+                      {arrepentimientoLoading ? "Registrando..." : "Enviar solicitud de baja"}
                     </button>
                   </form>
                 )}

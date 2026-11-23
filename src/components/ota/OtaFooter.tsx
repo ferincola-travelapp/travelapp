@@ -4,6 +4,12 @@ import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
+  COMPANY_LEGAL_INFO,
+  getDefaultPrivacyText,
+  getDefaultTermsText,
+} from "@/lib/legal-content";
+import { submitArrepentimientoRequest } from "@/lib/arrepentimiento";
+import {
   ShieldCheck,
   QrCode,
   Lock,
@@ -98,11 +104,17 @@ const DEFAULT_TRUST_BADGES: TrustBadgeConfig[] = [
 ];
 
 export function OtaFooter({ config }: OtaFooterProps) {
-  const razonSocial = config?.razonSocial || "TravelApp S.A.S.";
-  const cuit = config?.cuit || "30-71829304-8";
-  const domicilio = config?.domicilio || "San Miguel de Tucumán, Argentina";
-  const phone = config?.phone || "0810-220-0018";
-  const email = config?.email || "hola@travelapp.ar";
+  const razonSocial = config?.razonSocial || COMPANY_LEGAL_INFO.razonSocial;
+  const cuit =
+    config?.cuit && config.cuit !== "30-71829304-8" && config.cuit !== "30-71829340-9"
+      ? config.cuit
+      : COMPANY_LEGAL_INFO.cuit;
+  const domicilio =
+    config?.domicilio && config.domicilio !== "San Miguel de Tucumán, Argentina"
+      ? config.domicilio
+      : COMPANY_LEGAL_INFO.domicilioCorto;
+  const phone = config?.phone || COMPANY_LEGAL_INFO.telefonoOficial;
+  const email = config?.email || COMPANY_LEGAL_INFO.emailOficial;
   const description =
     config?.description ||
     "Plataforma integral de turismo, paquetes de operadores mayoristas y movilidad urbana de Argentina.";
@@ -110,11 +122,13 @@ export function OtaFooter({ config }: OtaFooterProps) {
     config?.copyrightText ||
     `Todos los derechos reservados por ${razonSocial} - 2026`;
   const privacidadContent =
-    config?.privacidad?.trim() ||
-    "En TravelApp S.A.S. la confidencialidad de tus datos personales es prioridad absoluta. En estricto cumplimiento de la Ley N° 25.326 de Protección de los Datos Personales de la República Argentina, te garantizamos que la información suministrada es utilizada únicamente para la emisión de pasajes, reservas de hotel, contratación de seguros y gestión de tu cuenta TravelApp Rewards. Tus datos están resguardados en servidores seguros con cifrado de grado bancario. Podés ejercer tus derechos de acceso, rectificación y supresión en cualquier momento mediante solicitud formal a legal@travelapp.ar.";
+    config?.privacidad?.trim() && config.privacidad.trim().length > 180
+      ? config.privacidad.trim()
+      : getDefaultPrivacyText("ecosistema");
   const terminosContent =
-    config?.terminos?.trim() ||
-    "Los presentes Términos y Condiciones regulan la intermediación turística de viajes, vuelos, traslados y excursiones provistos por TravelApp S.A.S. Toda contratación de servicios mayoristas, aéreos o de transporte terrestre está sujeta a las condiciones generales de transporte de IATA y la legislación comercial y aeronáutica aplicable. Las tarifas publicadas están expresadas con los tributos e impuestos vigentes de acuerdo con la legislación argentina. Los puntos Rewards acumulados no tienen valor monetario transferible fuera del ecosistema.";
+    config?.terminos?.trim() && config.terminos.trim().length > 180
+      ? config.terminos.trim()
+      : getDefaultTermsText("ecosistema");
 
   // Redes: solo se muestran si tienen URL cargada en el CMS
   const fbUrl = config?.facebookUrl?.trim() || "";
@@ -136,23 +150,31 @@ export function OtaFooter({ config }: OtaFooterProps) {
   );
 
   // Modales
-  const [legalModal, setLegalModal] = useState<{ title: string; content: string } | null>(null);
+  const [legalModal, setLegalModal] = useState<{ title: string; content: string; fullPageHref: string } | null>(null);
   const [arrepentimientoModal, setArrepentimientoModal] = useState(false);
   const [arrepentimientoSent, setArrepentimientoSent] = useState(false);
+  const [arrepentimientoTracking, setArrepentimientoTracking] = useState("");
+  const [arrepentimientoLoading, setArrepentimientoLoading] = useState(false);
   const [bookingCode, setBookingCode] = useState("");
   const [dni, setDni] = useState("");
   const [reason, setReason] = useState("");
 
-  const handleArrepentimientoSubmit = (e: React.FormEvent) => {
+  const handleArrepentimientoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (arrepentimientoLoading) return;
+    setArrepentimientoLoading(true);
+    const result = await submitArrepentimientoRequest({
+      unit: "ecosistema",
+      bookingCode,
+      dniOrCuit: dni,
+      reason,
+    });
+    setArrepentimientoTracking(result.trackingCode);
+    setArrepentimientoLoading(false);
     setArrepentimientoSent(true);
-    setTimeout(() => {
-      setArrepentimientoSent(false);
-      setArrepentimientoModal(false);
-      setBookingCode("");
-      setDni("");
-      setReason("");
-    }, 3500);
+    setBookingCode("");
+    setDni("");
+    setReason("");
   };
 
   return (
@@ -349,6 +371,7 @@ export function OtaFooter({ config }: OtaFooterProps) {
                   setLegalModal({
                     title: "Política de Privacidad y Protección de Datos",
                     content: privacidadContent,
+                    fullPageHref: "/privacidad/ecosistema",
                   })
                 }
                 className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-all text-xs font-bold text-left lg:text-right cursor-pointer"
@@ -362,6 +385,7 @@ export function OtaFooter({ config }: OtaFooterProps) {
                   setLegalModal({
                     title: "Términos y Condiciones Generales de Contratación",
                     content: terminosContent,
+                    fullPageHref: "/terminos/ecosistema",
                   })
                 }
                 className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-all text-xs font-bold text-left lg:text-right cursor-pointer"
@@ -369,10 +393,24 @@ export function OtaFooter({ config }: OtaFooterProps) {
                 Términos y Condiciones
               </button>
 
+              <div className="flex items-center justify-between lg:justify-end gap-3 text-[11px] text-slate-400 pt-0.5">
+                <Link href="/politica-de-cookies" className="hover:text-white underline">
+                  Política de Cookies
+                </Link>
+                <span>·</span>
+                <Link href="/eliminacion-de-datos" className="hover:text-white underline">
+                  Eliminación de Datos
+                </Link>
+              </div>
+
               {/* BOTÓN DE ARREPENTIMIENTO (LEY DE DEFENSA DEL CONSUMIDOR - RES. 424/2020) */}
               <button
                 type="button"
-                onClick={() => setArrepentimientoModal(true)}
+                onClick={() => {
+                  setArrepentimientoSent(false);
+                  setArrepentimientoTracking("");
+                  setArrepentimientoModal(true);
+                }}
                 className="w-full py-2.5 px-4 rounded-xl bg-red-950/40 hover:bg-red-950/70 border border-red-800/60 text-red-300 hover:text-red-100 transition-all text-xs font-black text-left lg:text-right flex items-center justify-between lg:justify-end gap-2 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-red-400" />
@@ -406,18 +444,36 @@ export function OtaFooter({ config }: OtaFooterProps) {
       {/* MODAL LEGAL (POLÍTICA / TÉRMINOS) */}
       {legalModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-xl w-full p-5 sm:p-8 text-white relative shadow-2xl max-h-[90vh] overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-5 sm:p-8 text-white relative shadow-2xl max-h-[90vh] flex flex-col">
             <button
               onClick={() => setLegalModal(null)}
               aria-label="Cerrar modal"
-              className="absolute top-4 right-4 sm:top-5 sm:right-5 p-2 text-slate-400 hover:text-white rounded-full hover:bg-slate-800 transition-colors"
+              className="absolute top-4 right-4 sm:top-5 sm:right-5 p-2 text-slate-400 hover:text-white rounded-full hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
             <h3 className="text-lg sm:text-xl font-black mb-4 text-[#FF7A00] pr-8">{legalModal.title}</h3>
-            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed pr-2 whitespace-pre-line">
-              {legalModal.content}
-            </p>
+            <div className="overflow-y-auto pr-2 flex-1">
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-line">
+                {legalModal.content}
+              </p>
+            </div>
+            <div className="pt-4 mt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <Link
+                href={legalModal.fullPageHref}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#FF7A00] hover:underline"
+              >
+                <span>Abrir página legal completa e imprimible</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setLegalModal(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -445,11 +501,16 @@ export function OtaFooter({ config }: OtaFooterProps) {
             </p>
 
             {arrepentimientoSent ? (
-              <div className="p-6 bg-emerald-950/60 border border-emerald-500/40 rounded-2xl text-center space-y-2">
+              <div className="p-6 bg-emerald-950/60 border border-emerald-500/40 rounded-2xl text-center space-y-2.5">
                 <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
                 <h4 className="text-base font-black text-emerald-200">¡Solicitud de Revocación Recibida!</h4>
+                {arrepentimientoTracking && (
+                  <p className="text-xs font-mono font-black text-white bg-emerald-900/70 border border-emerald-500/40 px-3 py-1.5 rounded-lg inline-block">
+                    Código de trámite: {arrepentimientoTracking}
+                  </p>
+                )}
                 <p className="text-xs text-emerald-300">
-                  Hemos generado tu código de cancelación y te enviamos la confirmación a tu correo. El reembolso se procesará por el mismo medio de pago.
+                  Te responderemos dentro de las próximas 24 horas hábiles y gestionaremos el reembolso por el mismo medio de pago (Res. 424/2020 SCI).
                 </p>
               </div>
             ) : (

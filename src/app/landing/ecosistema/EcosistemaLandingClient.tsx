@@ -46,6 +46,11 @@ import { OtaFooter } from "@/components/ota/OtaFooter";
 import { OtaPromoPushPop, PromoPushPopConfig } from "@/components/ota/OtaPromoPushPop";
 import { OtaCookieConsent } from "@/components/ota/OtaCookieConsent";
 import { TravisOmnichannelWidget } from "@/components/shared/TravisOmnichannelWidget";
+import {
+  COMPANY_LEGAL_INFO,
+  getDefaultPrivacyText,
+  getDefaultTermsText,
+} from "@/lib/legal-content";
 
 interface EcosistemaLandingClientProps {
   initialCms: any;
@@ -190,11 +195,11 @@ const DEFAULT_ECOSISTEMA_CMS = {
     tiktok: ""
   },
   legales: {
-    razonSocial: "TravelApp S.A.S.",
-    cuit: "30-71829304-8",
-    domicilio: "San Miguel de Tucumán, Argentina",
-    terminos: "Al utilizar nuestros servicios, el usuario acepta los términos y condiciones vigentes de TravelApp S.A.S.",
-    privacidad: "TravelApp S.A.S. garantiza la protección de datos personales de conformidad con la Ley 25.326."
+    razonSocial: COMPANY_LEGAL_INFO.razonSocial,
+    cuit: COMPANY_LEGAL_INFO.cuit,
+    domicilio: COMPANY_LEGAL_INFO.domicilioCorto,
+    terminos: getDefaultTermsText("ecosistema"),
+    privacidad: getDefaultPrivacyText("ecosistema")
   }
 };
 
@@ -316,9 +321,14 @@ export default function EcosistemaLandingClient({
     ];
 
     return {
-      razonSocial: cms.legales?.razonSocial || "TravelApp S.A.S.",
-      cuit: cms.legales?.cuit || "30-71829304-8",
-      domicilio: cms.legales?.domicilio || "San Miguel de Tucumán, Argentina",
+      razonSocial: cms.legales?.razonSocial || COMPANY_LEGAL_INFO.razonSocial,
+      cuit:
+        cms.legales?.cuit &&
+        cms.legales.cuit !== "30-71829304-8" &&
+        cms.legales.cuit !== "30-71829340-9"
+          ? cms.legales.cuit
+          : COMPANY_LEGAL_INFO.cuit,
+      domicilio: cms.legales?.domicilio || COMPANY_LEGAL_INFO.domicilioCorto,
       phone: officialPhone,
       email: officialEmail,
       description: cms.footer?.description || DEFAULT_ECOSISTEMA_CMS.footer.description,

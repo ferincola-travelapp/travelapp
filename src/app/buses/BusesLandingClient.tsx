@@ -1328,15 +1328,46 @@ export default function BusesLandingClient({ initialCms }: { initialCms?: any })
         <footer className="bg-[#051811] border-t border-[#DFB15B]/25 py-10 text-center text-xs text-emerald-100/70">
           <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
             <span className="font-serif font-bold text-[#DFB15B] text-sm">
-              LUNA VIAJERA · Parte de TravelApp Ecosystem
+              LUNA VIAJERA · Operado por TravelApp S.A.S. (CUIT 30-71922034-3)
             </span>
-            <span>Boletería Oficial Central de Pasajes · Yerba Buena, Tucumán</span>
+            <div className="flex flex-wrap items-center justify-center gap-4 text-[11px]">
+              <Link href="/privacidad/lunaviajera" className="hover:text-[#DFB15B] underline">
+                Política de Privacidad
+              </Link>
+              <Link href="/terminos/lunaviajera" className="hover:text-[#DFB15B] underline">
+                Términos y Condiciones
+              </Link>
+              <Link href="/politica-de-cookies" className="hover:text-[#DFB15B] underline">
+                Cookies
+              </Link>
+              <span>Perú 1961, Yerba Buena, Tucumán (CP 4107)</span>
+            </div>
           </div>
         </footer>
       ) : isExperience ? (
-        <ExperienceFooter />
+        <ExperienceFooter
+          config={{
+            arcaQr: cms?.sellosLegales?.arcaQr || "",
+            atavyt: cms?.sellosLegales?.atavyt || "",
+            baseDatosSello: cms?.sellosLegales?.baseDatosSello || "",
+            privacidad: cms?.legales?.privacidad || "",
+            terminos: cms?.legales?.terminos || "",
+          }}
+        />
       ) : (
-        <OtaFooter />
+        <OtaFooter
+          config={{
+            razonSocial: cms?.legales?.razonSocial,
+            cuit: cms?.legales?.cuit,
+            domicilio: cms?.legales?.domicilio,
+            privacidad: cms?.legales?.privacidad,
+            terminos: cms?.legales?.terminos,
+            trustBadges: [
+              { id: "arca", name: "ARCA Fiscal", codeOrImageUrl: cms?.sellosLegales?.arcaQr || "", active: Boolean(cms?.sellosLegales?.arcaQr?.trim()) },
+              { id: "bases_datos", name: "Bases de Datos (Ley 25.326)", codeOrImageUrl: cms?.sellosLegales?.baseDatosSello || "", active: Boolean(cms?.sellosLegales?.baseDatosSello?.trim()) },
+            ],
+          }}
+        />
       )}
 
       <TravisOmnichannelWidget

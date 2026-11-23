@@ -10,7 +10,14 @@ import {
   FileText,
   AlertCircle,
   Send,
+  ExternalLink,
 } from "lucide-react";
+import {
+  COMPANY_LEGAL_INFO,
+  getDefaultPrivacyText,
+  getDefaultTermsText,
+} from "@/lib/legal-content";
+import { submitArrepentimientoRequest } from "@/lib/arrepentimiento";
 
 export interface ExperienceFooterConfig {
   description?: string;
@@ -50,18 +57,29 @@ export function ExperienceFooter({
   const [arrepentimientoCode, setArrepentimientoCode] = useState("");
   const [arrepentimientoEmail, setArrepentimientoEmail] = useState("");
   const [arrepentimientoSent, setArrepentimientoSent] = useState(false);
+  const [arrepentimientoTracking, setArrepentimientoTracking] = useState("");
+  const [arrepentimientoLoading, setArrepentimientoLoading] = useState(false);
 
   const description =
     config?.description ||
     "Ecosistema integral de turismo receptivo, movilidad y experiencias en destino.";
-  const email = config?.email?.trim() || "hola@travelapp.ar";
-  const phone = config?.phone?.trim() || "0810-220-0018";
+  const email = config?.email?.trim() || COMPANY_LEGAL_INFO.emailOficial;
+  const phone = config?.phone?.trim() || COMPANY_LEGAL_INFO.telefonoOficial;
   const phoneHref = `tel:${phone.replace(/[^+\d]/g, "") || "08102200018"}`;
-  const whatsappUrl = config?.whatsappUrl?.trim() || "https://wa.me/5493812000712";
-  const whatsappDisplay = config?.whatsappDisplay?.trim() || "+54 9 381 200-0712";
+  const whatsappUrl = config?.whatsappUrl?.trim() || COMPANY_LEGAL_INFO.whatsappUrl;
+  const whatsappDisplay = config?.whatsappDisplay?.trim() || COMPANY_LEGAL_INFO.whatsappOficial;
   const copyrightText =
     config?.copyrightText ||
-    "Copyright © 2026 TravelApp Ecosistema. Todos los derechos reservados.";
+    `Copyright © 2026 ${COMPANY_LEGAL_INFO.razonSocial} · TravelApp Experience. Todos los derechos reservados.`;
+
+  const privacidadContent =
+    config?.privacidad?.trim() && config.privacidad.trim().length > 260
+      ? config.privacidad.trim()
+      : getDefaultPrivacyText("experience");
+  const terminosContent =
+    config?.terminos?.trim() && config.terminos.trim().length > 260
+      ? config.terminos.trim()
+      : getDefaultTermsText("experience");
 
   // Si se pasa config explícita, ocultar redes vacías; si no hay config, mostrar defaults
   const hasConfig = Boolean(config);
@@ -75,13 +93,32 @@ export function ExperienceFooter({
   const isArcaHtml = arcaQr.includes("<") && arcaQr.includes(">");
   const isArcaImg = /^https?:\/\/|^data:image\/|^\//i.test(arcaQr);
 
-  const handleArrepentimientoSubmit = (e: React.FormEvent) => {
+  const atavytRaw = (config?.atavyt || "").trim();
+  const hasAtavytSeal = Boolean(
+    atavytRaw &&
+      atavytRaw.toUpperCase() !== "ATAVYT" &&
+      (atavytRaw.includes("<") || /^https?:\/\/|^data:image\/|^\//i.test(atavytRaw))
+  );
+
+  const baseDatosRaw = (config?.baseDatosSello || "").trim();
+  const isBaseDatosHtml = baseDatosRaw.includes("<") && baseDatosRaw.includes(">");
+  const isBaseDatosImg = /^https?:\/\/|^data:image\/|^\//i.test(baseDatosRaw);
+  const hasBaseDatosSeal = isBaseDatosHtml || isBaseDatosImg;
+
+  const handleArrepentimientoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (arrepentimientoLoading) return;
+    setArrepentimientoLoading(true);
+    const result = await submitArrepentimientoRequest({
+      unit: "experience",
+      bookingCode: arrepentimientoCode,
+      email: arrepentimientoEmail,
+    });
+    setArrepentimientoTracking(result.trackingCode);
+    setArrepentimientoLoading(false);
     setArrepentimientoSent(true);
-    setTimeout(() => {
-      setArrepentimientoSent(false);
-      setModalType(null);
-    }, 3000);
+    setArrepentimientoCode("");
+    setArrepentimientoEmail("");
   };
 
   return (
@@ -301,13 +338,33 @@ export function ExperienceFooter({
                   onClick={() => setModalType("terminos")}
                   className="hover:text-white transition-colors cursor-pointer text-left"
                 >
-                  Términos y condiciones de uso de la app
+                  Términos y condiciones
                 </button>
+              </li>
+              <li>
+                <Link
+                  href="/politica-de-cookies"
+                  className="hover:text-white transition-colors"
+                >
+                  Política de cookies
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/eliminacion-de-datos"
+                  className="hover:text-white transition-colors"
+                >
+                  Eliminación de datos
+                </Link>
               </li>
               <li className="pt-2">
                 <button
                   type="button"
-                  onClick={() => setModalType("arrepentimiento")}
+                  onClick={() => {
+                    setArrepentimientoSent(false);
+                    setArrepentimientoTracking("");
+                    setModalType("arrepentimiento");
+                  }}
                   className="px-4 py-2 rounded-full border border-white/30 hover:border-white text-white text-[12px] font-normal transition-colors cursor-pointer"
                 >
                   Botón de arrepentimiento
@@ -317,40 +374,39 @@ export function ExperienceFooter({
           </div>
         </div>
 
-        {/* 2. BARRA INSTITUCIONAL: QR ARCA + ATAVyT + BASE DE DATOS */}
+        {/* 2. BARRA INSTITUCIONAL: QR ARCA + SELLOS ACTIVOS */}
         <div className="py-6 border-b border-white/10 flex flex-wrap items-center justify-between gap-6">
           <div className="flex flex-wrap items-center gap-6">
             {/* Espacio Código QR ARCA */}
-            <div className="flex items-center gap-2.5">
-              {isArcaHtml ? (
-                <div
-                  className="bg-white rounded-lg p-1 flex items-center justify-center [&_img]:h-10 [&_img]:w-auto [&_img]:object-contain"
-                  dangerouslySetInnerHTML={{ __html: arcaQr }}
-                />
-              ) : isArcaImg ? (
-                <div className="w-10 h-10 rounded-lg bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden">
-                  <img src={arcaQr} alt="QR ARCA" className="w-full h-full object-contain" />
-                </div>
-              ) : (
-                <div className="w-10 h-10 rounded-lg bg-white p-1 flex items-center justify-center shrink-0">
-                  <QrCode className="w-8 h-8 text-[#0a2a5b]" />
-                </div>
-              )}
-              <div className="text-[11px] leading-tight">
-                <div className="font-semibold text-white">Inscripción ARCA</div>
-                <div className="text-white/60">Data Fiscal Oficial</div>
-              </div>
-            </div>
-
-            {/* Espacio Logo ATAVyT */}
-            {(!hasConfig || config?.atavyt !== "") && (
-              <div className="flex items-center gap-2.5 pl-6 border-l border-white/15">
-                {config?.atavyt && /^https?:\/\/|^data:image\/|^\//i.test(config.atavyt.trim()) ? (
-                  <img src={config.atavyt.trim()} alt="ATAVyT" className="h-8 w-auto object-contain rounded bg-white p-1" />
+            {(isArcaHtml || isArcaImg) && (
+              <div className="flex items-center gap-2.5">
+                {isArcaHtml ? (
+                  <div
+                    className="bg-white rounded-lg p-1 flex items-center justify-center [&_img]:h-10 [&_img]:w-auto [&_img]:object-contain"
+                    dangerouslySetInnerHTML={{ __html: arcaQr }}
+                  />
                 ) : (
-                  <div className="px-2.5 py-1.5 rounded bg-white/10 border border-white/20 text-[11px] font-semibold text-white tracking-tight">
-                    {config?.atavyt?.trim() || "ATAVyT"}
+                  <div className="w-10 h-10 rounded-lg bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                    <img src={arcaQr} alt="QR ARCA" className="w-full h-full object-contain" />
                   </div>
+                )}
+                <div className="text-[11px] leading-tight">
+                  <div className="font-semibold text-white">Inscripción ARCA</div>
+                  <div className="text-white/60">Data Fiscal Oficial</div>
+                </div>
+              </div>
+            )}
+
+            {/* Espacio Logo ATAVyT (solo visible cuando esté cargado en CMS) */}
+            {hasAtavytSeal && (
+              <div className="flex items-center gap-2.5 pl-6 border-l border-white/15">
+                {atavytRaw.includes("<") ? (
+                  <div
+                    className="bg-white rounded p-1 [&_img]:h-8 [&_img]:w-auto"
+                    dangerouslySetInnerHTML={{ __html: atavytRaw }}
+                  />
+                ) : (
+                  <img src={atavytRaw} alt="ATAVyT" className="h-8 w-auto object-contain rounded bg-white p-1" />
                 )}
                 <div className="text-[11px] leading-tight">
                   <div className="font-semibold text-white">Socio Activo</div>
@@ -359,26 +415,32 @@ export function ExperienceFooter({
               </div>
             )}
 
-            {/* Espacio Base de Datos */}
-            {(!hasConfig || config?.baseDatosSello !== "") && (
+            {/* Espacio Sello RNBD AAIP (solo visible cuando esté cargado en CMS) */}
+            {hasBaseDatosSeal && (
               <div className="flex items-center gap-2.5 pl-6 border-l border-white/15">
-                {config?.baseDatosSello && /^https?:\/\/|^data:image\/|^\//i.test(config.baseDatosSello.trim()) ? (
-                  <img src={config.baseDatosSello.trim()} alt="RNBD" className="h-8 w-auto object-contain rounded bg-white p-1" />
+                {isBaseDatosHtml ? (
+                  <div
+                    className="bg-white rounded-lg p-1 flex items-center justify-center [&_img]:h-10 [&_img]:w-auto [&_img]:object-contain"
+                    dangerouslySetInnerHTML={{ __html: baseDatosRaw }}
+                  />
                 ) : (
-                  <div className="px-2.5 py-1.5 rounded bg-white/10 border border-white/20 text-[11px] font-semibold text-white tracking-tight">
-                    RNBD
-                  </div>
+                  <img src={baseDatosRaw} alt="Registro Nacional de Bases de Datos AAIP" className="h-10 w-auto object-contain rounded bg-white p-1" />
                 )}
                 <div className="text-[11px] leading-tight">
-                  <div className="font-semibold text-white">Base de Datos</div>
-                  <div className="text-white/60">Ley N° 25.326 PDP</div>
+                  <div className="font-semibold text-white">Base de Datos AAIP</div>
+                  <div className="text-white/60">Ley N.º 25.326 PDP</div>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="text-[11px] text-white/50">
-            {copyrightText}
+          <div className="text-[11px] text-white/65 space-y-0.5 text-left md:text-right">
+            <div className="font-semibold text-white/85">
+              {COMPANY_LEGAL_INFO.razonSocial} · CUIT {COMPANY_LEGAL_INFO.cuit}
+            </div>
+            <div className="text-white/55">
+              {COMPANY_LEGAL_INFO.domicilioCorto} · {copyrightText}
+            </div>
           </div>
         </div>
       </div>
@@ -386,7 +448,7 @@ export function ExperienceFooter({
       {/* MODALES LEGALES */}
       {modalType && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4 overflow-y-auto">
-          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl p-6 sm:p-8 text-[#1d1d1f] animate-in fade-in zoom-in-95 duration-200 max-h-[85vh] overflow-y-auto">
+          <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl p-6 sm:p-8 text-[#1d1d1f] animate-in fade-in zoom-in-95 duration-200 max-h-[85vh] overflow-y-auto">
             <button
               type="button"
               onClick={() => setModalType(null)}
@@ -396,46 +458,56 @@ export function ExperienceFooter({
             </button>
 
             {modalType === "privacidad" && (
-              <div>
-                <h3 className="text-xl font-semibold mb-3 text-[#1d1d1f]">
-                  Política de Privacidad
+              <div className="space-y-4">
+                <h3 className="text-xl font-semibold text-[#1d1d1f] pr-8">
+                  Política de Privacidad — TravelApp Experience
                 </h3>
-                {config?.privacidad?.trim() ? (
-                  <div className="text-sm text-[#86868b] leading-relaxed whitespace-pre-line">
-                    {config.privacidad}
-                  </div>
-                ) : (
-                  <div className="space-y-3 text-sm text-[#86868b] leading-relaxed">
-                    <p>
-                      En <strong className="text-[#1d1d1f]">TravelApp Ecosistema</strong> protegemos los datos personales de nuestros usuarios conforme a la Ley N° 25.326 de Protección de Datos Personales.
-                    </p>
-                    <p>
-                      La información recabada en las reservas de excursiones y traslados se utiliza exclusivamente para la coordinación operativa, emisión de seguros y facturación ante ARCA.
-                    </p>
-                  </div>
-                )}
+                <div className="text-xs sm:text-sm text-[#515154] leading-relaxed whitespace-pre-line">
+                  {privacidadContent}
+                </div>
+                <div className="pt-3 border-t border-[#e5e5ea] flex items-center justify-between">
+                  <Link
+                    href="/privacidad/experience"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0071e3] hover:underline"
+                  >
+                    <span>Abrir página legal completa</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setModalType(null)}
+                    className="px-4 py-1.5 rounded-full bg-[#0a2a5b] text-white text-xs cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
               </div>
             )}
 
             {modalType === "terminos" && (
-              <div>
-                <h3 className="text-xl font-semibold mb-3 text-[#1d1d1f]">
-                  Términos y Condiciones de Uso de la App
+              <div className="space-y-4">
+                <h3 className="text-xl font-semibold text-[#1d1d1f] pr-8">
+                  Términos y Condiciones — TravelApp Experience
                 </h3>
-                {config?.terminos?.trim() ? (
-                  <div className="text-sm text-[#86868b] leading-relaxed whitespace-pre-line">
-                    {config.terminos}
-                  </div>
-                ) : (
-                  <div className="space-y-3 text-sm text-[#86868b] leading-relaxed">
-                    <p>
-                      <strong className="text-[#1d1d1f]">1. Tiempo de Reserva:</strong> Toda reserva respeta el plazo de confirmación y pago configurado según la anticipación del servicio.
-                    </p>
-                    <p>
-                      <strong className="text-[#1d1d1f]">2. Operatoria Oficial:</strong> Todos los servicios son operados con vehículos habilitados y guías matriculados.
-                    </p>
-                  </div>
-                )}
+                <div className="text-xs sm:text-sm text-[#515154] leading-relaxed whitespace-pre-line">
+                  {terminosContent}
+                </div>
+                <div className="pt-3 border-t border-[#e5e5ea] flex items-center justify-between">
+                  <Link
+                    href="/terminos/experience"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0071e3] hover:underline"
+                  >
+                    <span>Abrir página legal completa</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setModalType(null)}
+                    className="px-4 py-1.5 rounded-full bg-[#0a2a5b] text-white text-xs cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
               </div>
             )}
 
@@ -449,13 +521,18 @@ export function ExperienceFooter({
                 </p>
 
                 {arrepentimientoSent ? (
-                  <div className="py-6 text-center space-y-2 bg-[#f5f5f7] rounded-2xl p-4">
+                  <div className="py-6 text-center space-y-2.5 bg-[#f5f5f7] rounded-2xl p-4">
                     <ShieldCheck className="w-8 h-8 text-emerald-600 mx-auto" />
                     <div className="text-sm font-semibold text-[#1d1d1f]">
                       Solicitud Registrada
                     </div>
+                    {arrepentimientoTracking && (
+                      <div className="text-xs font-mono font-bold text-[#0a2a5b] bg-white px-3 py-1 rounded-lg inline-block border border-[#d2d2d7]">
+                        Código de trámite: {arrepentimientoTracking}
+                      </div>
+                    )}
                     <div className="text-xs text-[#86868b]">
-                      Recibirás el comprobante en tu correo electrónico.
+                      Te responderemos dentro de las 24 horas hábiles a tu correo electrónico.
                     </div>
                   </div>
                 ) : (

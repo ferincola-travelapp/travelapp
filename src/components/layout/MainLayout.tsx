@@ -74,7 +74,13 @@ function AppShell({
     pathname === "/descargas" ||
     pathname.startsWith("/descargas/") ||
     pathname === "/politica-de-cookies" ||
-    pathname.startsWith("/politica-de-cookies");
+    pathname.startsWith("/politica-de-cookies") ||
+    pathname === "/privacidad" ||
+    pathname.startsWith("/privacidad/") ||
+    pathname === "/terminos" ||
+    pathname.startsWith("/terminos/") ||
+    pathname === "/eliminacion-de-datos" ||
+    pathname.startsWith("/eliminacion-de-datos/");
 
   if (hideShell) {
     // Login (and other standalone pages) render without any chrome

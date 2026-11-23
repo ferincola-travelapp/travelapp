@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
 import {
   Gift,
   ArrowLeft,
@@ -392,10 +393,12 @@ export default function RewardsCanjesClient() {
       <footer className="bg-slate-900 text-slate-400 border-t border-slate-800 py-12 px-6">
         <div className="mx-auto max-w-7xl flex flex-col md:flex-row items-center justify-between gap-6 text-xs">
           <img src="/assets/rewards_blanco.svg" alt="TravelApp Rewards" className="h-7 w-auto object-contain" />
-          <p>© 2026 TravelApp Rewards. Una marca de TravelApp s.a.s.</p>
-          <div className="flex gap-4">
-            <a href="#" className="hover:text-slate-300">Términos de Servicio</a>
-            <a href="#" className="hover:text-slate-300">Políticas de Privacidad</a>
+          <p>© 2026 TravelApp Rewards · TravelApp S.A.S. (CUIT 30-71922034-3) · Perú 1961, Yerba Buena, Tucumán (CP 4107)</p>
+          <div className="flex flex-wrap gap-4">
+            <Link href="/terminos/rewards" className="hover:text-white underline">Términos y Condiciones</Link>
+            <Link href="/privacidad/rewards" className="hover:text-white underline">Política de Privacidad</Link>
+            <Link href="/politica-de-cookies" className="hover:text-white underline">Cookies</Link>
+            <Link href="/eliminacion-de-datos" className="hover:text-white underline">Eliminación de Datos</Link>
           </div>
         </div>
       </footer>

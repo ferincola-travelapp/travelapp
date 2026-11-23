@@ -17,14 +17,14 @@ interface FiscalInfo {
 }
 
 const DEFAULT_FISCAL: FiscalInfo = {
-  razonSocial: 'TravelApp s.a.s.',
+  razonSocial: 'TravelApp S.A.S.',
   cuit: '30-71922034-3',
   condicionIva: 'Responsable Inscripto',
   ingresosBrutos: '',
-  domicilioFiscal: '',
+  domicilioFiscal: 'Perú 1961, Yerba Buena, Tucumán, C.P. 4107',
   inicioActividades: '',
   puntoVentaAfip: '0001',
-  emailFacturacion: 'administracion@travelapp.ar',
+  emailFacturacion: 'hola@travelapp.ar',
 };
 
 export function FiscalTab() {

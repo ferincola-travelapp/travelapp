@@ -45,6 +45,12 @@ import {
 import { doc, onSnapshot, collection, query, limit } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { TravisOmnichannelWidget } from "@/components/shared/TravisOmnichannelWidget";
+import {
+  COMPANY_LEGAL_INFO,
+  getDefaultPrivacyText,
+  getDefaultTermsText,
+} from "@/lib/legal-content";
+import { submitArrepentimientoRequest } from "@/lib/arrepentimiento";
 
 interface LunaViajeraLandingProps {
   initialCms?: any;
@@ -181,9 +187,17 @@ const DEFAULT_LUNA_CMS = {
   contacto: {
     whatsapp: "381 398-1479",
     telefono: "0810-220-0018",
-    email: "lunaviajera@travelapp.ar",
+    email: "hola@travelapp.ar",
     instagram: "@lunaviajera.turismo",
-    ubicacion: "Yerba Buena — Tucumán"
+    ubicacion: "Perú 1961, Yerba Buena — Tucumán (CP 4107)"
+  },
+  legales: {
+    privacidad: getDefaultPrivacyText("lunaviajera"),
+    terminos: getDefaultTermsText("lunaviajera")
+  },
+  sellosLegales: {
+    arcaQr: "",
+    baseDatosSello: ""
   }
 };
 
@@ -568,6 +582,55 @@ export default function LunaViajeraLandingClient({ initialCms }: LunaViajeraLand
   // Preguntas para Travis
   const [travisInput, setTravisInput] = useState("");
   const [travisResponse, setTravisResponse] = useState<string | null>(null);
+
+  // Modales Legales & Botón de Arrepentimiento (Ley 24.240 / Ley 25.326)
+  const [legalModal, setLegalModal] = useState<"privacidad" | "terminos" | "arrepentimiento" | null>(null);
+  const [arrepCode, setArrepCode] = useState("");
+  const [arrepEmail, setArrepEmail] = useState("");
+  const [arrepDni, setArrepDni] = useState("");
+  const [arrepLoading, setArrepLoading] = useState(false);
+  const [arrepTracking, setArrepTracking] = useState("");
+  const [arrepSent, setArrepSent] = useState(false);
+
+  const handleLunaArrepentimiento = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (arrepLoading) return;
+    setArrepLoading(true);
+    const result = await submitArrepentimientoRequest({
+      unit: "lunaviajera",
+      bookingCode: arrepCode,
+      dniOrCuit: arrepDni,
+      email: arrepEmail,
+    });
+    setArrepTracking(result.trackingCode);
+    setArrepLoading(false);
+    setArrepSent(true);
+    setArrepCode("");
+    setArrepEmail("");
+    setArrepDni("");
+  };
+
+  const renderLunaSeal = (raw: string | undefined, alt: string) => {
+    const val = (raw || "").trim();
+    if (!val) return null;
+    if (val.includes("<") && val.includes(">")) {
+      return (
+        <div
+          title={alt}
+          className="bg-white rounded-lg p-1 flex items-center justify-center [&_img]:max-h-10 [&_img]:w-auto [&_img]:object-contain"
+          dangerouslySetInnerHTML={{ __html: val }}
+        />
+      );
+    }
+    if (/^https?:\/\/|^data:image\/|^\//i.test(val)) {
+      return (
+        <div className="bg-white rounded-lg p-1 flex items-center justify-center">
+          <img src={val} alt={alt} className="max-h-10 w-auto object-contain" />
+        </div>
+      );
+    }
+    return null;
+  };
 
   const handleAskTravis = (question: string) => {
     setTravisInput(question);
@@ -1347,30 +1410,62 @@ export default function LunaViajeraLandingClient({ initialCms }: LunaViajeraLand
               </div>
             </div>
 
-            {/* Columna 3: Sellos Legales y Redes */}
+            {/* Columna 3: Legales, Botón de Arrepentimiento y Sellos */}
             <div className="lg:col-span-3 space-y-3">
               <h4 className="text-xs font-black uppercase tracking-wider text-[#DFB15B]">
-                Confianza & Redes
+                Marco Legal &amp; Confianza
               </h4>
 
-              <div className="space-y-2">
+              <div className="space-y-2 text-xs">
                 <a
                   href="https://instagram.com/lunaviajera.turismo"
                   target="_blank"
                   rel="noreferrer"
-                  className="text-xs font-bold text-white hover:text-[#DFB15B] block"
+                  className="font-bold text-white hover:text-[#DFB15B] block"
                 >
                   📸 {cms?.contacto?.instagram || "@lunaviajera.turismo"}
                 </a>
 
-                <div className="pt-2 flex flex-wrap gap-2">
-                  <div className="bg-[#082419] px-2.5 py-1.5 rounded-lg border border-[#DFB15B]/30 text-[10px] font-bold text-[#EDE6D8]">
-                    🏛️ ARCA / AFIP
-                  </div>
-                  <div className="bg-[#082419] px-2.5 py-1.5 rounded-lg border border-[#DFB15B]/30 text-[10px] font-bold text-[#EDE6D8]">
-                    🔒 Ley 25.326 Datos
-                  </div>
+                <div className="pt-1 flex flex-col items-start gap-1.5 text-[#EDE6D8]/85">
+                  <button
+                    type="button"
+                    onClick={() => setLegalModal("privacidad")}
+                    className="hover:text-[#DFB15B] transition cursor-pointer text-left"
+                  >
+                    Política de Privacidad
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLegalModal("terminos")}
+                    className="hover:text-[#DFB15B] transition cursor-pointer text-left"
+                  >
+                    Términos y Condiciones
+                  </button>
+                  <Link href="/politica-de-cookies" className="hover:text-[#DFB15B] transition">
+                    Política de Cookies
+                  </Link>
+                  <Link href="/eliminacion-de-datos" className="hover:text-[#DFB15B] transition">
+                    Eliminación de Datos
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setArrepSent(false);
+                      setArrepTracking("");
+                      setLegalModal("arrepentimiento");
+                    }}
+                    className="mt-1.5 px-3.5 py-1.5 rounded-xl border border-[#DFB15B]/50 hover:border-[#DFB15B] text-[#DFB15B] hover:bg-[#DFB15B]/10 font-bold text-[11px] transition cursor-pointer"
+                  >
+                    Botón de Arrepentimiento
+                  </button>
                 </div>
+
+                {(cms?.sellosLegales?.arcaQr?.trim() || cms?.sellosLegales?.baseDatosSello?.trim()) && (
+                  <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                    {renderLunaSeal(cms?.sellosLegales?.arcaQr, "ARCA Data Fiscal")}
+                    {renderLunaSeal(cms?.sellosLegales?.baseDatosSello, "Base de Datos AAIP")}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1378,12 +1473,157 @@ export default function LunaViajeraLandingClient({ initialCms }: LunaViajeraLand
 
           {/* Copyright Final */}
           <div className="pt-8 border-t border-[#DFB15B]/20 flex flex-col sm:flex-row items-center justify-between text-xs text-[#EDE6D8]/60 gap-4">
-            <p>© {new Date().getFullYear()} Luna Viajera. Creando Recuerdos. Ecosistema TravelApp s.a.s.</p>
-            <p className="text-[11px]">Agencia de Viajes y Turismo Minorista • Salidas Locales</p>
+            <p>
+              © {new Date().getFullYear()} Luna Viajera · Operado por {COMPANY_LEGAL_INFO.razonSocial} (CUIT {COMPANY_LEGAL_INFO.cuit})
+            </p>
+            <p className="text-[11px]">
+              {COMPANY_LEGAL_INFO.domicilioCorto} · {COMPANY_LEGAL_INFO.emailOficial}
+            </p>
           </div>
 
         </div>
       </footer>
+
+      {/* MODAL LEGAL & BOTÓN DE ARREPENTIMIENTO LUNA VIAJERA */}
+      {legalModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLegalModal(null)}
+        >
+          <div
+            className="bg-[#0B3324] border-2 border-[#DFB15B] rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl relative max-h-[85vh] flex flex-col text-[#F5F2EB]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setLegalModal(null)}
+              className="absolute top-4 right-4 text-[#EDE6D8] hover:text-[#DFB15B] p-1.5 rounded-full bg-[#082419] cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            {legalModal === "privacidad" && (
+              <>
+                <h3 className="text-xl font-black text-[#DFB15B] font-serif mb-4 pr-8">
+                  Política de Privacidad — Luna Viajera
+                </h3>
+                <div className="overflow-y-auto pr-2 flex-1 text-xs sm:text-sm text-[#EDE6D8] leading-relaxed whitespace-pre-line">
+                  {cms?.legales?.privacidad?.trim() && cms.legales.privacidad.trim().length > 260
+                    ? cms.legales.privacidad.trim()
+                    : getDefaultPrivacyText("lunaviajera")}
+                </div>
+                <div className="pt-4 mt-4 border-t border-[#DFB15B]/25 flex flex-wrap items-center justify-between gap-3">
+                  <Link
+                    href="/privacidad/lunaviajera"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#DFB15B] hover:underline"
+                  >
+                    <span>Abrir página legal completa</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setLegalModal(null)}
+                    className="px-4 py-2 rounded-xl bg-[#082419] border border-[#DFB15B]/40 text-xs font-bold cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              </>
+            )}
+
+            {legalModal === "terminos" && (
+              <>
+                <h3 className="text-xl font-black text-[#DFB15B] font-serif mb-4 pr-8">
+                  Términos y Condiciones — Luna Viajera
+                </h3>
+                <div className="overflow-y-auto pr-2 flex-1 text-xs sm:text-sm text-[#EDE6D8] leading-relaxed whitespace-pre-line">
+                  {cms?.legales?.terminos?.trim() && cms.legales.terminos.trim().length > 260
+                    ? cms.legales.terminos.trim()
+                    : getDefaultTermsText("lunaviajera")}
+                </div>
+                <div className="pt-4 mt-4 border-t border-[#DFB15B]/25 flex flex-wrap items-center justify-between gap-3">
+                  <Link
+                    href="/terminos/lunaviajera"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#DFB15B] hover:underline"
+                  >
+                    <span>Abrir página legal completa</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setLegalModal(null)}
+                    className="px-4 py-2 rounded-xl bg-[#082419] border border-[#DFB15B]/40 text-xs font-bold cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              </>
+            )}
+
+            {legalModal === "arrepentimiento" && (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-xl font-black text-[#DFB15B] font-serif pr-8">
+                    Botón de Arrepentimiento (Ley N.º 24.240)
+                  </h3>
+                  <p className="text-xs text-[#EDE6D8]/80 mt-1">
+                    Podés revocar tu reserva online dentro de los 10 días corridos desde la contratación (Resolución SCI N.º 424/2020), siempre que la excursión no haya sido realizada.
+                  </p>
+                </div>
+
+                {arrepSent ? (
+                  <div className="p-5 bg-[#082419] border border-[#DFB15B]/40 rounded-2xl text-center space-y-2">
+                    <CheckCircle className="h-9 w-9 text-[#25D366] mx-auto" />
+                    <h4 className="font-black text-base text-white">Solicitud Registrada</h4>
+                    {arrepTracking && (
+                      <p className="text-xs font-mono font-black text-[#DFB15B]">
+                        Código de trámite: {arrepTracking}
+                      </p>
+                    )}
+                    <p className="text-xs text-[#EDE6D8]/80">
+                      Te responderemos dentro de las próximas 24 horas hábiles.
+                    </p>
+                  </div>
+                ) : (
+                  <form onSubmit={handleLunaArrepentimiento} className="space-y-3 text-xs">
+                    <input
+                      type="text"
+                      required
+                      value={arrepCode}
+                      onChange={(e) => setArrepCode(e.target.value)}
+                      placeholder="Código de reserva (Ej. LV-123456) *"
+                      className="w-full bg-[#082419] border border-[#DFB15B]/40 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-[#DFB15B]"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={arrepDni}
+                      onChange={(e) => setArrepDni(e.target.value)}
+                      placeholder="DNI del titular *"
+                      className="w-full bg-[#082419] border border-[#DFB15B]/40 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-[#DFB15B]"
+                    />
+                    <input
+                      type="email"
+                      required
+                      value={arrepEmail}
+                      onChange={(e) => setArrepEmail(e.target.value)}
+                      placeholder="Correo electrónico *"
+                      className="w-full bg-[#082419] border border-[#DFB15B]/40 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-[#DFB15B]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={arrepLoading}
+                      className="w-full py-3 rounded-xl bg-gradient-to-r from-[#DFB15B] via-[#F4D375] to-[#C59B3F] text-[#0A2E20] font-black uppercase tracking-wider cursor-pointer disabled:opacity-60"
+                    >
+                      {arrepLoading ? "Enviando..." : "Confirmar Revocación"}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ─────────────────────────────────────────────────────────────
           8. BURBUJA FLOTANTE DE TRAVIS OMNICHANNEL WIDGET

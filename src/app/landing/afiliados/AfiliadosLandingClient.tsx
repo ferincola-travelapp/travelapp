@@ -14,6 +14,7 @@ import {
   Mail,
   Briefcase,
   QrCode,
+  ExternalLink,
 } from "lucide-react";
 import { doc, onSnapshot, collection, addDoc } from "firebase/firestore";
 import {
@@ -25,6 +26,11 @@ import { db, storage } from "@/lib/firebase";
 import { DEFAULT_EXPERIENCE_TIERS } from "@/lib/commissions";
 import { TravisOmnichannelWidget } from "@/components/shared/TravisOmnichannelWidget";
 import { OtaPromoPushPop } from "@/components/ota/OtaPromoPushPop";
+import {
+  COMPANY_LEGAL_INFO,
+  getDefaultPrivacyText,
+  getDefaultTermsText,
+} from "@/lib/legal-content";
 
 const MAX_CV_BYTES = 5 * 1024 * 1024;
 const MAX_FALLBACK_DATAURL_BYTES = 700 * 1024;
@@ -149,13 +155,11 @@ const DEFAULT_AFILIADOS_CMS_DATA = {
     whatsappDisplay: "+54 9 381 200-0712",
   },
   legales: {
-    razonSocial: "TravelApp S.A.S.",
-    cuit: "30-71829340-9",
-    domicilio: "San Miguel de Tucumán, Argentina",
-    terminos:
-      "Al participar del Programa de Afiliados y Partners, el usuario acepta los términos comerciales y de atribución vigentes de TravelApp S.A.S.",
-    privacidad:
-      "TravelApp S.A.S. garantiza la confidencialidad y protección de los datos personales y bancarios de conformidad con la Ley N° 25.326.",
+    razonSocial: COMPANY_LEGAL_INFO.razonSocial,
+    cuit: COMPANY_LEGAL_INFO.cuit,
+    domicilio: COMPANY_LEGAL_INFO.domicilioCorto,
+    terminos: getDefaultTermsText("afiliados"),
+    privacidad: getDefaultPrivacyText("afiliados"),
   },
   redesSociales: {
     facebook: "https://facebook.com/travelapp.ar",
@@ -190,6 +194,7 @@ export default function AfiliadosLandingClient() {
   const [legalModal, setLegalModal] = useState<{
     title: string;
     content: string;
+    fullPageHref: string;
   } | null>(null);
 
   // Escuchar matriz de niveles en tiempo real desde Firestore
@@ -1277,15 +1282,30 @@ export default function AfiliadosLandingClient() {
             <div className="md:col-span-2 space-y-2.5 text-[12px]">
               <h4 className="font-semibold text-white tracking-tight">Legales</h4>
               <ul className="space-y-2 text-white/70">
-                <li>{cmsData.legales?.razonSocial}</li>
-                <li>CUIT: {cmsData.legales?.cuit}</li>
+                <li>{cmsData.legales?.razonSocial || COMPANY_LEGAL_INFO.razonSocial}</li>
+                <li>
+                  CUIT:{" "}
+                  {(() => {
+                    const rawCuit = String(cmsData.legales?.cuit || "").trim();
+                    return rawCuit &&
+                      rawCuit !== "30-71829340-9" &&
+                      rawCuit !== "30-71829304-8"
+                      ? rawCuit
+                      : COMPANY_LEGAL_INFO.cuit;
+                  })()}
+                </li>
                 <li>
                   <button
                     type="button"
                     onClick={() =>
                       setLegalModal({
-                        title: "Términos y Condiciones",
-                        content: cmsData.legales?.terminos,
+                        title: "Términos y Condiciones — TravelApp Afiliados",
+                        content:
+                          cmsData.legales?.terminos?.trim() &&
+                          cmsData.legales.terminos.trim().length > 260
+                            ? cmsData.legales.terminos.trim()
+                            : getDefaultTermsText("afiliados"),
+                        fullPageHref: "/terminos/afiliados",
                       })
                     }
                     className="hover:text-white transition-colors text-left cursor-pointer"
@@ -1298,14 +1318,29 @@ export default function AfiliadosLandingClient() {
                     type="button"
                     onClick={() =>
                       setLegalModal({
-                        title: "Política de Privacidad",
-                        content: cmsData.legales?.privacidad,
+                        title: "Política de Privacidad — TravelApp Afiliados",
+                        content:
+                          cmsData.legales?.privacidad?.trim() &&
+                          cmsData.legales.privacidad.trim().length > 260
+                            ? cmsData.legales.privacidad.trim()
+                            : getDefaultPrivacyText("afiliados"),
+                        fullPageHref: "/privacidad/afiliados",
                       })
                     }
                     className="hover:text-white transition-colors text-left cursor-pointer"
                   >
                     Política de privacidad
                   </button>
+                </li>
+                <li>
+                  <Link href="/politica-de-cookies" className="hover:text-white transition-colors">
+                    Política de cookies
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/eliminacion-de-datos" className="hover:text-white transition-colors">
+                    Eliminación de datos
+                  </Link>
                 </li>
               </ul>
             </div>
@@ -1355,10 +1390,10 @@ export default function AfiliadosLandingClient() {
             </div>
           </div>
 
-          {/* Barra Institucional QR ARCA + ATAVyT + RNBD */}
+          {/* Barra Institucional QR ARCA + Sellos activos */}
           <div className="py-6 border-b border-white/10 flex flex-wrap items-center justify-between gap-6">
             <div className="flex flex-wrap items-center gap-6">
-              {cmsData.sellosLegales?.arcaQr ? (
+              {cmsData.sellosLegales?.arcaQr?.trim() && (
                 <div className="flex items-center gap-2.5">
                   <RenderLegalSeal content={cmsData.sellosLegales.arcaQr} alt="ARCA Data Fiscal" />
                   <div className="text-[11px] leading-tight">
@@ -1366,63 +1401,33 @@ export default function AfiliadosLandingClient() {
                     <div className="text-white/60">Data Fiscal Oficial</div>
                   </div>
                 </div>
-              ) : (
-                <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 bg-white p-1 flex items-center justify-center shrink-0">
-                    <QrCode className="w-8 h-8 text-[#0a2a5b]" />
-                  </div>
-                  <div className="text-[11px] leading-tight">
-                    <div className="font-semibold text-white">Inscripción ARCA</div>
-                    <div className="text-white/60">Data Fiscal Oficial</div>
-                  </div>
-                </div>
               )}
 
-              <div className="flex items-center gap-2.5 pl-6 border-l border-white/15">
-                <div className="px-2.5 py-1.5 bg-white/10 border border-white/20 text-[11px] font-semibold text-white tracking-tight">
-                  ATAVyT
-                </div>
-                <div className="text-[11px] leading-tight">
-                  <div className="font-semibold text-white">Socio Activo</div>
-                  <div className="text-white/60">Agencias de Viajes y Turismo</div>
-                </div>
-              </div>
-
-              {cmsData.sellosLegales?.baseDatosSello ? (
+              {cmsData.sellosLegales?.baseDatosSello?.trim() && (
                 <div className="flex items-center gap-2.5 pl-6 border-l border-white/15">
                   <RenderLegalSeal
                     content={cmsData.sellosLegales.baseDatosSello}
-                    alt="Base de Datos"
+                    alt="Base de Datos AAIP"
                   />
                   <div className="text-[11px] leading-tight">
-                    <div className="font-semibold text-white">Base de Datos</div>
-                    <div className="text-white/60">Ley N° 25.326 PDP</div>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2.5 pl-6 border-l border-white/15">
-                  <div className="px-2.5 py-1.5 bg-white/10 border border-white/20 text-[11px] font-semibold text-white tracking-tight">
-                    RNBD
-                  </div>
-                  <div className="text-[11px] leading-tight">
-                    <div className="font-semibold text-white">Base de Datos</div>
-                    <div className="text-white/60">Ley N° 25.326 PDP</div>
+                    <div className="font-semibold text-white">Base de Datos AAIP</div>
+                    <div className="text-white/60">Ley N.º 25.326 PDP</div>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="text-[11px] text-white/50">
-              Ecosistema Auditado · Concorde 360
+            <div className="text-[11px] text-white/65">
+              {COMPANY_LEGAL_INFO.razonSocial} · CUIT {COMPANY_LEGAL_INFO.cuit}
             </div>
           </div>
 
           <div className="pt-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-white/55">
             <p>
               {cmsData.footer?.copyrightText ||
-                `© 2026 ${cmsData.legales?.razonSocial || "TravelApp S.A.S."} — Todos los derechos reservados.`}
+                `© 2026 ${COMPANY_LEGAL_INFO.razonSocial} — Todos los derechos reservados.`}
             </p>
-            <p>{cmsData.legales?.domicilio}</p>
+            <p>{COMPANY_LEGAL_INFO.domicilioCorto}</p>
           </div>
         </div>
       </footer>
@@ -1436,31 +1441,40 @@ export default function AfiliadosLandingClient() {
           onClick={() => setLegalModal(null)}
         >
           <div
-            className="bg-white border border-[#d2d2d7] p-8 max-w-lg w-full text-[#1d1d1f] space-y-5 shadow-2xl"
+            className="bg-white border border-[#d2d2d7] p-6 sm:p-8 max-w-2xl w-full text-[#1d1d1f] space-y-5 shadow-2xl max-h-[85vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex justify-between items-center border-b border-[#d2d2d7] pb-4">
-              <h3 className="text-[20px] font-semibold text-[#0a2a5b]">
+              <h3 className="text-[20px] font-semibold text-[#0a2a5b] pr-4">
                 {legalModal.title}
               </h3>
               <button
                 type="button"
                 onClick={() => setLegalModal(null)}
-                className="text-[#6e6e73] hover:text-[#1d1d1f] p-1"
+                className="text-[#6e6e73] hover:text-[#1d1d1f] p-1 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-[13px] text-[#515154] leading-relaxed max-h-60 overflow-y-auto whitespace-pre-line">
+            <p className="text-[13px] text-[#515154] leading-relaxed flex-1 overflow-y-auto whitespace-pre-line pr-2">
               {legalModal.content}
             </p>
-            <button
-              type="button"
-              onClick={() => setLegalModal(null)}
-              className="w-full py-2.5 bg-[#0a2a5b] text-white text-[13px] font-medium cursor-pointer"
-            >
-              Entendido
-            </button>
+            <div className="pt-3 border-t border-[#e5e5ea] flex flex-wrap items-center justify-between gap-3">
+              <Link
+                href={legalModal.fullPageHref}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0a2a5b] hover:underline"
+              >
+                <span>Abrir página legal completa</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setLegalModal(null)}
+                className="px-6 py-2 bg-[#0a2a5b] text-white text-[13px] font-medium cursor-pointer"
+              >
+                Entendido
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -151,8 +151,8 @@ export default function OtaMarketplaceClient({ initialCms }: OtaMarketplaceClien
 
     return {
       razonSocial: cms?.legales?.razonSocial || "TravelApp S.A.S.",
-      cuit: cms?.legales?.cuit || "30-71829304-8",
-      domicilio: cms?.legales?.domicilio || "San Miguel de Tucumán, Argentina",
+      cuit: cms?.legales?.cuit || "30-71922034-3",
+      domicilio: cms?.legales?.domicilio || "Perú 1961, Yerba Buena, Tucumán (CP 4107)",
       phone: officialPhone,
       email: officialEmail,
       description:
