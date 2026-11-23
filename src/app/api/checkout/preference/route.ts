@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { serverSetDoc, serverUpdateDoc } from '@/lib/firestore-server';
+import { adminAwareSetDoc, adminAwareUpdateDoc } from '@/lib/firebase-admin';
+import { buildPublicReservationProjection, normalizeReservationDoc } from '@/lib/experience-reservations';
 
 // POST /api/checkout/preference
 // Pasarela Oficial Unificada — Mercado Pago Checkout Pro
@@ -160,23 +161,33 @@ export async function POST(req: NextRequest) {
         // Sincronizar reserva de experiencia si fue enviada desde el catálogo o ERP
         if (reservationPayload && resolvedExternalRef && !reservationId) {
           try {
-            await serverSetDoc('experience_reservations', resolvedExternalRef, {
+            const payloadToSave = {
               ...reservationPayload,
               paymentGateway: 'MERCADOPAGO',
               mpPreferenceId: mpData.id,
               mpCheckoutUrl: mpData.init_point,
               paymentMethodUsed: 'Mercado Pago Checkout Pro',
               updatedAt: new Date().toISOString(),
-            });
+            };
+            await adminAwareSetDoc('experience_reservations', resolvedExternalRef, payloadToSave, true);
+            const norm = normalizeReservationDoc(resolvedExternalRef, payloadToSave);
+            await adminAwareSetDoc(
+              'experience_reservation_status',
+              norm.reservationCode,
+              buildPublicReservationProjection(norm),
+              true
+            ).catch(() => {});
           } catch (dbErr) {
             console.warn('[MP Preference] No se pudo guardar respaldo de reserva en Firestore:', dbErr);
           }
         } else if (reservationId) {
           try {
-            await serverUpdateDoc('experience_reservations', reservationId, {
+            await adminAwareUpdateDoc('experience_reservations', reservationId, {
               paymentGateway: 'MERCADOPAGO',
               mpPreferenceId: mpData.id,
               mpCheckoutUrl: mpData.init_point,
+              'financials.mpPreferenceId': mpData.id,
+              'financials.mpCheckoutUrl': mpData.init_point,
               paymentMethodUsed: 'Mercado Pago Checkout Pro',
               updatedAt: new Date().toISOString(),
             });

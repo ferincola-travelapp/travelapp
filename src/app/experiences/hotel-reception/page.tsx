@@ -65,6 +65,11 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { Tour } from '@/types/experiences';
+import {
+  buildNewReservationDocument,
+  buildPublicReservationProjection,
+  normalizeReservationDoc,
+} from '@/lib/experience-reservations';
 import { UnifiedDispatcher } from '@/components/travelcab/UnifiedDispatcher';
 
 const GoogleInteractiveMap = dynamic(
@@ -1265,48 +1270,59 @@ export default function B2BManagerAndPortalPage() {
     }
   };
 
-  // 2. Reservar Excursión desde Experience B2B
+  // 2. Reservar Excursión desde Experience B2B (unificado con trazabilidad operativa + portal /mi-reserva)
   const handleBookExperienceB2B = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!expGuestName.trim() || !selectedTourObj || !activePartner) return;
     setBookingTourSubmitting(true);
     try {
-      const fileNumber = `EXP-B2B-${Math.floor(1000 + Math.random() * 9000)}`;
-      const payload = {
-        fileNumber,
+      const paidInCounter = expPaymentMethod.includes('Cobrado en Mostrador');
+      const pickupLocation = `${activePartner.commercialName} (${activeBranch?.address || activePartner.address})`;
+
+      const { reservationCode, docData } = buildNewReservationDocument({
+        businessUnit: 'experience_b2b',
         channel: 'hotel_b2b',
-        businessUnit: 'TravelApp Experience B2B',
-        operatedBy: 'Luna Viajera',
+        source: `Portal B2B · ${activePartner.commercialName}`,
+        tourId: selectedTourObj.id,
+        tourTitle: selectedTourObj.title,
+        destination: selectedTourObj.location || 'Tucumán / NOA',
+        productType: 'experiencia_dia',
+        departureDate: expDate,
+        paxCount: Number(expPaxCount),
+        passengerNames: [expGuestName.trim()],
+        passengerPhone: expGuestPhone.trim(),
+        passengerDni: expGuestDni.trim(),
+        pickupOrigin: pickupLocation,
+        originType: 'hotel',
+        roomNumber: activeBranch?.name || 'Mostrador',
+        unitPrice: selectedTourObj.price || 0,
+        currency: selectedTourObj.currency === 'USD' ? 'USD' : 'ARS',
+        bookingMode: paidInCounter ? 'hotel_counter' : 'time_to_pay',
+        paidAmountNow: paidInCounter ? tourBookingTotal : 0,
+        paymentMethod: expPaymentMethod,
         partnerId: activePartner.id,
         partnerName: activePartner.commercialName,
         partnerCategory: activePartner.category,
-        hotelId: activePartner.id,
-        hotelName: activePartner.commercialName,
         branchName: activeBranch?.name || 'Casa Central',
         receptionistName: activeBranch?.managerName || activePartner.managerName,
-        tourId: selectedTourObj.id,
-        tourTitle: selectedTourObj.title,
-        customerName: expGuestName.trim(),
-        customerPhone: expGuestPhone.trim(),
-        customerDni: expGuestDni.trim(),
-        roomNumber: activeBranch?.name || 'Mostrador',
-        paxCount: Number(expPaxCount),
-        departureDate: expDate,
-        pickupLocation: `${activePartner.commercialName} (${activeBranch?.address || activePartner.address})`,
-        totalAmount: tourBookingTotal,
-        hotelCommissionPct: effectiveTourCommissionPct,
-        hotelCommissionAmount: tourBookingCommission,
+        commissionPct: effectiveTourCommissionPct,
+      });
+
+      const fullPayload = {
+        ...docData,
+        operatedBy: 'Luna Viajera',
         netToLunaViajera: tourBookingTotal - tourBookingCommission,
-        paymentMethod: expPaymentMethod,
-        status: 'Confirmada',
-        commissionStatus: 'pending',
-        timestamp: Date.now(),
-        createdAt: new Date().toISOString(),
       };
 
-      await addDoc(collection(db, 'experience_reservations'), payload);
+      await setDoc(doc(db, 'experience_reservations', reservationCode), fullPayload);
+      const norm = normalizeReservationDoc(reservationCode, fullPayload);
+      await setDoc(
+        doc(db, 'experience_reservation_status', reservationCode),
+        buildPublicReservationProjection(norm)
+      ).catch(() => {});
+
       setTourSuccessToast(
-        `¡Voucher ${fileNumber} emitido! Comisión generada para ${activePartner.commercialName}: $${tourBookingCommission.toLocaleString('es-AR')}`
+        `¡Voucher ${reservationCode} emitido con trazabilidad activa! Comisión para ${activePartner.commercialName}: $${tourBookingCommission.toLocaleString('es-AR')}`
       );
       setExpGuestName('');
       setExpGuestPhone('');

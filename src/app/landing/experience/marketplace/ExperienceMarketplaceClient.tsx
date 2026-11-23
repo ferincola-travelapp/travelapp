@@ -384,6 +384,7 @@ export default function ExperienceMarketplaceClient({ initialCms }: ExperienceMa
     deadlineLabel: string;
     mode: "reserva" | "compra";
     checkoutUrl?: string;
+    trackingUrl?: string;
   } | null>(null);
 
   // Capturar código de afiliado desde la URL (?ref=... o ?afiliado=...)
@@ -651,7 +652,7 @@ export default function ExperienceMarketplaceClient({ initialCms }: ExperienceMa
   const discountAmount = appliedDiscount ? Math.round(subtotal * (appliedDiscount.percent / 100)) : 0;
   const finalTotal = Math.max(0, subtotal - discountAmount);
 
-  // Procesar Reserva (Time-to-Pay) o Compra directa con NAVE
+  // Procesar Reserva (Time-to-Pay) o Compra directa con Mercado Pago vía API unificada
   const handleProcessAction = async (mode: "reserva" | "compra") => {
     if (!bookingTour || isSubmittingBooking) return;
 
@@ -674,124 +675,75 @@ export default function ExperienceMarketplaceClient({ initialCms }: ExperienceMa
     setIsSubmittingBooking(true);
     try {
       const ttl = calculateTimeToPayDeadline(bookingDate);
-      const resCode = `EXP-${Math.floor(100000 + Math.random() * 900000)}`;
-      const leadName = filledNames[0];
+      const appOrigin = typeof window !== "undefined" ? window.location.origin : "";
 
-      const reservationPayload = {
-        reservationCode: resCode,
-        tourId: bookingTour.id,
-        tourTitle: bookingTour.title,
-        destination: bookingTour.location,
-        productType: bookingTour.productType || "experiencia_dia",
-        bookingMode: mode === "compra" ? "buy_mercadopago" : "time_to_pay",
-        nombrePasajero: leadName,
-        passengerName: leadName,
-        passengersList: filledNames,
-        telefonoPasajero: passengerPhone.trim(),
-        passengerPhone: passengerPhone.trim(),
-        emailPasajero: passengerEmail.trim() || "reservas@travelapp.ar",
-        cantidadPersonas: paxCount,
-        quantity: paxCount,
-        departureDate: bookingDate,
-        pickupOrigin: originFinal,
-        originType: selectedHotel === "OTRO" ? "direccion_personalizada" : "hotel",
-        discountCode: appliedDiscount?.code || null,
-        discountPercent: appliedDiscount?.percent || 0,
-        discountAmount,
-        estado: mode === "compra" ? "Pendiente_Pago_MercadoPago" : "Reservada_TimeToPay",
-        expiresAt: ttl.deadlineIso,
-        timeToPayPolicy: ttl.label,
-        financials: {
-          currency: bookingTour.currency || "ARS",
-          unitPrice,
-          subtotal,
-          discountAmount,
-          totalPrice: finalTotal,
-          paidAmount: 0,
-          pendingAmount: finalTotal
-        },
-        affiliateRef: affiliateRef || null,
-        createdAt: new Date().toISOString()
-      };
-
-      // 1. Guardar en experience_reservations (con fallback en servidor si las reglas bloquean escritura cliente)
-      let createdResId = resCode;
-      try {
-        const resRef = await addDoc(collection(db, "experience_reservations"), reservationPayload);
-        createdResId = resRef.id;
-      } catch (fsErr) {
-        console.warn("[Marketplace] Escritura cliente en experience_reservations delegada a API:", fsErr);
-      }
-
-      // 2. Sincronizar en contracted_trips (tolerante a permisos de visitante público)
-      try {
-        await addDoc(collection(db, "contracted_trips"), {
-          reservationId: createdResId,
-          reservationCode: resCode,
-          tripTitle: bookingTour.title,
+      const apiRes = await fetch("/api/experiences/reservations/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: mode === "compra" ? "pay_mercadopago" : "reserve",
+          businessUnit: "experience_b2b",
+          channel: affiliateRef ? "affiliate" : "marketplace_experience",
+          source: "Marketplace TravelApp Experience",
+          tourId: bookingTour.id,
+          tourTitle: bookingTour.title,
           destination: bookingTour.location,
-          passengerName: leadName,
-          passengersList: filledNames,
-          passengerPhone: passengerPhone.trim(),
+          productType: bookingTour.productType || "experiencia_dia",
           departureDate: bookingDate,
-          pickupOrigin: originFinal,
-          status: mode === "compra" ? "En Proceso de Pago (Mercado Pago)" : "Reservada",
           paxCount,
-          payment: {
-            totalAmount: finalTotal,
-            paidAmount: 0,
-            currency: bookingTour.currency || "ARS"
-          },
+          passengerNames: filledNames,
+          passengerPhone: passengerPhone.trim(),
+          passengerEmail: passengerEmail.trim(),
+          pickupOrigin: originFinal,
+          originType: selectedHotel === "OTRO" ? "custom_address" : "hotel",
+          unitPrice,
+          currency: bookingTour.currency || "ARS",
+          discountCode: appliedDiscount?.code || null,
+          discountPercent: appliedDiscount?.percent || 0,
+          discountAmount,
+          bookingMode: mode === "compra" ? "buy_mercadopago" : "time_to_pay",
           affiliateRef: affiliateRef || null,
-          createdAt: new Date().toISOString()
-        });
-      } catch (ctErr) {
-        console.warn("[Marketplace] Escritura en contracted_trips omitida para visitante público:", ctErr);
-      }
+          originUrl: appOrigin,
+        }),
+      });
 
-      // 3. Si eligió "Pagar con Mercado Pago", crear preferencia de Checkout Pro y redirigir
+      const data = await apiRes.json().catch(() => ({}));
+      const mpUrl = data?.initPoint || data?.checkoutUrl;
+
       if (mode === "compra") {
-        const appOrigin = typeof window !== "undefined" ? window.location.origin : "";
-        const mpRes = await fetch("/api/checkout/preference", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            externalPaymentId: resCode,
-            amount: finalTotal,
-            currency: bookingTour.currency || "ARS",
-            productName: bookingTour.title,
-            productDescription: `${bookingTour.title} · ${paxCount} pax · Origen: ${originFinal}`,
-            buyer: {
-              name: leadName,
-              email: passengerEmail.trim() || "cliente@travelapp.ar",
-              phone: passengerPhone.trim()
-            },
-            reservationId: createdResId !== resCode ? createdResId : undefined,
-            reservationPayload: createdResId === resCode ? reservationPayload : undefined,
-            callbackUrl: `${appOrigin}/checkout/success?file=${resCode}&type=experience&amount=${finalTotal}`
-          })
-        });
-
-        const mpData = await mpRes.json().catch(() => ({}));
-        const mpUrl = mpData?.initPoint || mpData?.checkoutUrl;
-        if (mpRes.ok && mpUrl) {
+        if (apiRes.ok && mpUrl) {
           setBookingSuccess({
-            code: resCode,
-            deadlineLabel: ttl.label,
+            code: data.reservationCode,
+            deadlineLabel: data.timeToPayPolicy || ttl.label,
             mode: "compra",
-            checkoutUrl: mpUrl
+            checkoutUrl: mpUrl,
+            trackingUrl: data.trackingUrl,
           });
           window.location.href = mpUrl;
           return;
         }
-        alert(mpData?.error || "No se pudo iniciar Mercado Pago en este momento. Intentá nuevamente.");
+        if (data?.reservationCode) {
+          setBookingSuccess({
+            code: data.reservationCode,
+            deadlineLabel: data.timeToPayPolicy || ttl.label,
+            mode: "reserva",
+            trackingUrl: data.trackingUrl,
+          });
+        }
+        alert(data?.error || "No se pudo iniciar Mercado Pago en este momento. Intentá nuevamente.");
+        return;
+      }
+
+      if (!apiRes.ok || !data?.success) {
+        alert(data?.error || "No pudimos registrar la reserva. Intentá nuevamente.");
         return;
       }
 
       setBookingSuccess({
-        code: resCode,
-        deadlineLabel: ttl.label,
-        mode
+        code: data.reservationCode,
+        deadlineLabel: data.timeToPayPolicy || ttl.label,
+        mode,
+        trackingUrl: data.trackingUrl,
       });
     } catch (error) {
       console.error("Error procesando reserva/compra en Marketplace:", error);
@@ -1775,6 +1727,16 @@ export default function ExperienceMarketplaceClient({ initialCms }: ExperienceMa
                   >
                     <CreditCard className="w-4 h-4" />
                     Ir a Pagar con Mercado Pago Ahora
+                  </a>
+                )}
+
+                {bookingSuccess.trackingUrl && (
+                  <a
+                    href={bookingSuccess.trackingUrl}
+                    className="w-full py-3 rounded-full bg-[#0071e3] hover:bg-[#0077ed] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    Ver Mi Reserva, Voucher QR y Estado en Vivo
                   </a>
                 )}
 

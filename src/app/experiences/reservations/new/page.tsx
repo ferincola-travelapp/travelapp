@@ -17,6 +17,12 @@ import {
   IndependentSupplierService, CommercialAllocation, ServiceCategory,
   LiquidationPricingMode, IvaRate, OperatorCustomChargeItem
 } from '@/types/experiences';
+import {
+  buildPublicReservationProjection,
+  createTimelineEvent,
+  generateTrackingToken,
+  normalizeReservationDoc,
+} from '@/lib/experience-reservations';
 
 interface Customer {
   id: string;
@@ -750,13 +756,27 @@ function NewReservationForm() {
         netAgencyProfit
       };
 
+      const selectedCatalogTour = tripSource === 'catalog' ? tours.find(t => t.id === selectedTourId) : null;
+      const catalogProductType = String(selectedCatalogTour?.productType || '');
+      const isReceptiveCatalog =
+        selectedCatalogTour?.tourismVertical === 'receptivo' ||
+        catalogProductType === 'experiencia_dia' ||
+        catalogProductType === 'excursion_local';
+      const resolvedUnit = isReceptiveCatalog ? 'experience_b2b' : 'travelapp';
+      const trackingToken = generateTrackingToken();
+      const nowIso = new Date().toISOString();
+
       // 1. Guardar en experience_reservations
       const reservationPayload = {
         id: reservationId,
         fileNumber,
         reservationCode: fileNumber,
-        tourismVertical: 'emisivo',
-        productType: isMultiOperator ? 'operador_mayorista' : (tripSource === 'catalog' ? (tours.find(t => t.id === selectedTourId)?.productType || 'salida_propia') : 'salida_propia'),
+        trackingToken,
+        businessUnit: resolvedUnit,
+        channel: 'manual_erp',
+        source: 'Reserva Asistida Concorde 360',
+        tourismVertical: isReceptiveCatalog ? 'receptivo' : 'emisivo',
+        productType: isMultiOperator ? 'operador_mayorista' : (selectedCatalogTour?.productType || 'salida_propia'),
         customerId: selectedCustomerId || `guest_${Date.now()}`,
         nombrePasajero: passengerName,
         emailPasajero: passengerEmail,
@@ -765,14 +785,16 @@ function NewReservationForm() {
         tourId: tripSource === 'catalog' ? selectedTourId : selectedQuoteId || 'multi_operator',
         tourTitle: tripTitle,
         destination: tripDest,
+        departureDate: selectedCatalogTour?.departureDate || customDates || '',
         roomCategory: selectedRoomCategory,
         cantidadPersonas: paxCount,
-        passengersList: passengers,
+        passengersList: passengers.map((p) => ({ ...p, checkedIn: false, checkedInAt: null })),
         tripSource,
         independentServices: isMultiOperator ? independentServices : [],
         commercialAllocation: commercialAllocationPayload,
         expiresAt: resStatus !== 'Confirmada' ? ttlInfo.deadlineIso : null,
         timeToPayPolicy: resStatus !== 'Confirmada' ? ttlInfo.label : null,
+        operationalStatus: resStatus === 'Confirmada' || resStatus === 'Señada' ? 'confirmada_sin_logistica' : 'pendiente_pago',
         financials: {
           currency,
           unitPrice: isMultiOperator ? totalPrice : unitPrice,
@@ -782,25 +804,43 @@ function NewReservationForm() {
           paymentPlan,
           paymentMethod,
           paymentNotes,
-          paymentsHistory: [
+          paymentsHistory: paidNowAmount > 0 ? [
             {
-              date: new Date().toISOString(),
+              id: `init_${Date.now()}`,
+              date: nowIso,
               amount: paidNowAmount,
               currency,
               method: paymentMethod,
-              concept: paymentNotes || 'Pago Inicial de Reserva'
+              concept: paymentNotes || 'Pago Inicial de Reserva',
+              actor: sellerName || 'Operador ERP'
             }
-          ]
+          ] : []
         },
         estado: resStatus,
         branchId,
         branchName,
         amount: totalPrice,
         currency,
-        createdAt: new Date().toISOString()
+        timeline: [
+          createTimelineEvent({
+            type: 'created',
+            title: `Expediente asistido creado por ${sellerName || 'Operador ERP'}`,
+            detail: `${tripTitle} · ${paxCount} pax · Estado: ${resStatus}`,
+            actor: sellerName || 'Operador ERP',
+            channel: 'manual_erp',
+            publicVisible: true,
+            timestamp: nowIso,
+          })
+        ],
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
 
       await setDoc(doc(db, 'experience_reservations', reservationId), reservationPayload);
+      await setDoc(
+        doc(db, 'experience_reservation_status', reservationId),
+        buildPublicReservationProjection(normalizeReservationDoc(reservationId, reservationPayload))
+      ).catch(() => {});
 
       // 2. SINCRONIZAR VENCIMIENTOS DE PROVEEDORES (supplier_deadlines)
       if (isMultiOperator && independentServices.length > 0) {

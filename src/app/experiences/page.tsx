@@ -12,8 +12,13 @@ import {
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from 'recharts';
-import { collection, onSnapshot, query, orderBy, doc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { collection, onSnapshot, doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import {
+  OPERATIONAL_STATUS_META,
+  OperationalStatus,
+  normalizeReservationDoc,
+} from '@/lib/experience-reservations';
 
 interface Reservation {
   id: string;
@@ -35,6 +40,8 @@ interface Reservation {
   hotelCommissionAmount?: number;
   hotelCommissionStatus?: 'Pendiente' | 'Cobrada';
   independentServicesCount?: number;
+  operationalStatus?: OperationalStatus;
+  departureDate?: string;
 }
 
 const mockChartData = [
@@ -83,46 +90,41 @@ export default function ExperiencesDashboardPage() {
 
   // Sync reservations, supplier deadlines & catalogs in real-time
   useEffect(() => {
-    const q = query(collection(db, 'experience_reservations'), orderBy('createdAt', 'desc'));
-    const unsub = onSnapshot(q, (snapshot) => {
-      const list: Reservation[] = [];
-      snapshot.forEach(docSnap => {
-        const data = docSnap.data();
-        const code = data.reservationCode || docSnap.id;
-        // Inferir unidad de negocio según código o metadatos
-        let unit: 'travelapp' | 'experience_b2b' | 'lunaviajera' = data.businessUnit || 'travelapp';
-        if (!data.businessUnit) {
-          if (String(code).startsWith('LV-') || data.tripSource === 'lunaviajera' || data.channel === 'lunaviajera') {
-            unit = 'lunaviajera';
-          } else if (String(code).startsWith('HTL-') || String(code).startsWith('EXP-') || data.hotelPartnerId || data.hotelPartnerName || data.tourismVertical === 'receptivo') {
-            unit = 'experience_b2b';
-          } else {
-            unit = 'travelapp';
-          }
-        }
+    const unsub = onSnapshot(collection(db, 'experience_reservations'), (snapshot) => {
+      const list: Reservation[] = snapshot.docs
+        .map((docSnap) => {
+          const norm = normalizeReservationDoc(docSnap.id, docSnap.data());
+          return {
+            id: norm.id,
+            reservationCode: norm.reservationCode,
+            tourId: norm.tourId,
+            tourTitle: norm.tourTitle,
+            nombrePasajero: norm.nombrePasajero,
+            emailPasajero: norm.emailPasajero,
+            telefonoPasajero: norm.telefonoPasajero,
+            cantidadPersonas: norm.cantidadPersonas,
+            estado: norm.estado,
+            operationalStatus: norm.operationalStatus,
+            departureDate: norm.departureDate,
+            createdAt: norm.createdAt,
+            branchId: norm.branchId,
+            branchName: norm.source,
+            amount: norm.financials.totalPrice,
+            currency: norm.financials.currency,
+            businessUnit: norm.businessUnit,
+            hotelPartnerName: norm.commercial.partnerName || undefined,
+            hotelCommissionAmount: norm.commercial.commissionAmount || 0,
+            hotelCommissionStatus:
+              norm.commercial.commissionStatus === 'paid'
+                ? ('Cobrada' as const)
+                : ('Pendiente' as const),
+            independentServicesCount: Array.isArray(norm.independentServices)
+              ? norm.independentServices.length
+              : 0,
+          };
+        })
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
-        list.push({
-          id: docSnap.id,
-          reservationCode: code,
-          tourId: data.tourId || '',
-          tourTitle: data.tourTitle || 'Servicio Turístico',
-          nombrePasajero: data.nombrePasajero || data.passengerName || 'Pasajero Titular',
-          emailPasajero: data.emailPasajero || data.passengerEmail || '',
-          telefonoPasajero: data.telefonoPasajero || data.passengerPhone || '',
-          cantidadPersonas: Number(data.cantidadPersonas || data.quantity || 1),
-          estado: data.estado || 'Pendiente',
-          createdAt: data.createdAt || new Date().toISOString(),
-          branchId: data.branchId || '1',
-          branchName: data.branchName || (data.branchId === '2' ? 'Sucursal Pilar' : data.branchId === '3' ? 'Sucursal Tucumán' : 'Sucursal Retiro'),
-          amount: Number(data.financials?.totalPrice || data.amount || data.price || 45000),
-          currency: data.financials?.currency || data.currency || 'ARS',
-          businessUnit: unit,
-          hotelPartnerName: data.hotelPartnerName || data.promoterName || undefined,
-          hotelCommissionAmount: Number(data.hotelCommissionAmount || data.commercialAllocation?.promoterCommissionAmount || 0),
-          hotelCommissionStatus: data.hotelCommissionStatus || 'Pendiente',
-          independentServicesCount: Array.isArray(data.independentServices) ? data.independentServices.length : 0,
-        });
-      });
       setReservations(list);
       setLoading(false);
     }, (error) => {
@@ -781,23 +783,34 @@ export default function ExperiencesDashboardPage() {
                     {res.currency === 'USD' ? 'U$D ' : '$'}{res.amount?.toLocaleString('es-AR')}
                   </td>
                   <td className="px-4 py-3 text-center">
-                    {res.estado === 'Confirmada' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 font-bold text-emerald-700">
-                        Confirmada
-                      </span>
-                    ) : res.estado === 'Señada' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 font-bold text-blue-700">
-                        Señada
-                      </span>
-                    ) : res.estado === 'Cancelada' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 font-bold text-red-700">
-                        Cancelada
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 font-bold text-amber-700 animate-pulse">
-                        {res.estado || 'Pendiente'}
-                      </span>
-                    )}
+                    <div className="flex flex-col items-center gap-1">
+                      {res.operationalStatus && (
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-black ${
+                            OPERATIONAL_STATUS_META[res.operationalStatus].badgeClass
+                          }`}
+                        >
+                          {OPERATIONAL_STATUS_META[res.operationalStatus].shortLabel}
+                        </span>
+                      )}
+                      {res.estado === 'Confirmada' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 font-bold text-emerald-700 text-[10px]">
+                          Confirmada
+                        </span>
+                      ) : res.estado === 'Señada' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 font-bold text-blue-700 text-[10px]">
+                          Señada
+                        </span>
+                      ) : res.estado === 'Cancelada' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 font-bold text-red-700 text-[10px]">
+                          Cancelada
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 font-bold text-amber-700 text-[10px]">
+                          {res.estado || 'Pendiente'}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-right space-x-1">
                     {res.estado !== 'Confirmada' && (

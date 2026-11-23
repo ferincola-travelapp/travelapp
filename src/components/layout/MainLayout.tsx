@@ -59,6 +59,8 @@ function AppShell({
     pathname.startsWith("/ingresar/") ||
     pathname === "/mi-perfil" ||
     pathname.startsWith("/mi-perfil/") ||
+    pathname === "/mi-reserva" ||
+    pathname.startsWith("/mi-reserva/") ||
     pathname === "/marketplace" ||
     pathname.startsWith("/marketplace/") ||
     pathname === "/afiliados" ||

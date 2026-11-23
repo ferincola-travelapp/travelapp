@@ -493,16 +493,24 @@ export default function LunaViajeraLandingClient({ initialCms }: LunaViajeraLand
   const [passengerEmail, setPassengerEmail] = useState("");
   const [passengerPhone, setPassengerPhone] = useState("");
   const [passengerDni, setPassengerDni] = useState("");
+  const [departureDate, setDepartureDate] = useState(() => {
+    const d = new Date(Date.now() + 86400000 * 2);
+    return d.toISOString().split("T")[0];
+  });
+  const [pickupOrigin, setPickupOrigin] = useState("Yerba Buena / San Miguel de Tucumán");
   const [resStatus, setResStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [createdFile, setCreatedFile] = useState("");
   const [checkoutUrl, setCheckoutUrl] = useState("");
+  const [trackingUrl, setTrackingUrl] = useState("");
 
   const handleOpenBooking = (excursion: any, mode: "deposit" | "full") => {
     setSelectedExcursion(excursion);
     setBookingMode(mode);
+    setPickupOrigin(excursion.departurePoint || "Yerba Buena / San Miguel de Tucumán");
     setResStatus("idle");
     setCreatedFile("");
     setCheckoutUrl("");
+    setTrackingUrl("");
   };
 
   const handleProcessBooking = async (e: React.FormEvent) => {
@@ -511,68 +519,58 @@ export default function LunaViajeraLandingClient({ initialCms }: LunaViajeraLand
     setResStatus("loading");
 
     try {
-      const resCode = `LV-${Math.floor(100000 + Math.random() * 900000)}`;
       const totalAmount = selectedExcursion.price * passengerCount;
       const amountToPay = bookingMode === "deposit" ? Math.round(totalAmount * 0.3) : totalAmount;
       const appOrigin = typeof window !== "undefined" ? window.location.origin : "";
 
-      const reservationPayload = {
-        reservationCode: resCode,
-        tourId: selectedExcursion.id,
-        tourTitle: selectedExcursion.title,
-        destination: selectedExcursion.tagline || "Norte Argentino",
-        productType: "excursion_local",
-        businessUnit: "lunaviajera",
-        bookingMode: bookingMode === "deposit" ? "sena_30_mp" : "total_mp",
-        nombrePasajero: passengerName,
-        passengerName,
-        telefonoPasajero: passengerPhone,
-        passengerPhone,
-        emailPasajero: passengerEmail,
-        dniPasajero: passengerDni,
-        cantidadPersonas: passengerCount,
-        quantity: passengerCount,
-        estado: "Pendiente_Pago_MercadoPago",
-        financials: {
-          currency: "ARS",
-          unitPrice: selectedExcursion.price,
-          totalPrice: totalAmount,
-          paidAmount: 0,
-          pendingAmount: totalAmount,
-          requestedAdvance: amountToPay,
-        },
-        source: "WEB_LUNA_VIAJERA",
-        createdAt: new Date().toISOString(),
-      };
-
-      const res = await fetch("/api/checkout/preference", {
+      const res = await fetch("/api/experiences/reservations/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          externalPaymentId: resCode,
-          amount: amountToPay,
+          action: "pay_mercadopago",
+          businessUnit: "lunaviajera",
+          channel: "web_lunaviajera",
+          source: "Web Luna Viajera",
+          tourId: selectedExcursion.id,
+          tourTitle: selectedExcursion.title,
+          destination: selectedExcursion.tagline || "Tucumán / NOA",
+          productType: "excursion_local",
+          departureDate,
+          departureTime: selectedExcursion.departureTime || "08:00 hs",
+          paxCount: passengerCount,
+          passengerNames: [passengerName.trim()],
+          passengerPhone: passengerPhone.trim(),
+          passengerEmail: passengerEmail.trim(),
+          passengerDni: passengerDni.trim(),
+          pickupOrigin: pickupOrigin.trim() || selectedExcursion.departurePoint || "Yerba Buena — Tucumán",
+          originType: "meeting_point",
+          unitPrice: selectedExcursion.price,
           currency: "ARS",
-          productName: `Luna Viajera: ${selectedExcursion.title}`,
-          productDescription: `${selectedExcursion.title} (${passengerCount} pax) · ${bookingMode === "deposit" ? "Seña 30%" : "Pago Total"}`,
-          buyer: {
-            name: passengerName,
-            email: passengerEmail,
-            docNumber: passengerDni,
-            phone: passengerPhone
-          },
-          reservationPayload,
-          callbackUrl: `${appOrigin}/checkout/success?file=${resCode}&type=lunaviajera&amount=${amountToPay}`
-        })
+          bookingMode: bookingMode === "deposit" ? "sena_30_mp" : "buy_mercadopago",
+          requestedAdvance: amountToPay,
+          originUrl: appOrigin,
+        }),
       });
 
       const data = await res.json().catch(() => ({}));
       const mpUrl = data?.initPoint || data?.checkoutUrl;
+      if (data?.reservationCode) {
+        setCreatedFile(data.reservationCode);
+      }
+      if (data?.trackingUrl) {
+        setTrackingUrl(data.trackingUrl);
+      }
       if (res.ok && mpUrl) {
         setCheckoutUrl(mpUrl);
+        setResStatus("success");
+        return;
       }
 
-      setCreatedFile(resCode);
-      setResStatus("success");
+      if (data?.reservationCode) {
+        setResStatus("success");
+      } else {
+        setResStatus("error");
+      }
     } catch (err) {
       console.error("Error creating reservation:", err);
       setResStatus("error");
@@ -711,6 +709,12 @@ export default function LunaViajeraLandingClient({ initialCms }: LunaViajeraLand
             <a href="#contacto" className="hover:text-[#DFB15B] transition py-1">
               Contacto
             </a>
+            <Link
+              href="/mi-reserva"
+              className="px-3 py-1 rounded-full bg-[#DFB15B]/15 border border-[#DFB15B]/40 text-[#F4D375] hover:bg-[#DFB15B]/25 transition text-xs font-extrabold"
+            >
+              Mi Reserva
+            </Link>
           </nav>
 
           {/* Acciones del Header: Auth Oficial */}
@@ -1686,6 +1690,16 @@ export default function LunaViajeraLandingClient({ initialCms }: LunaViajeraLand
                   </div>
                 )}
 
+                {trackingUrl && (
+                  <a
+                    href={trackingUrl}
+                    className="w-full py-3 bg-[#082419] hover:bg-[#0c3525] text-[#F4D375] border border-[#DFB15B]/50 rounded-2xl font-bold text-xs text-center transition flex items-center justify-center gap-2"
+                  >
+                    <QrCode className="h-4 w-4" />
+                    <span>Ver Mi Reserva y Voucher QR en Vivo</span>
+                  </a>
+                )}
+
                 <div className="pt-2 flex gap-3">
                   <a
                     href={`https://wa.me/5493812000712?text=Hola%20Travis!%20Acabo%20de%20reservar%20${encodeURIComponent(selectedExcursion.title)}%20con%20codigo%20${createdFile}`}
@@ -1779,6 +1793,30 @@ export default function LunaViajeraLandingClient({ initialCms }: LunaViajeraLand
                       placeholder="tuemail@ejemplo.com"
                       className="w-full bg-[#082419] border border-[#DFB15B]/40 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFB15B]"
                     />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-[#EDE6D8] block mb-1">Fecha de Salida</label>
+                      <input
+                        type="date"
+                        required
+                        value={departureDate}
+                        onChange={(e) => setDepartureDate(e.target.value)}
+                        className="w-full bg-[#082419] border border-[#DFB15B]/40 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFB15B]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#EDE6D8] block mb-1">Punto de Retiro / Hotel</label>
+                      <input
+                        type="text"
+                        required
+                        value={pickupOrigin}
+                        onChange={(e) => setPickupOrigin(e.target.value)}
+                        placeholder="Hotel o dirección en Tucumán / YB"
+                        className="w-full bg-[#082419] border border-[#DFB15B]/40 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFB15B]"
+                      />
+                    </div>
                   </div>
                 </div>
 

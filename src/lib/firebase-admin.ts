@@ -11,6 +11,7 @@ import {
   serverGetDoc,
   serverGetDocs,
   serverAddDoc,
+  serverSetDoc,
   serverUpdateDoc,
 } from '@/lib/firestore-server';
 
@@ -157,6 +158,23 @@ export async function adminAwareAddDoc(
     return { id: ref.id };
   }
   return serverAddDoc(collectionName, data, authToken);
+}
+
+export async function adminAwareSetDoc(
+  collectionName: string,
+  docId: string,
+  data: Record<string, any>,
+  merge = true
+): Promise<void> {
+  const adminDb = getAdminDb();
+  if (adminDb) {
+    const cleanData = Object.fromEntries(
+      Object.entries(data).filter(([, v]) => v !== undefined)
+    );
+    await adminDb.collection(collectionName).doc(docId).set(cleanData, { merge });
+    return;
+  }
+  return serverSetDoc(collectionName, docId, data);
 }
 
 export async function adminAwareUpdateDoc(

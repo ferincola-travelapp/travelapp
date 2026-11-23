@@ -299,11 +299,12 @@ export function ExperienceCatalogCarousel({
   const [paxCount, setPaxCount] = useState<number>(2);
   const [passengerNames, setPassengerNames] = useState<string[]>(["", ""]);
   const [passengerPhone, setPassengerPhone] = useState("");
+  const [passengerEmail, setPassengerEmail] = useState("");
   const [selectedHotel, setSelectedHotel] = useState("");
   const [customOriginAddress, setCustomOriginAddress] = useState("");
   const [bookingDate, setBookingDate] = useState("");
 
-  // Código de descuento y NAVE
+  // Código de descuento y Mercado Pago
   const [discountCodeInput, setDiscountCodeInput] = useState("");
   const [appliedDiscount, setAppliedDiscount] = useState<{
     code: string;
@@ -313,6 +314,12 @@ export function ExperienceCatalogCarousel({
   const [discountError, setDiscountError] = useState("");
 
   const [bookingSuccess, setBookingSuccess] = useState(false);
+  const [createdBookingInfo, setCreatedBookingInfo] = useState<{
+    code: string;
+    trackingUrl: string;
+    expiresAt?: string;
+    policyLabel?: string;
+  } | null>(null);
   const [submittingMode, setSubmittingMode] = useState<
     "reservar" | "comprar" | null
   >(null);
@@ -467,12 +474,14 @@ export function ExperienceCatalogCarousel({
     setPaxCount(initialPax);
     setPassengerNames(Array(initialPax).fill(""));
     setPassengerPhone("");
+    setPassengerEmail("");
     setSelectedHotel("");
     setCustomOriginAddress("");
     setDiscountCodeInput("");
     setAppliedDiscount(null);
     setDiscountError("");
     setBookingSuccess(false);
+    setCreatedBookingInfo(null);
   };
 
   const handlePaxCountChange = (newCount: number) => {
@@ -545,86 +554,75 @@ export function ExperienceCatalogCarousel({
     return selectedHotel || "A confirmar";
   };
 
-  // Acción 1: Botón "Reservar" (bloquea cupo manteniendo el tiempo de reserva configurado)
+  // Acción 1: Botón "Reservar" (bloquea cupo con Time-to-Pay vía API segura unificada)
   const handleReserveOnly = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookingExp || submittingMode) return;
     setSubmittingMode("reservar");
 
-    const paymentDeadline = calculateTimeToPayDeadline(
-      bookingDate || undefined
-    );
-    const leadPassenger =
-      passengerNames[0]?.trim() || "Pasajero TravelApp Experience";
+    const cleanedNames = passengerNames.map((n) => n.trim()).filter(Boolean);
     const resolvedOrigin = resolveOriginString();
+    const appOrigin =
+      typeof window !== "undefined" ? window.location.origin : "";
 
     try {
-      await addDoc(collection(db, "experience_reservations"), {
-        experienceId: bookingExp.id,
-        experienceTitle: bookingExp.title,
-        region: bookingExp.region,
-        passengerName: leadPassenger,
-        passengerNames: passengerNames.map((n) => n.trim()).filter(Boolean),
-        passengerPhone,
-        passengerHotel: resolvedOrigin,
-        originType: selectedHotel === "OTRO" ? "CUSTOM_ADDRESS" : "HOTEL",
-        bookingDate: bookingDate || null,
-        paxCount,
-        unitPrice: bookingExp.price,
-        subtotalAmount,
-        discountCode: appliedDiscount?.code || null,
-        discountAmount,
-        totalAmount: finalAmount,
-        currency: bookingExp.currency,
-        status: "RESERVED_WAITING_PAYMENT",
-        timeToPayDeadline: paymentDeadline.deadlineIso,
-        source: "WEB_EXPERIENCE_LANDING",
-        createdAt: serverTimestamp(),
+      const resp = await fetch("/api/experiences/reservations/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "reserve",
+          businessUnit: "experience_b2b",
+          channel: "web_experience",
+          source: "Web TravelApp Experience",
+          tourId: bookingExp.id,
+          tourTitle: bookingExp.title,
+          destination: bookingExp.region,
+          departureDate: bookingDate || "",
+          paxCount,
+          passengerNames: cleanedNames.length > 0 ? cleanedNames : ["Pasajero TravelApp Experience"],
+          passengerPhone: passengerPhone.trim(),
+          passengerEmail: passengerEmail.trim(),
+          pickupOrigin: resolvedOrigin,
+          originType: selectedHotel === "OTRO" ? "custom_address" : "hotel",
+          unitPrice: bookingExp.price,
+          currency: bookingExp.currency || "ARS",
+          discountCode: appliedDiscount?.code || null,
+          discountPercent: appliedDiscount?.percent || 0,
+          discountAmount,
+          bookingMode: "time_to_pay",
+          originUrl: appOrigin,
+        }),
       });
 
-      try {
-        await addDoc(collection(db, "contracted_trips"), {
-          type: "EXCURSION_RECEPTIVA",
-          title: bookingExp.title,
-          region: bookingExp.region,
-          clientName: leadPassenger,
-          passengerList: passengerNames.map((n) => n.trim()).filter(Boolean),
-          clientPhone: passengerPhone,
-          hotelPickup: resolvedOrigin,
-          serviceDate: bookingDate || null,
-          passengers: paxCount,
-          totalPrice: finalAmount,
-          paymentDeadline: paymentDeadline.deadlineIso,
-          status: "PENDING",
-          createdAt: serverTimestamp(),
-        });
-      } catch {
-        // Ignora error de permisos en contracted_trips para visitante público
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.success) {
+        throw new Error(data?.error || "No se pudo registrar la reserva.");
       }
 
+      setCreatedBookingInfo({
+        code: data.reservationCode,
+        trackingUrl: data.trackingUrl,
+        expiresAt: data.expiresAt,
+        policyLabel: data.timeToPayPolicy,
+      });
       setBookingSuccess(true);
-    } catch {
-      const text = `*Reserva Excursión - TravelApp Experience*
-• *Excursión:* ${bookingExp.title}
-• *Pasajeros (${paxCount}):* ${passengerNames.filter(Boolean).join(", ")}
-• *Teléfono / WhatsApp:* ${passengerPhone}
-• *Origen:* ${resolvedOrigin}
-• *Total:* $${finalAmount.toLocaleString("es-AR")} ${bookingExp.currency}`;
-      window.open(
-        `https://wa.me/5493812000712?text=${encodeURIComponent(text)}`,
-        "_blank"
+    } catch (err: any) {
+      console.error("Error registrando reserva Experience:", err);
+      alert(
+        err?.message ||
+          "No pudimos registrar la reserva online. Intentá nuevamente o escribinos por WhatsApp."
       );
-      setBookingSuccess(true);
     } finally {
       setSubmittingMode(null);
     }
   };
 
-  // Acción 2: Botón "Comprar" (aplica descuento si existe y enlaza con Mercado Pago)
+  // Acción 2: Botón "Pagar con Mercado Pago" (registra reserva normalizada + genera Checkout Pro)
   const handleBuyWithMercadoPago = async () => {
     if (!bookingExp || submittingMode) return;
 
-    const leadPassenger = passengerNames[0]?.trim();
+    const cleanedNames = passengerNames.map((n) => n.trim()).filter(Boolean);
+    const leadPassenger = cleanedNames[0];
     if (!leadPassenger || !passengerPhone.trim() || !selectedHotel) {
       alert(
         "Por favor completá los nombres de los pasajeros, teléfono/WhatsApp y el origen antes de continuar al pago con Mercado Pago."
@@ -637,72 +635,36 @@ export function ExperienceCatalogCarousel({
     }
 
     setSubmittingMode("comprar");
-    const paymentDeadline = calculateTimeToPayDeadline(
-      bookingDate || undefined
-    );
     const resolvedOrigin = resolveOriginString();
-    const externalPaymentId = `EXP-${Date.now()}`;
-
-    const reservationPayload = {
-      experienceId: bookingExp.id,
-      experienceTitle: bookingExp.title,
-      region: bookingExp.region,
-      passengerName: leadPassenger,
-      passengerNames: passengerNames.map((n) => n.trim()).filter(Boolean),
-      passengerPhone,
-      passengerHotel: resolvedOrigin,
-      originType: selectedHotel === "OTRO" ? "CUSTOM_ADDRESS" : "HOTEL",
-      bookingDate: bookingDate || null,
-      paxCount,
-      unitPrice: bookingExp.price,
-      subtotalAmount,
-      discountCode: appliedDiscount?.code || null,
-      discountPercent: appliedDiscount?.percent || 0,
-      discountAmount,
-      totalAmount: finalAmount,
-      currency: bookingExp.currency,
-      paymentGateway: "MERCADOPAGO",
-      externalPaymentId,
-      status: "INITIATED_MP_CHECKOUT",
-      timeToPayDeadline: paymentDeadline.deadlineIso,
-      source: "WEB_EXPERIENCE_LANDING",
-      createdAt: new Date().toISOString(),
-    };
-
-    let reservationDocId = "";
-    try {
-      const docRef = await addDoc(collection(db, "experience_reservations"), {
-        ...reservationPayload,
-        createdAt: serverTimestamp(),
-      });
-      reservationDocId = docRef.id;
-    } catch {
-      // Continúa hacia Mercado Pago aún si Firestore delega escritura al servidor
-    }
+    const appOrigin =
+      typeof window !== "undefined" ? window.location.origin : "";
 
     try {
-      const appOrigin =
-        typeof window !== "undefined" ? window.location.origin : "";
-      const response = await fetch("/api/checkout/preference", {
+      const response = await fetch("/api/experiences/reservations/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          externalPaymentId,
-          amount: finalAmount,
+          action: "pay_mercadopago",
+          businessUnit: "experience_b2b",
+          channel: "web_experience",
+          source: "Web TravelApp Experience",
+          tourId: bookingExp.id,
+          tourTitle: bookingExp.title,
+          destination: bookingExp.region,
+          departureDate: bookingDate || "",
+          paxCount,
+          passengerNames: cleanedNames,
+          passengerPhone: passengerPhone.trim(),
+          passengerEmail: passengerEmail.trim(),
+          pickupOrigin: resolvedOrigin,
+          originType: selectedHotel === "OTRO" ? "custom_address" : "hotel",
+          unitPrice: bookingExp.price,
           currency: bookingExp.currency || "ARS",
-          productName: `${bookingExp.title} (${paxCount} ${
-            paxCount === 1 ? "pasajero" : "pasajeros"
-          })`,
-          productDescription: `Excursión ${bookingExp.title} - Origen: ${resolvedOrigin}${
-            appliedDiscount ? ` - Descuento ${appliedDiscount.code}` : ""
-          }`,
-          buyer: {
-            name: leadPassenger,
-            phone: passengerPhone,
-          },
-          reservationId: reservationDocId || undefined,
-          reservationPayload: !reservationDocId ? reservationPayload : undefined,
-          callbackUrl: `${appOrigin}/checkout/success?file=${externalPaymentId}&type=experience&amount=${finalAmount}`,
+          discountCode: appliedDiscount?.code || null,
+          discountPercent: appliedDiscount?.percent || 0,
+          discountAmount,
+          bookingMode: "buy_mercadopago",
+          originUrl: appOrigin,
         }),
       });
 
@@ -711,6 +673,15 @@ export function ExperienceCatalogCarousel({
       if (redirectUrl) {
         window.location.href = redirectUrl;
         return;
+      }
+      if (data?.reservationCode && data?.trackingUrl) {
+        setCreatedBookingInfo({
+          code: data.reservationCode,
+          trackingUrl: data.trackingUrl,
+          expiresAt: data.expiresAt,
+          policyLabel: data.timeToPayPolicy,
+        });
+        setBookingSuccess(true);
       }
       alert(
         data?.error ||
@@ -983,26 +954,58 @@ export function ExperienceCatalogCarousel({
                 <h3 className="text-2xl font-semibold text-[#1d1d1f]">
                   Reserva Registrada
                 </h3>
+                {createdBookingInfo?.code && (
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-100 border border-slate-200">
+                    <span className="text-[11px] font-semibold text-slate-500 uppercase">Código:</span>
+                    <span className="font-mono font-black text-sm text-[#1d1d1f]">
+                      {createdBookingInfo.code}
+                    </span>
+                  </div>
+                )}
                 <p className="text-sm text-[#86868b] max-w-md mx-auto">
-                  Tu solicitud para <strong>{bookingExp.title}</strong> ({paxCount}{" "}
-                  {paxCount === 1 ? "pasajero" : "pasajeros"}) quedó registrada
-                  respetando el tiempo de reserva configurado.
+                  Tu lugar para <strong>{bookingExp.title}</strong> ({paxCount}{" "}
+                  {paxCount === 1 ? "pasajero" : "pasajeros"}) quedó reservado en nuestro sistema operativo con seguimiento en vivo.
                 </p>
-                {selectedDateDeadlineInfo && (
+                {(createdBookingInfo?.expiresAt || selectedDateDeadlineInfo) && (
                   <div className="p-3.5 rounded-2xl bg-[#f5f5f7] text-xs font-medium text-[#1d1d1f]">
-                    Vencimiento de reserva:{" "}
+                    Vencimiento Time-to-Pay:{" "}
                     <strong>
-                      {selectedDateDeadlineInfo.deadline.toLocaleString("es-AR")}
+                      {new Date(
+                        createdBookingInfo?.expiresAt ||
+                          selectedDateDeadlineInfo!.deadline.toISOString()
+                      ).toLocaleString("es-AR")}
                     </strong>
                   </div>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setBookingExp(null)}
-                  className="px-6 py-2.5 rounded-full bg-[#0071e3] text-white text-sm font-normal cursor-pointer"
-                >
-                  Listo
-                </button>
+                <div className="flex flex-col gap-2.5 pt-2">
+                  {createdBookingInfo?.trackingUrl && (
+                    <a
+                      href={createdBookingInfo.trackingUrl}
+                      className="w-full py-3 px-5 rounded-full bg-[#0071e3] hover:bg-[#0077ed] text-white text-sm font-semibold transition-colors"
+                    >
+                      Ver Mi Reserva, Voucher QR y Pagar Online
+                    </a>
+                  )}
+                  <a
+                    href={`https://wa.me/5493812000712?text=${encodeURIComponent(
+                      `¡Hola TravelApp Experience! Acabo de registrar mi reserva ${
+                        createdBookingInfo?.code || ""
+                      } para ${bookingExp.title} (${paxCount} pax · ${bookingDate || "fecha a conf."}).`
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full py-2.5 px-5 rounded-full bg-[#25D366] hover:bg-[#20ba5a] text-white text-sm font-semibold transition-colors"
+                  >
+                    Avisar por WhatsApp a Coordinación
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setBookingExp(null)}
+                    className="px-6 py-2.5 rounded-full bg-[#f5f5f7] hover:bg-[#e5e5ea] text-[#1d1d1f] text-sm font-medium cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
               </div>
             ) : (
               <div>
@@ -1097,19 +1100,33 @@ export function ExperienceCatalogCarousel({
                     </div>
                   </div>
 
-                  {/* 3. TELÉFONO / WHATSAPP */}
-                  <div>
-                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#86868b] mb-1.5">
-                      Teléfono / WhatsApp
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={passengerPhone}
-                      onChange={(e) => setPassengerPhone(e.target.value)}
-                      placeholder="+54 9 381 ..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#d2d2d7] text-sm text-[#1d1d1f] focus:outline-none focus:border-[#0071e3]"
-                    />
+                  {/* 3. TELÉFONO / WHATSAPP Y EMAIL */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#86868b] mb-1.5">
+                        Teléfono / WhatsApp *
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={passengerPhone}
+                        onChange={(e) => setPassengerPhone(e.target.value)}
+                        placeholder="+54 9 381 ..."
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#d2d2d7] text-sm text-[#1d1d1f] focus:outline-none focus:border-[#0071e3]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#86868b] mb-1.5">
+                        Email (Opcional · Voucher)
+                      </label>
+                      <input
+                        type="email"
+                        value={passengerEmail}
+                        onChange={(e) => setPassengerEmail(e.target.value)}
+                        placeholder="tuemail@ejemplo.com"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#d2d2d7] text-sm text-[#1d1d1f] focus:outline-none focus:border-[#0071e3]"
+                      />
+                    </div>
                   </div>
 
                   {/* 4. ORIGEN: LISTADO DE HOTELES + ITEM "OTRO" CON CAMPO DE DIRECCIÓN */}

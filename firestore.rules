@@ -73,6 +73,47 @@ service cloud.firestore {
       allow create: if isAuthenticated() || isAdmin();
       allow update, delete: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
     }
+    // Proyección sanitizada de estado público para /mi-reserva/[code] (solo get puntual por código, sin list)
+    match /experience_reservation_status/{code} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAuthenticated() || isAdmin();
+      allow delete: if isAdmin();
+    }
+    // Módulos operativos Concorde 360: Prestadores, Vencimientos, Hoteles B2B y Comprobantes
+    match /supplier_deadlines/{docId} {
+      allow read, write: if isAdmin();
+    }
+    match /tourism_providers/{docId} {
+      allow read, write: if isAdmin();
+    }
+    match /b2b_partners/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    match /b2b_settlements/{docId} {
+      allow read, write: if isAdmin();
+    }
+    match /rewards_redemptions/{docId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update, delete: if isAdmin();
+    }
+    match /master_trips/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /experience_quotes/{docId} {
+      allow read, write: if isAdmin();
+    }
+    match /travelcab_trips/{docId} {
+      allow read, create: if isAuthenticated();
+      allow update, delete: if isSupervisor() || isAdmin();
+    }
+    match /receipts/{docId} {
+      allow read, create: if isAuthenticated();
+      allow update, delete: if isAdmin();
+    }
     match /tariffs/{document=**} {
       allow read: if true;
       allow write: if isAdmin();

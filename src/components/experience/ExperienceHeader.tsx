@@ -200,6 +200,12 @@ export function ExperienceHeader({
             >
               Pasajes en Bus
             </Link>
+            <Link
+              href="/mi-reserva"
+              className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-[12px] font-medium transition-colors"
+            >
+              Mi Reserva
+            </Link>
 
             {/* 6. BOTÓN DE LOGIN / CREAR PERFIL */}
             <div className="flex items-center gap-1">
@@ -337,6 +343,14 @@ export function ExperienceHeader({
               className="hover:text-white"
             >
               Travel Market
+            </Link>
+
+            <Link
+              href="/mi-reserva"
+              onClick={() => setMobileMenuOpen(false)}
+              className="hover:text-white font-medium text-sky-300"
+            >
+              Mi Reserva / Voucher QR
             </Link>
 
             <div className="flex items-center gap-3 pt-2 border-t border-white/10">
