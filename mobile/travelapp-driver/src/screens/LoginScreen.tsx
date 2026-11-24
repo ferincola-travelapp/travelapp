@@ -263,25 +263,10 @@ export default function LoginScreen() {
   };
 
   const handleLinkMercadoPago = async () => {
-    if (!mpEmail || !mpEmail.includes('@')) {
-      return Alert.alert('Email inválido', 'Por favor ingresá un email válido de Mercado Pago.');
-    }
-    setLinkingMp(true);
-    try {
-      const authUrl = `https://auth.mercadopago.com.ar/authorization?client_id=6658945348079033&response_type=code&platform_id=mp&state=driver_${encodeURIComponent(mpEmail)}&redirect_uri=${encodeURIComponent('https://travelapp.ar/api/mp/oauth/callback')}`;
-      const canOpen = await Linking.canOpenURL(authUrl).catch(() => false);
-      if (canOpen) {
-        await Linking.openURL(authUrl);
-        setMpLinked(true);
-      } else {
-        Alert.alert('Error', 'No se pudo abrir el navegador para autorizar Mercado Pago.');
-      }
-    } catch (e) {
-      console.log('Error launching MP OAuth:', e);
-      Alert.alert('Error', 'No se pudo iniciar la autorización con Mercado Pago.');
-    } finally {
-      setLinkingMp(false);
-    }
+    Alert.alert(
+      'Vinculación Segura Post-Registro',
+      'Por seguridad, tu cuenta de Mercado Pago (Split) se vincula con 1 toque desde "Mi Billetera / Split MP" apenas finalices el alta y tengas tu perfil creado.'
+    );
   };
 
   const handleNextStep = () => {
@@ -390,7 +375,8 @@ export default function LoginScreen() {
           seguro: seguroUri || undefined,
         },
         mercadoPagoEmail: mpEmail || undefined,
-        mercadoPagoLinked: mpLinked,
+        mercadoPagoLinked: false,
+        mpLinked: false,
         supervisorCode: cleanSupervisorCode || null,
         createdAt: Date.now(),
       });
@@ -1067,7 +1053,7 @@ export default function LoginScreen() {
                   </View>
 
                   <Text style={[styles.stepSubtitle, { marginBottom: 8 }]}>
-                    Conexión de Cobros Mercado Pago (Opcional para Split Digital):
+                    Conexión de Cobros Mercado Pago (Split Digital):
                   </Text>
 
                   <View style={styles.mpConnectCard}>
@@ -1076,45 +1062,22 @@ export default function LoginScreen() {
                       <Text style={styles.mpConnectTitle}>Mercado Pago Split</Text>
                     </View>
 
-                    {mpLinked ? (
-                      <View style={styles.mpSuccessBox}>
-                        <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.mpSuccessTitle}>Cuenta Conectada</Text>
-                          <Text style={styles.mpSuccessSub}>{mpEmail}</Text>
-                        </View>
-                        <TouchableOpacity onPress={() => setMpLinked(false)}>
-                          <Text style={styles.mpChangeLink}>Cambiar</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ) : (
-                      <View style={{ width: '100%', gap: 10 }}>
-                        <TextInput
-                          style={styles.formInput}
-                          placeholder="Tu email en Mercado Pago"
-                          placeholderTextColor={Colors.textMuted}
-                          value={mpEmail}
-                          onChangeText={setMpEmail}
-                          keyboardType="email-address"
-                          autoCapitalize="none"
-                        />
-
-                        <TouchableOpacity 
-                          style={styles.mpConnectBtn} 
-                          onPress={handleLinkMercadoPago}
-                          disabled={linkingMp}
-                        >
-                          {linkingMp ? (
-                            <ActivityIndicator color={Colors.white} />
-                          ) : (
-                            <>
-                              <Ionicons name="link" size={18} color={Colors.white} />
-                              <Text style={styles.mpConnectBtnText}>Autorizar Mercado Pago OAuth</Text>
-                            </>
-                          )}
-                        </TouchableOpacity>
-                      </View>
-                    )}
+                    <View style={{ width: '100%', gap: 8 }}>
+                      <TextInput
+                        style={styles.formInput}
+                        placeholder="Tu email de Mercado Pago (opcional)"
+                        placeholderTextColor={Colors.textMuted}
+                        value={mpEmail}
+                        onChangeText={setMpEmail}
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                      />
+                      <Text style={{ fontSize: 11, color: Colors.textSecondary, lineHeight: 16 }}>
+                        Apenas completes el registro e ingreses a la app, podrás autorizar tu cuenta en 1 toque desde{' '}
+                        <Text style={{ fontWeight: '700', color: '#009EE3' }}>Mi Billetera / Split MP</Text>{' '}
+                        para recibir pagos digitales al instante.
+                      </Text>
+                    </View>
                   </View>
                 </View>
               )}

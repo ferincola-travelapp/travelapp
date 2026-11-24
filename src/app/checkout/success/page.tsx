@@ -21,6 +21,10 @@ function CheckoutSuccessContent() {
   const router = useRouter();
 
   const tripId = searchParams.get('tripId');
+  const paymentIdParam =
+    searchParams.get('payment_id') ||
+    searchParams.get('collection_id') ||
+    '';
   const file =
     searchParams.get('file') ||
     searchParams.get('fileNumber') ||
@@ -28,8 +32,12 @@ function CheckoutSuccessContent() {
     searchParams.get('external_reference');
   const token = searchParams.get('t') || searchParams.get('token') || '';
   const typeParam = searchParams.get('type') || '';
+  const isTravelCab =
+    typeParam === 'travelcab' ||
+    (Boolean(tripId) && typeParam !== 'experience' && typeParam !== 'lunaviajera' && !file);
   const isExperience =
-    typeParam === 'experience' || typeParam === 'lunaviajera' || Boolean(file);
+    !isTravelCab &&
+    (typeParam === 'experience' || typeParam === 'lunaviajera' || Boolean(file));
   const amount = searchParams.get('amount') || '0';
 
   const [loading, setLoading] = useState(true);
@@ -40,7 +48,7 @@ function CheckoutSuccessContent() {
     const handleSuccessLookup = async () => {
       try {
         // CASO 1: Cobro de Experiencia / Luna Viajera / Paquete con Mercado Pago (vía API pública segura)
-        if (file) {
+        if (isExperience && file) {
           try {
             const qs = new URLSearchParams({
               code: file,
@@ -60,13 +68,23 @@ function CheckoutSuccessContent() {
           }
         }
 
-        // CASO 2: Cobro de TravelCab
-        if (tripId && tripId !== 'landing' && !isExperience) {
+        // CASO 2: Cobro de TravelCab (verifica contra MP API y marca el viaje como pagado al instante)
+        if (isTravelCab && tripId && tripId !== 'landing') {
           try {
-            const docRef = doc(db, 'trips', tripId);
-            const snap = await getDoc(docRef);
-            if (snap.exists()) {
-              setTripData(snap.data());
+            const verifyQs = new URLSearchParams({ tripId });
+            if (paymentIdParam) verifyQs.set('payment_id', paymentIdParam);
+            const verifyRes = await fetch(`/api/checkout/verify-trip-payment?${verifyQs.toString()}`, {
+              cache: 'no-store',
+            });
+            const verifyData = await verifyRes.json().catch(() => ({}));
+            if (verifyRes.ok && verifyData?.trip) {
+              setTripData(verifyData.trip);
+            } else {
+              const docRef = doc(db, 'trips', tripId);
+              const snap = await getDoc(docRef);
+              if (snap.exists()) {
+                setTripData(snap.data());
+              }
             }
           } catch (cabErr) {
             console.error('Error consultando viaje TravelCab:', cabErr);
@@ -78,7 +96,7 @@ function CheckoutSuccessContent() {
     };
 
     handleSuccessLookup();
-  }, [file, token, tripId, isExperience]);
+  }, [file, token, tripId, paymentIdParam, isTravelCab, isExperience]);
 
   if (loading) {
     return (
@@ -272,12 +290,20 @@ function CheckoutSuccessContent() {
           )}
         </div>
 
+        <a
+          href={`travelapp-client://trip-paid?tripId=${encodeURIComponent(tripId || '')}`}
+          className="w-full bg-[#009EE3] text-white font-bold py-3.5 rounded-2xl shadow-lg hover:bg-[#0087c4] transition-all flex items-center justify-center gap-2"
+        >
+          <CheckCircle2 className="h-4 w-4" />
+          <span>Volver a TravelCab (Tu viaje ya está habilitado)</span>
+        </a>
+
         <button
           onClick={() => router.push('/')}
-          className="w-full bg-[#0A2A5B] text-white font-bold py-3.5 rounded-2xl shadow-lg hover:bg-slate-800 transition-all flex items-center justify-center gap-2 cursor-pointer"
+          className="w-full bg-slate-100 text-slate-600 font-bold py-3 rounded-2xl hover:bg-slate-200 transition-all flex items-center justify-center gap-2 cursor-pointer text-xs"
         >
           <Home className="h-4 w-4" />
-          <span>Volver al Inicio</span>
+          <span>Ir a la Web de TravelApp</span>
         </button>
       </div>
     </div>

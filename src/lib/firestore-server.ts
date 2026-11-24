@@ -7,7 +7,10 @@
 let cachedToken: string | null = null;
 let tokenExpiry: number = 0;
 
-// 1. Get Firebase Auth ID Token via Auth REST API (Anonymous Login)
+// 1. Get Firebase Auth ID Token via Auth REST API
+// Prioriza una cuenta técnica admin (FIREBASE_BACKEND_EMAIL / FIREBASE_BACKEND_PASSWORD)
+// para cumplir isAdmin() en firestore.rules cuando Google Cloud bloquea claves JSON de Service Account.
+// Si no están configuradas, hace fallback a Anonymous Auth.
 async function getAuthToken(): Promise<string> {
   const now = Date.now();
   if (cachedToken && now < tokenExpiry) {
@@ -17,6 +20,32 @@ async function getAuthToken(): Promise<string> {
   const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error('NEXT_PUBLIC_FIREBASE_API_KEY is not defined in environment variables');
+  }
+
+  const backendEmail = (process.env.FIREBASE_BACKEND_EMAIL || '').trim();
+  const backendPassword = (process.env.FIREBASE_BACKEND_PASSWORD || '').trim();
+
+  if (backendEmail && backendPassword) {
+    const signInUrl = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${apiKey}`;
+    const res = await fetch(signInUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: backendEmail,
+        password: backendPassword,
+        returnSecureToken: true,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      cachedToken = data.idToken;
+      tokenExpiry = now + (parseInt(data.expiresIn, 10) * 1000) - 120000;
+      return cachedToken!;
+    }
+    const errText = await res.text().catch(() => '');
+    console.warn(`[firestore-server] Backend admin signInWithPassword failed (${res.status}): ${errText}`);
   }
 
   const authUrl = `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${apiKey}`;
@@ -307,15 +336,24 @@ export async function serverUpdateDoc(
   }
 }
 
-export async function serverSetDoc(collectionName: string, docId: string, data: any): Promise<void> {
+export async function serverSetDoc(
+  collectionName: string,
+  docId: string,
+  data: any,
+  merge = true
+): Promise<void> {
   const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
   if (!projectId) throw new Error('NEXT_PUBLIC_FIREBASE_PROJECT_ID is not defined');
-  
+
   const token = await getAuthToken();
-  
-  // setDoc escribe un documento completo o hace merge. En la API REST, PATCH sin updateMask reemplaza todo
-  // pero si usamos currentDocument.exists=true podemos condicionarlo. Para simplificar, hacemos PATCH de todos los campos.
-  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionName}/${docId}`;
+
+  // En la API REST de Firestore, PATCH con updateMask hace merge seguro sin pisar otros campos del documento
+  const cleanKeys = Object.keys(data).filter((k) => data[k] !== undefined);
+  const queryStr =
+    merge && cleanKeys.length > 0
+      ? '?' + cleanKeys.map((key) => `updateMask.fieldPaths=${encodeURIComponent(key)}`).join('&')
+      : '';
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionName}/${docId}${queryStr}`;
 
   try {
     const res = await fetch(url, {

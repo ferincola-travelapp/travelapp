@@ -365,6 +365,37 @@ export default function ActiveTripScreen() {
     const currentStep = STEPS.find(s => s.status === trip?.status);
     if (!currentStep) return;
 
+    // Bloqueo previo estilo Uber: si el pago es por Mercado Pago, exigir confirmación antes de iniciar el viaje
+    if (
+      currentStep.next === 'in_progress' &&
+      trip?.paymentMethod === 'Mercado Pago' &&
+      trip?.paymentStatus !== 'paid'
+    ) {
+      Alert.alert(
+        'Pago pendiente en Mercado Pago',
+        'El pasajero todavía no confirmó el pago del viaje. Esperá la confirmación automática antes de arrancar para evitar viajes sin fondos, o acordá cambiar a Efectivo.',
+        [
+          { text: 'Esperar pago', style: 'cancel' },
+          {
+            text: 'Cambiar cobro a Efectivo',
+            onPress: async () => {
+              try {
+                await updateDoc(doc(db, 'trips', tripId), {
+                  paymentMethod: 'Efectivo',
+                  paymentStatus: 'pending',
+                  updatedAt: Timestamp.now(),
+                });
+                Alert.alert('Medio de pago actualizado', 'El viaje pasó a cobro en Efectivo. Ya podés iniciar.');
+              } catch {
+                Alert.alert('Error', 'No se pudo cambiar el medio de pago.');
+              }
+            },
+          },
+        ]
+      );
+      return;
+    }
+
     // Si estamos en punto de encuentro e ir a in_progress con PIN activado por el conductor
     if (trip?.status === 'arrived' && requirePin && currentStep.next === 'in_progress') {
       setShowPinModal(true);
@@ -416,7 +447,11 @@ export default function ActiveTripScreen() {
         const driverUid = auth.currentUser?.uid || trip?.driverId;
         if (driverUid) {
           const isCash = !trip?.paymentMethod || trip?.paymentMethod === 'Efectivo';
-          const commissionFee = Math.round(finalPrice * 0.15);
+          const commissionPctUsed = Number(trip?.driverCommissionPct ?? 15);
+          const commissionFee = Math.round(finalPrice * (commissionPctUsed / 100));
+          const isMpSplitDirect =
+            trip?.paymentMethod === 'Mercado Pago' &&
+            Boolean(trip?.mpSplitConfirmed || trip?.mpSplitApplied);
           try {
             await addDoc(collection(db, 'drivers', driverUid, 'transactions'), {
               tripId,
@@ -425,14 +460,18 @@ export default function ActiveTripScreen() {
               netAmount: finalPrice - commissionFee,
               type: isCash ? 'trip_cash' : 'trip_digital',
               paymentMethod: trip?.paymentMethod || 'Efectivo',
+              splitPaidDirectly: isMpSplitDirect,
               description: `Viaje a ${trip?.destination || 'Destino'}`,
               createdAt: Timestamp.now(),
             });
             await updateDoc(doc(db, 'drivers', driverUid), {
               totalTrips: increment(1),
+              // Si se pagó con Mercado Pago Split directo, el conductor ya recibió su neto en MP y la comisión ya fue retenida.
               ...(isCash
                 ? { currentCommissionBalance: increment(-commissionFee) }
-                : { currentCommissionBalance: increment(finalPrice - commissionFee) }),
+                : isMpSplitDirect
+                  ? {}
+                  : { currentCommissionBalance: increment(finalPrice - commissionFee) }),
             });
           } catch (walletErr) {
             console.warn('Error updating driver wallet/transactions:', walletErr);
@@ -736,10 +775,64 @@ export default function ActiveTripScreen() {
           </View>
         </View>
 
+        {/* Estado de Pago Mercado Pago (bloqueo previo a iniciar viaje) */}
+        {trip.paymentMethod === 'Mercado Pago' && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 10,
+              padding: 12,
+              borderRadius: 14,
+              borderWidth: 1.5,
+              borderColor: trip.paymentStatus === 'paid' ? '#86EFAC' : '#FCD34D',
+              backgroundColor: trip.paymentStatus === 'paid' ? '#F0FDF4' : '#FFFBEB',
+            }}
+          >
+            <Ionicons
+              name={trip.paymentStatus === 'paid' ? 'checkmark-circle' : 'time'}
+              size={22}
+              color={trip.paymentStatus === 'paid' ? '#16A34A' : '#D97706'}
+            />
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '800',
+                  color: trip.paymentStatus === 'paid' ? '#15803D' : '#B45309',
+                }}
+              >
+                {trip.paymentStatus === 'paid'
+                  ? trip.mpSplitApplied || trip.mpSplitConfirmed
+                    ? '✅ Pago confirmado en Mercado Pago (Split acreditado)'
+                    : '✅ Pago confirmado en Mercado Pago'
+                  : '⏳ Esperando pago del pasajero en Mercado Pago'}
+              </Text>
+              <Text
+                style={{
+                  fontSize: 11,
+                  color: trip.paymentStatus === 'paid' ? '#166534' : '#92400E',
+                  marginTop: 2,
+                }}
+              >
+                {trip.paymentStatus === 'paid'
+                  ? 'Fondos verificados. Podés iniciar y completar el viaje con seguridad.'
+                  : 'Por seguridad, el botón "Iniciar viaje" se habilita automáticamente cuando el pasajero confirme el pago.'}
+              </Text>
+            </View>
+          </View>
+        )}
+
         {/* Botón de avance */}
         {currentStep && (
           <TouchableOpacity
-            style={[styles.actionBtn, currentStep.next === 'completed' && styles.actionBtnComplete]}
+            style={[
+              styles.actionBtn,
+              currentStep.next === 'completed' && styles.actionBtnComplete,
+              currentStep.next === 'in_progress' &&
+                trip.paymentMethod === 'Mercado Pago' &&
+                trip.paymentStatus !== 'paid' && { backgroundColor: '#94A3B8' },
+            ]}
             onPress={advanceStep}
             disabled={loading}>
             {loading ? (
@@ -747,9 +840,23 @@ export default function ActiveTripScreen() {
             ) : (
               <>
                 <Ionicons
-                  name={currentStep.next === 'completed' ? 'checkmark-done' : 'arrow-forward'}
+                  name={
+                    currentStep.next === 'in_progress' &&
+                    trip.paymentMethod === 'Mercado Pago' &&
+                    trip.paymentStatus !== 'paid'
+                      ? 'lock-closed'
+                      : currentStep.next === 'completed'
+                        ? 'checkmark-done'
+                        : 'arrow-forward'
+                  }
                   size={20} color={Colors.white} />
-                <Text style={styles.actionBtnText}>{currentStep.action}</Text>
+                <Text style={styles.actionBtnText}>
+                  {currentStep.next === 'in_progress' &&
+                  trip.paymentMethod === 'Mercado Pago' &&
+                  trip.paymentStatus !== 'paid'
+                    ? 'Esperando pago Mercado Pago...'
+                    : currentStep.action}
+                </Text>
               </>
             )}
           </TouchableOpacity>

@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, Alert, ActivityIndicator, FlatList, Modal,
+  TextInput, Alert, ActivityIndicator, FlatList, Modal, Linking,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { doc, onSnapshot, updateDoc, collection, addDoc, query, where, orderBy, getDocs, Timestamp } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
-import { Colors } from '../lib/constants';
+import { API_BASE_URL, Colors } from '../lib/constants';
 
 export default function WalletScreen() {
   const navigation = useNavigation<any>();
@@ -29,10 +29,18 @@ export default function WalletScreen() {
 
   const [loadingData, setLoadingData] = useState(true);
 
+  // Estado de vinculación Mercado Pago OAuth (Split de Pagos)
+  const [mpLinked, setMpLinked] = useState(false);
+  const [mpEmail, setMpEmail] = useState('');
+  const [mpCollectorId, setMpCollectorId] = useState('');
+  const [mpLinkedAt, setMpLinkedAt] = useState<number | null>(null);
+  const [linkingMp, setLinkingMp] = useState(false);
+  const [unlinkingMp, setUnlinkingMp] = useState(false);
+
   useEffect(() => {
     if (!user?.uid) return;
 
-    // 1. Escuchar datos financieros del conductor en Firestore
+    // 1. Escuchar datos financieros y estado Mercado Pago Split del conductor en Firestore
     const unsubDriver = onSnapshot(doc(db, 'drivers', user.uid), (snap) => {
       if (snap.exists()) {
         const data = snap.data();
@@ -44,6 +52,16 @@ export default function WalletScreen() {
         if (typeof data.commissionPaid === 'number') setCommissionPaid(data.commissionPaid);
         if (typeof data.maxNegativeBalance === 'number') setMaxNegativeBalance(data.maxNegativeBalance);
         if (typeof data.currentCommissionBalance === 'number') setCurrentCommissionBalance(data.currentCommissionBalance);
+
+        const hasToken = Boolean(
+          data.mpDriverAccessToken ||
+          data.mpCredentials?.accessToken ||
+          data.mpAccessToken
+        );
+        setMpLinked(Boolean(data.mpLinked && (hasToken || data.mpStatus === 'active')));
+        setMpEmail(data.mpDriverEmail || data.mercadoPagoEmail || '');
+        setMpCollectorId(String(data.mpDriverUserId || data.mpCredentials?.userId || ''));
+        setMpLinkedAt(typeof data.mpLinkedAt === 'number' ? data.mpLinkedAt : null);
       }
       setLoadingData(false);
     });
@@ -135,6 +153,80 @@ export default function WalletScreen() {
     }
   };
 
+  const handleLinkMercadoPago = async () => {
+    if (!user?.uid) return;
+    setLinkingMp(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/checkout/wallet-connect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: user.uid,
+          email: user.email || '',
+          role: 'driver',
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.url) {
+        Alert.alert(
+          'Vinculación Mercado Pago',
+          data?.error || 'No se pudo generar el enlace oficial de Mercado Pago OAuth. Intentá nuevamente en unos minutos.'
+        );
+        return;
+      }
+      const canOpen = await Linking.canOpenURL(data.url).catch(() => true);
+      if (canOpen) {
+        await Linking.openURL(data.url);
+      } else {
+        Alert.alert('Error', 'No se pudo abrir el navegador para autorizar Mercado Pago.');
+      }
+    } catch (err) {
+      console.warn('Error iniciando MP OAuth conductor:', err);
+      Alert.alert(
+        'Sin conexión',
+        'No pudimos conectar con el servidor de TravelApp para iniciar la vinculación de Mercado Pago.'
+      );
+    } finally {
+      setLinkingMp(false);
+    }
+  };
+
+  const handleUnlinkMercadoPago = () => {
+    Alert.alert(
+      'Desvincular Mercado Pago',
+      '¿Querés desvincular tu cuenta de Mercado Pago? Mientras no esté vinculada, no recibirás Split instantáneo en viajes digitales.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Desvincular',
+          style: 'destructive',
+          onPress: async () => {
+            if (!user?.uid) return;
+            setUnlinkingMp(true);
+            try {
+              await updateDoc(doc(db, 'drivers', user.uid), {
+                mpLinked: false,
+                mercadoPagoLinked: false,
+                mpDriverAccessToken: null,
+                mpDriverRefreshToken: null,
+                mpDriverUserId: null,
+                mpCredentials: null,
+                mpStatus: 'unlinked',
+                updatedAt: Date.now(),
+              });
+              Alert.alert('Cuenta desvinculada', 'Tu cuenta de Mercado Pago fue desconectada correctamente.');
+            } catch (err) {
+              console.warn('Error unlinking MP:', err);
+              Alert.alert('Error', 'No se pudo desvincular la cuenta. Intentá nuevamente.');
+            } finally {
+              setUnlinkingMp(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleRequestWithdraw = async (amount: number) => {
     try {
       if (user?.uid) {
@@ -187,6 +279,100 @@ export default function WalletScreen() {
               <Text style={[styles.metricVal, { color: '#D97706' }]}>-${totalExpenses.toLocaleString('es-AR')}</Text>
             </View>
           </View>
+        </View>
+
+        {/* Tarjeta de Vinculación Mercado Pago OAuth (Split de Pagos) */}
+        <View style={[styles.mpCard, mpLinked && styles.mpCardLinked]}>
+          <View style={styles.mpCardHeader}>
+            <View style={styles.mpIconCircle}>
+              <Ionicons name="card" size={20} color="#009EE3" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.mpCardTitle}>Mercado Pago · Split Automático</Text>
+              <Text style={styles.mpCardSub}>
+                {mpLinked
+                  ? 'Split activo en viajes digitales TravelCab'
+                  : 'Vinculá tu cuenta para cobrar viajes con MP al instante'}
+              </Text>
+            </View>
+            <View style={[styles.mpStatusPill, mpLinked ? styles.mpStatusPillOk : styles.mpStatusPillWarn]}>
+              <Text style={[styles.mpStatusPillText, mpLinked ? styles.mpStatusPillTextOk : styles.mpStatusPillTextWarn]}>
+                {mpLinked ? 'ACTIVO' : 'PENDIENTE'}
+              </Text>
+            </View>
+          </View>
+
+          {mpLinked ? (
+            <View style={styles.mpConnectedBox}>
+              <View style={styles.mpDetailRow}>
+                <Ionicons name="checkmark-circle" size={16} color={Colors.success} />
+                <Text style={styles.mpDetailText}>
+                  {mpEmail ? `Cuenta: ${mpEmail}` : 'Cuenta autorizada por OAuth oficial'}
+                </Text>
+              </View>
+              {mpCollectorId ? (
+                <Text style={styles.mpCollectorText}>Collector ID MP: {mpCollectorId}</Text>
+              ) : null}
+              {mpLinkedAt ? (
+                <Text style={styles.mpCollectorText}>
+                  Vinculada el {new Date(mpLinkedAt).toLocaleDateString('es-AR')}
+                </Text>
+              ) : null}
+              <Text style={styles.mpHelperNote}>
+                Cada viaje abonado con Mercado Pago acredita tu parte neta directamente en tu cuenta al instante, descontando la comisión de plataforma.
+              </Text>
+              <View style={styles.mpActionsRow}>
+                <TouchableOpacity
+                  style={styles.mpReconnectBtn}
+                  onPress={handleLinkMercadoPago}
+                  disabled={linkingMp || unlinkingMp}
+                >
+                  {linkingMp ? (
+                    <ActivityIndicator size="small" color="#009EE3" />
+                  ) : (
+                    <>
+                      <Ionicons name="refresh" size={15} color="#009EE3" />
+                      <Text style={styles.mpReconnectText}>Reconectar</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.mpUnlinkBtn}
+                  onPress={handleUnlinkMercadoPago}
+                  disabled={linkingMp || unlinkingMp}
+                >
+                  {unlinkingMp ? (
+                    <ActivityIndicator size="small" color={Colors.danger} />
+                  ) : (
+                    <>
+                      <Ionicons name="unlink-outline" size={15} color={Colors.danger} />
+                      <Text style={styles.mpUnlinkText}>Desvincular</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <View style={{ gap: 10 }}>
+              <Text style={styles.mpHelperNote}>
+                Al autorizar tu cuenta de Mercado Pago con OAuth oficial, cada viaje pagado con Mercado Pago se divide automáticamente y recibís tu neto en el acto.
+              </Text>
+              <TouchableOpacity
+                style={[styles.mpConnectPrimaryBtn, linkingMp && { opacity: 0.7 }]}
+                onPress={handleLinkMercadoPago}
+                disabled={linkingMp}
+              >
+                {linkingMp ? (
+                  <ActivityIndicator size="small" color={Colors.white} />
+                ) : (
+                  <>
+                    <Ionicons name="link" size={18} color={Colors.white} />
+                    <Text style={styles.mpConnectPrimaryText}>Vincular Cuenta de Mercado Pago</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
 
         {/* Alerta de Saldo Negativo de Comisiones */}
@@ -247,14 +433,14 @@ export default function WalletScreen() {
           </View>
         </View>
 
-        {/* Información de Liquidación Diaria Automática */}
+        {/* Información de Liquidación Automática */}
         <View style={styles.settlementInfoCard}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="shield-checkmark" size={16} color="#0A2A5B" />
-            <Text style={styles.settlementInfoTitle}>Liquidación Diaria Automática (BIND PSP)</Text>
+            <Ionicons name="shield-checkmark" size={16} color="#166534" />
+            <Text style={styles.settlementInfoTitle}>Split Instantáneo MP + Liquidación Rewards</Text>
           </View>
           <Text style={styles.settlementInfoText}>
-            Los viajes realizados con medios digitales y promociones Rewards se liquidan en pesos ($ ARS) diariamente directo a tu cuenta bancaria o billetera (CBU/CVU) registrada, descontando la comisión del servicio.
+            Los viajes abonados por Mercado Pago se dividen automáticamente en tu cuenta vinculada al instante. Los viajes canjeados con Puntos Rewards se liquidan en pesos ($ ARS) a tu CBU/CVU registrado.
           </Text>
         </View>
 
@@ -357,6 +543,141 @@ const styles = StyleSheet.create({
   metricLabel: { fontSize: 10, color: 'rgba(255,255,255,0.7)', fontWeight: '600' },
   metricVal: { fontSize: 13, fontWeight: '800', marginTop: 2 },
   metricDivider: { width: 1, height: 24, backgroundColor: 'rgba(255,255,255,0.2)' },
+
+  mpCard: {
+    backgroundColor: Colors.white,
+    borderRadius: 18,
+    padding: 16,
+    gap: 12,
+    borderWidth: 1.5,
+    borderColor: '#BAE6FD',
+  },
+  mpCardLinked: {
+    borderColor: '#86EFAC',
+    backgroundColor: '#F8FFFA',
+  },
+  mpCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  mpIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#E0F2FE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mpCardTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+  },
+  mpCardSub: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 1,
+  },
+  mpStatusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  mpStatusPillOk: {
+    backgroundColor: '#DCFCE7',
+  },
+  mpStatusPillWarn: {
+    backgroundColor: '#FEF3C7',
+  },
+  mpStatusPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  mpStatusPillTextOk: {
+    color: '#15803D',
+  },
+  mpStatusPillTextWarn: {
+    color: '#B45309',
+  },
+  mpConnectedBox: {
+    gap: 8,
+  },
+  mpDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  mpDetailText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    flex: 1,
+  },
+  mpCollectorText: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    fontWeight: '600',
+  },
+  mpHelperNote: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    lineHeight: 16,
+  },
+  mpConnectPrimaryBtn: {
+    backgroundColor: '#009EE3',
+    borderRadius: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  mpConnectPrimaryText: {
+    color: Colors.white,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  mpActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  mpReconnectBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#7DD3FC',
+    backgroundColor: '#F0F9FF',
+  },
+  mpReconnectText: {
+    color: '#0284C7',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  mpUnlinkBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  mpUnlinkText: {
+    color: Colors.danger,
+    fontSize: 12,
+    fontWeight: '700',
+  },
 
   commissionCard: {
     backgroundColor: Colors.white, borderRadius: 18, padding: 16, gap: 10,

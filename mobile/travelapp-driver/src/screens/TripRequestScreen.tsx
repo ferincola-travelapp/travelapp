@@ -299,6 +299,12 @@ export default function TripRequestScreen() {
 
       const isMercadoPago = trip?.paymentMethod === 'Mercado Pago';
       const isRewards = trip?.paymentMethod === 'Rewards';
+      const driverHasMpOAuth = Boolean(
+        driverData?.mpLinked &&
+          (driverData?.mpDriverAccessToken ||
+            driverData?.mpCredentials?.accessToken ||
+            driverData?.mpAccessToken)
+      );
 
       const tripDocRef = doc(db, 'trips', trip.id);
 
@@ -324,6 +330,7 @@ export default function TripRequestScreen() {
           driverCarPhoto,
           driverCommissionPct: commissionPct,
           driverNetAmount,
+          driverMpLinked: driverHasMpOAuth,
           acceptedAt: Timestamp.now(),
           updatedAt: Timestamp.now(),
           paymentMethod: trip?.paymentMethod || 'Efectivo',
@@ -365,34 +372,8 @@ export default function TripRequestScreen() {
         }
       }
 
-      // Si el método es Mercado Pago, intentar débito automático luego de reservar el viaje atómicamente
-      if (isMercadoPago) {
-        try {
-          const payResponse = await fetch(`${API_BASE_URL}/api/checkout/process-debit`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              tripId: trip.id,
-              passengerId: trip.passengerId,
-              driverId: user.uid,
-              amount: trip.estimatedPrice,
-            }),
-          });
-          if (payResponse.ok) {
-            const payData = await payResponse.json();
-            if (payData && payData.success) {
-              await updateDoc(tripDocRef, {
-                paymentStatus: 'paid',
-                ...(payData.paymentId ? { paymentId: payData.paymentId } : {}),
-                updatedAt: Timestamp.now(),
-              });
-            }
-          }
-        } catch (e) {
-          console.log('Optional auto-debit notice:', e);
-        }
-      }
-
+      // En viajes con Mercado Pago el pasajero abona por Checkout Pro (con Split al conductor)
+      // ANTES de iniciar el viaje; ActiveTripScreen bloquea "Iniciar viaje" hasta ver paymentStatus === 'paid'.
       navigation.navigate('ActiveTrip', { tripId: trip.id });
     } catch (err: any) {
       if (err?.message === 'TRIP_ALREADY_TAKEN') {

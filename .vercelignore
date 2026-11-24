@@ -1,0 +1,16 @@
+node_modules
+.next
+mobile
+release_apks
+platform-tools
+scratch
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env.production
+.env.vercel
+*.apk
+*.aab
+*.tsbuildinfo

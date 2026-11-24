@@ -174,7 +174,7 @@ export async function adminAwareSetDoc(
     await adminDb.collection(collectionName).doc(docId).set(cleanData, { merge });
     return;
   }
-  return serverSetDoc(collectionName, docId, data);
+  return serverSetDoc(collectionName, docId, data, merge);
 }
 
 export async function adminAwareUpdateDoc(

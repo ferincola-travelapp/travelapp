@@ -17,6 +17,10 @@ import {
   PaymentHistoryEntry,
 } from '@/lib/experience-reservations';
 import { sendWhatsAppTextMessage } from '@/lib/meta-whatsapp';
+import {
+  findDriverAccessTokenByMpUserId,
+  getMpTokenForBusinessUnit,
+} from '@/lib/mp-oauth';
 
 // Función para verificar la firma de seguridad (x-signature) enviada por Mercado Pago
 function verifyMercadoPagoSignature(req: NextRequest, dataId: string): boolean {
@@ -109,27 +113,45 @@ export async function POST(req: NextRequest) {
     let amount = Number(body.transaction_amount || body.data?.transaction_amount || 0);
     let paymentMethodDetail = String(body.payment_method_id || 'Mercado Pago');
 
-    // Consultar estado real del pago en la API oficial de Mercado Pago usando paymentId
-    const accessToken = process.env.MP_ACCESS_TOKEN;
-    if (paymentId && accessToken && !accessToken.includes('TU_ACCESS_TOKEN')) {
-      try {
-        const mpRes = await fetch(
-          `https://api.mercadopago.com/v1/payments/${encodeURIComponent(String(paymentId))}`,
-          {
-            headers: { Authorization: `Bearer ${accessToken}` },
+    // Consultar estado real del pago en la API oficial de Mercado Pago usando paymentId.
+    // IMPORTANTE: En Marketplace Split, el pago vive en la cuenta del vendedor (conductor),
+    // por lo que intentamos primero con el token OAuth del collector (body.user_id) y luego con los tokens de la plataforma.
+    const candidateTokens: string[] = [];
+    const webhookCollectorUserId = body.user_id || searchParams.get('user_id');
+    if (webhookCollectorUserId) {
+      const driverToken = await findDriverAccessTokenByMpUserId(String(webhookCollectorUserId));
+      if (driverToken) candidateTokens.push(driverToken);
+    }
+    for (const unit of ['travelcab', 'travelmarket', 'experience', 'lunaviajera']) {
+      const t = getMpTokenForBusinessUnit(unit);
+      if (t && !t.includes('TU_ACCESS_TOKEN') && !candidateTokens.includes(t)) {
+        candidateTokens.push(t);
+      }
+    }
+
+    let mpPaymentData: any = null;
+    if (paymentId && candidateTokens.length > 0) {
+      for (const token of candidateTokens) {
+        try {
+          const mpRes = await fetch(
+            `https://api.mercadopago.com/v1/payments/${encodeURIComponent(String(paymentId))}`,
+            {
+              headers: { Authorization: `Bearer ${token}` },
+            }
+          );
+          if (mpRes.ok) {
+            mpPaymentData = await mpRes.json();
+            status = String(mpPaymentData.status || status).toLowerCase();
+            externalRef = mpPaymentData.external_reference || externalRef;
+            amount = Number(mpPaymentData.transaction_amount || amount);
+            paymentMethodDetail = [mpPaymentData.payment_type_id, mpPaymentData.payment_method_id]
+              .filter(Boolean)
+              .join(' · ') || 'Mercado Pago';
+            break;
           }
-        );
-        if (mpRes.ok) {
-          const mpPayment = await mpRes.json();
-          status = String(mpPayment.status || status).toLowerCase();
-          externalRef = mpPayment.external_reference || externalRef;
-          amount = Number(mpPayment.transaction_amount || amount);
-          paymentMethodDetail = [mpPayment.payment_type_id, mpPayment.payment_method_id]
-            .filter(Boolean)
-            .join(' · ') || 'Mercado Pago';
+        } catch (mpFetchErr) {
+          console.warn('[MP Webhook] No se pudo consultar /v1/payments:', mpFetchErr);
         }
-      } catch (mpFetchErr) {
-        console.warn('[MP Webhook] No se pudo consultar /v1/payments:', mpFetchErr);
       }
     }
 
@@ -145,24 +167,70 @@ export async function POST(req: NextRequest) {
     // A. CONCILIACIÓN DE PAGO APROBADO
     // =========================================================================
     if (status === 'approved') {
-      // 1. Conciliar en viajes TravelCab (trips)
+      // 1. Conciliar en viajes TravelCab (trips) — soporta external_reference "TCAB-<tripId>" o "<tripId>"
       try {
-        const tripDocs = await adminAwareGetDocs('trips', {
-          where: [['externalReference', '==', externalRef]],
-          limit: 1,
-        });
-        if (!tripDocs.empty) {
-          await adminAwareUpdateDoc('trips', tripDocs.docs[0].id, {
+        const normalizedTripId = externalRef.startsWith('TCAB-')
+          ? externalRef.slice('TCAB-'.length)
+          : externalRef;
+
+        let matchedTripId: string | null = null;
+        let matchedTripData: any = null;
+
+        const directTrip = await adminAwareGetDoc('trips', normalizedTripId).catch(() => null);
+        if (directTrip?.exists && directTrip.data()) {
+          matchedTripId = directTrip.id;
+          matchedTripData = directTrip.data();
+        } else {
+          const tripDocs = await adminAwareGetDocs('trips', {
+            where: [['externalReference', '==', externalRef]],
+            limit: 1,
+          });
+          if (!tripDocs.empty) {
+            matchedTripId = tripDocs.docs[0].id;
+            matchedTripData = tripDocs.docs[0].data();
+          }
+        }
+
+        if (matchedTripId) {
+          const alreadyPaidTrip =
+            matchedTripData?.paymentStatus === 'paid' &&
+            String(matchedTripData?.mpPaymentId || '') === String(paymentId);
+
+          await adminAwareUpdateDoc('trips', matchedTripId, {
             paymentStatus: 'paid',
             mpPaymentId: String(paymentId),
+            paymentId: String(paymentId),
+            mpPaymentMethodDetail: paymentMethodDetail,
+            mpSplitConfirmed: Boolean(matchedTripData?.mpSplitApplied || mpPaymentData?.metadata?.split_applied),
             paidAt: timestamp,
           });
-        } else {
-          await adminAwareUpdateDoc('trips', externalRef, {
-            paymentStatus: 'paid',
-            mpPaymentId: String(paymentId),
-            paidAt: timestamp,
-          }).catch(() => {});
+
+          if (!alreadyPaidTrip) {
+            const feeAmount = Number(
+              matchedTripData?.mpMarketplaceFee ||
+                mpPaymentData?.fee_details?.find((f: any) => f.type === 'application_fee')?.amount ||
+                0
+            );
+            await adminAwareAddDoc('cash_movements', {
+              branchId: '3',
+              branchName: 'TravelCab Movilidad',
+              businessUnit: 'TravelCab',
+              type: 'Ingreso',
+              category: matchedTripData?.mpSplitApplied
+                ? 'Comisión Viaje TravelCab (Mercado Pago Split)'
+                : 'Cobro Viaje TravelCab (Mercado Pago)',
+              description: `Viaje ${matchedTripId} · ${paymentMethodDetail}`,
+              amount: matchedTripData?.mpSplitApplied && feeAmount > 0 ? feeAmount : amount,
+              grossAmount: amount,
+              currency: 'ARS',
+              source: 'mercadopago_ipn',
+              paymentId: String(paymentId),
+              tripId: matchedTripId,
+              driverId: matchedTripData?.driverId || null,
+              registeredAt: new Date(timestamp).toISOString(),
+              timestamp,
+            }).catch(() => {});
+          }
         }
       } catch {
         // Continuar con experiencias

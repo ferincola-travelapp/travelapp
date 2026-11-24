@@ -23,6 +23,7 @@ export default function ProfileScreen() {
   const [supervisorCode, setSupervisorCode] = useState<string>('');
   const [driverPhotoUrl, setDriverPhotoUrl] = useState<string>('');
   const [driverStatus, setDriverStatus] = useState<string>('active');
+  const [mpLinked, setMpLinked] = useState<boolean>(false);
 
   // Vehicle State (100% Real from Firestore)
   const [vehicleData, setVehicleData] = useState({
@@ -46,6 +47,10 @@ export default function ProfileScreen() {
         setSupervisorCode(data.referredBySupervisorCode || '');
         if (data.photoUrl) setDriverPhotoUrl(data.photoUrl);
         if (data.status) setDriverStatus(data.status);
+        const hasMpToken = Boolean(
+          data.mpDriverAccessToken || data.mpCredentials?.accessToken || data.mpAccessToken
+        );
+        setMpLinked(Boolean(data.mpLinked && (hasMpToken || data.mpStatus === 'active')));
         if (data.activeVehicle) {
           setVehicleData({
             brand: data.activeVehicle.brand || '',
@@ -177,7 +182,13 @@ export default function ProfileScreen() {
 
   const menuItems = [
     { icon: 'car-outline', label: 'Mi vehículo activo', action: () => setVehicleModalVisible(true) },
-    { icon: 'card-outline', label: 'Mi Billetera / Split MP', action: () => navigation.navigate('Wallet') },
+    {
+      icon: 'card-outline',
+      label: 'Mi Billetera / Split MP',
+      badge: mpLinked ? 'MP Activo' : 'Vincular MP',
+      badgeOk: mpLinked,
+      action: () => navigation.navigate('Wallet'),
+    },
     { icon: 'document-text-outline', label: 'Documentación al día', action: () => setDocsModalVisible(true) },
     { icon: 'notifications-outline', label: 'Notificaciones', action: () => navigation.navigate('Notifications') },
     { icon: 'help-circle-outline', label: 'Soporte y ayuda', action: () => setSupportModalVisible(true) },
@@ -244,6 +255,26 @@ export default function ProfileScreen() {
                 <Ionicons name={item.icon as any} size={20} color={Colors.primary} />
               </View>
               <Text style={styles.menuLabel}>{item.label}</Text>
+              {(item as any).badge ? (
+                <View
+                  style={{
+                    backgroundColor: (item as any).badgeOk ? '#DCFCE7' : '#FEF3C7',
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 10,
+                      fontFamily: 'Quicksand-Bold',
+                      color: (item as any).badgeOk ? '#15803D' : '#B45309',
+                    }}
+                  >
+                    {(item as any).badge}
+                  </Text>
+                </View>
+              ) : null}
               <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
             </TouchableOpacity>
           ))}

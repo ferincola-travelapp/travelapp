@@ -814,6 +814,7 @@ export default function HomeScreen() {
   const [isDossierModalVisible, setIsDossierModalVisible] = useState(false);
   const [mpLinked, setMpLinked] = useState(false);
   const [mpLinkedEmail, setMpLinkedEmail] = useState('');
+  const [payingMpTrip, setPayingMpTrip] = useState(false);
   const [tripCompletedModalVisible, setTripCompletedModalVisible] = useState(false);
   const [earnedPoints, setEarnedPoints] = useState(0);
   const [isEcosystemExpanded, setIsEcosystemExpanded] = useState(false);
@@ -2101,11 +2102,9 @@ export default function HomeScreen() {
             }
           }
 
-          // Nota: El débito de Mercado Pago al aceptar el viaje es ejecutado por el conductor al confirmar la aceptación
-          // para evitar doble cobro simultáneo entre las apps de Pasajero y Conductor.
-          if (data.paymentMethod === 'Mercado Pago' && data.paymentStatus === 'awaiting_payment' && !mpLinked) {
-            showOverlayNotification(`Mercado Pago no vinculado. Pago en Efectivo.`);
-            await updateDoc(doc(db, 'trips', docRef.id), { paymentMethod: 'Efectivo', paymentStatus: 'pending' });
+          // En viajes con Mercado Pago, el pasajero confirma el pago vía Checkout Pro ANTES de iniciar el viaje
+          if (data.paymentMethod === 'Mercado Pago' && data.paymentStatus === 'awaiting_payment') {
+            showOverlayNotification('Conductor asignado. Confirmá el pago en Mercado Pago para iniciar el viaje.');
           }
 
           setDriverDetails(driverDetailsObj);
@@ -2629,25 +2628,63 @@ export default function HomeScreen() {
     Alert.alert('¡Viaje Agendado!', `Tu traslado desde "${origin || 'Tu ubicación'}" ha sido programado para el día ${scheduleDate} a las ${scheduleTime} hs.`);
   };
 
-  // Vinculación de Billetera Mercado Pago (Wallet Connect)
-  const handleLinkMercadoPago = async () => {
+  // Pago previo del viaje TravelCab con Mercado Pago Checkout Pro (con Split automático al conductor)
+  const handlePayTripWithMercadoPago = async (tripTarget?: any) => {
+    const tripObj = tripTarget || activeTrip;
+    if (!tripObj?.id) {
+      Alert.alert('Viaje no disponible', 'Esperá a que un conductor acepte el viaje para abonar con Mercado Pago.');
+      return;
+    }
+
+    const tripAmount = Number(tripObj.estimatedPrice || tripObj.price || calculateFare(selectedCategory) || 0);
+    if (!tripAmount || tripAmount <= 0) {
+      Alert.alert('Tarifa inválida', 'No pudimos calcular el monto del viaje para Mercado Pago.');
+      return;
+    }
+
+    setPayingMpTrip(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/checkout/wallet-connect`, {
+      const response = await fetch(`${API_BASE_URL}/api/checkout/preference`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: user.uid, email: user.email })
+        body: JSON.stringify({
+          amount: tripAmount,
+          tripId: tripObj.id,
+          driverId: tripObj.driverId || driverDetails?.id || '',
+          passengerEmail: user?.email || 'pasajero@travelapp.ar',
+          buyer: {
+            name: user?.displayName || 'Pasajero TravelCab',
+            email: user?.email || 'pasajero@travelapp.ar',
+          },
+          productName: `Viaje TravelCab — ${(tripObj.destination || destination || 'Destino').slice(0, 60)}`,
+          productDescription: `Traslado TravelCab desde ${tripObj.origin || origin || 'Origen'} hasta ${tripObj.destination || destination || 'Destino'}`,
+          businessUnit: 'travelcab',
+          currency: 'ARS',
+        }),
       });
-      const data = await response.json();
-      if (data.url) {
-        Linking.openURL(data.url);
+
+      const data = await response.json().catch(() => ({}));
+      const checkoutUrl = data?.initPoint || data?.checkoutUrl;
+
+      if (!response.ok || !checkoutUrl) {
+        Alert.alert(
+          'Mercado Pago',
+          data?.error || 'No se pudo generar el enlace de pago con Mercado Pago. Intentá nuevamente o cambiá a Efectivo.'
+        );
+        return;
+      }
+
+      const canOpen = await Linking.canOpenURL(checkoutUrl).catch(() => true);
+      if (canOpen) {
+        await Linking.openURL(checkoutUrl);
       } else {
-        Alert.alert('Error', 'No se pudo generar el enlace de vinculación.');
+        Alert.alert('Error', 'No se pudo abrir Mercado Pago en este dispositivo.');
       }
     } catch (err) {
-      console.warn(err);
-      // Fallback a producción
-      const localSimUrl = `${API_BASE_URL}/checkout/mp-connect?userId=${user.uid}&email=${encodeURIComponent(user.email || '')}`;
-      Linking.openURL(localSimUrl);
+      console.warn('Error generando Checkout Pro de viaje:', err);
+      Alert.alert('Sin conexión', 'No pudimos conectar con Mercado Pago. Verificá tu conexión e intentá nuevamente.');
+    } finally {
+      setPayingMpTrip(false);
     }
   };
 
@@ -2656,8 +2693,7 @@ export default function HomeScreen() {
     if (!activeTrip) return;
     setSavingProfile(true);
     try {
-      const realDriverId = activeTrip.driverId || driverDetails?.id || '';
-      const tripAmount = activeTrip.estimatedPrice || calculateFare(selectedCategory);
+      const tripPaymentMethod = activeTrip.paymentMethod || selectedPayment;
 
       // Consultar puntos por viaje configurados en Concorde 360 (0 si no se definió aún)
       let configuredPoints = 0;
@@ -2670,53 +2706,34 @@ export default function HomeScreen() {
         configuredPoints = 0;
       }
 
-      if (selectedPayment === 'Mercado Pago' && activeTrip.paymentStatus !== 'paid') {
-        if (!mpLinked) {
-          Alert.alert(
-            'Mercado Pago no vinculado',
-            'Por favor vinculá tu cuenta de Mercado Pago desde la pestaña de Perfil para poder pagar de forma automática.'
-          );
-          setSavingProfile(false);
-          return;
-        }
-
-        const response = await fetch(`${API_BASE_URL}/api/checkout/process-debit`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            tripId: activeTrip.id,
-            passengerId: user.uid,
-            driverId: realDriverId,
-            amount: tripAmount,
-          }),
-        });
-
-        const data = await response.json();
-        if (!data.success) {
-          Alert.alert('Error en Pago', data.error || 'No se pudo debitar el saldo de Mercado Pago.');
-          setSavingProfile(false);
-          return;
-        }
-        if (data.pointsEarned !== undefined) {
-          configuredPoints = Number(data.pointsEarned) || configuredPoints;
-        }
+      if (tripPaymentMethod === 'Mercado Pago' && activeTrip.paymentStatus !== 'paid') {
+        setSavingProfile(false);
+        Alert.alert(
+          'Pago pendiente en Mercado Pago',
+          'Este viaje aún figura pendiente de pago en Mercado Pago. Tocá "Pagar con Mercado Pago" para abonarlo con tu dinero en cuenta o tarjetas.',
+          [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Pagar con Mercado Pago', onPress: () => handlePayTripWithMercadoPago(activeTrip) },
+          ]
+        );
+        return;
       }
 
       if (activeTrip.id) {
         await updateDoc(doc(db, 'trips', activeTrip.id), {
           status: 'completed',
           completedAt: Timestamp.now(),
-          rewardsPointsEarned: selectedPayment === 'Rewards' ? 0 : configuredPoints,
+          rewardsPointsEarned: tripPaymentMethod === 'Rewards' ? 0 : configuredPoints,
         });
       }
 
-      if (selectedPayment !== 'Rewards' && configuredPoints > 0) {
+      if (tripPaymentMethod !== 'Rewards' && configuredPoints > 0) {
         await updateDoc(doc(db, 'users', user.uid), {
           rewardsPoints: increment(configuredPoints),
         });
       }
 
-      const finalPts = selectedPayment === 'Rewards' ? 0 : configuredPoints;
+      const finalPts = tripPaymentMethod === 'Rewards' ? 0 : configuredPoints;
       const completedSnapObj = { ...activeTrip, status: 'completed', rewardsPointsEarned: finalPts };
       setRequestFlowStep('idle');
       setActiveTrip(null);
@@ -2836,6 +2853,104 @@ export default function HomeScreen() {
                   </View>
                 </View>
               </View>
+
+              {/* Pago Previo con Mercado Pago (Estilo Uber — antes de iniciar el viaje) */}
+              {(activeTrip?.paymentMethod === 'Mercado Pago' || selectedPayment === 'Mercado Pago') && (
+                activeTrip?.paymentStatus === 'paid' ? (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                      backgroundColor: '#F0FDF4',
+                      borderWidth: 1.5,
+                      borderColor: '#86EFAC',
+                      borderRadius: 14,
+                      padding: 12,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <Ionicons name="checkmark-circle" size={22} color="#16A34A" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontFamily: 'Quicksand-Bold', color: '#15803D' }}>
+                        Viaje abonado con Mercado Pago ✓
+                      </Text>
+                      <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Medium', color: '#166534' }}>
+                        Tu conductor ya recibió la confirmación del pago y puede iniciar el recorrido.
+                      </Text>
+                    </View>
+                  </View>
+                ) : (
+                  <View
+                    style={{
+                      backgroundColor: '#F0F9FF',
+                      borderWidth: 1.5,
+                      borderColor: '#7DD3FC',
+                      borderRadius: 16,
+                      padding: 14,
+                      gap: 10,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Ionicons name="card" size={20} color="#009EE3" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 13, fontFamily: 'Quicksand-Bold', color: '#0C4A6E' }}>
+                          Confirmá el pago antes de iniciar el viaje
+                        </Text>
+                        <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Medium', color: '#0369A1', marginTop: 2 }}>
+                          Aboná con tu dinero en cuenta o tarjetas guardadas en Mercado Pago. El conductor iniciará apenas se acredite.
+                        </Text>
+                      </View>
+                    </View>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: '#009EE3',
+                        borderRadius: 12,
+                        paddingVertical: 13,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexDirection: 'row',
+                        gap: 8,
+                        opacity: payingMpTrip ? 0.7 : 1,
+                      }}
+                      onPress={() => handlePayTripWithMercadoPago(activeTrip)}
+                      disabled={payingMpTrip}
+                    >
+                      {payingMpTrip ? (
+                        <ActivityIndicator size="small" color={Colors.white} />
+                      ) : (
+                        <>
+                          <Ionicons name="lock-closed" size={16} color={Colors.white} />
+                          <Text style={{ color: Colors.white, fontSize: 14, fontFamily: 'Quicksand-Bold' }}>
+                            Pagar ${Number(activeTrip?.estimatedPrice || calculateFare(selectedCategory) || 0).toLocaleString('es-AR')} con Mercado Pago
+                          </Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{ alignItems: 'center', paddingVertical: 4 }}
+                      onPress={async () => {
+                        if (!activeTrip?.id) return;
+                        try {
+                          await updateDoc(doc(db, 'trips', activeTrip.id), {
+                            paymentMethod: 'Efectivo',
+                            paymentStatus: 'pending',
+                          });
+                          setSelectedPayment('Efectivo');
+                          showOverlayNotification('Cambiaste el medio de pago a Efectivo.');
+                        } catch {
+                          Alert.alert('Error', 'No se pudo cambiar a Efectivo.');
+                        }
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontFamily: 'Quicksand-Bold', color: Colors.textSecondary }}>
+                        ¿Preferís abonar en Efectivo? Cambiar medio de pago
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )
+              )}
 
               {/* Controles de Viaje (Fila Horizontal) */}
               <View style={styles.tripControlsRow}>
@@ -4714,50 +4829,23 @@ export default function HomeScreen() {
               </View>
             </View>
 
-            {/* Mercado Pago Wallet Connect Card (Compacta) */}
+            {/* Tarjeta Informativa Mercado Pago (Checkout Pro con Dinero en Cuenta y Tarjetas) */}
             <View style={styles.mpWalletCardCompact}>
               <View style={styles.mpWalletHeaderCompact}>
                 <View style={styles.mpLogoBox}>
                   <Ionicons name="card-outline" size={18} color="#009EE3" />
                 </View>
-                <Text style={styles.mpWalletTitleCompact}>Mercado Pago Wallet Connect</Text>
+                <Text style={styles.mpWalletTitleCompact}>Pagos con Mercado Pago</Text>
               </View>
-              {mpLinked ? (
-                <View style={styles.mpWalletBodyCompact}>
-                  <View style={styles.mpLinkedBadgeCompact}>
-                    <Ionicons name="checkmark-circle" size={14} color={Colors.success} />
-                    <Text style={styles.mpLinkedBadgeTextCompact}>Cuenta Vinculada (Débito 1-Clic)</Text>
-                  </View>
-                  <Text style={styles.mpWalletDescCompact}>Email: {mpLinkedEmail || user.email}</Text>
-                  <TouchableOpacity 
-                    style={styles.mpUnlinkBtnCompact} 
-                    onPress={async () => {
-                      try {
-                        await setDoc(doc(db, 'users', user.uid), {
-                          mpLinked: false,
-                          mpPayerToken: null,
-                          mpUserEmail: null
-                        }, { merge: true });
-                        Alert.alert('Desvinculado', 'Tu cuenta de Mercado Pago fue desvinculada con éxito.');
-                      } catch {
-                        Alert.alert('Error', 'No se pudo desvincular la cuenta.');
-                      }
-                    }}
-                  >
-                    <Text style={styles.mpUnlinkBtnTextCompact}>Desvincular Cuenta</Text>
-                  </TouchableOpacity>
+              <View style={styles.mpWalletBodyCompact}>
+                <View style={styles.mpLinkedBadgeCompact}>
+                  <Ionicons name="checkmark-circle" size={14} color={Colors.success} />
+                  <Text style={styles.mpLinkedBadgeTextCompact}>Listo para pagar sin vinculación previa</Text>
                 </View>
-              ) : (
-                <View style={styles.mpWalletBodyCompact}>
-                  <Text style={styles.mpWalletDescCompact}>
-                    Vinculá tu cuenta para pagar traslados automáticamente en segundo plano.
-                  </Text>
-                  <TouchableOpacity style={styles.mpLinkBtnCompact} onPress={handleLinkMercadoPago}>
-                    <Ionicons name="logo-usd" size={14} color={Colors.white} />
-                    <Text style={styles.mpLinkBtnTextCompact}>Vincular Mercado Pago</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
+                <Text style={styles.mpWalletDescCompact}>
+                  Al pedir un TravelCab o reservar en TravelApp Experience con Mercado Pago, se abre tu app de Mercado Pago con tu dinero en cuenta y tarjetas guardadas. El pago se confirma antes de iniciar el viaje.
+                </Text>
+              </View>
             </View>
 
             {/* Formulario de Datos Registrados */}
