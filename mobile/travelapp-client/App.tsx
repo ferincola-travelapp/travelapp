@@ -25,10 +25,9 @@ export default function App() {
           const update = await Updates.checkForUpdateAsync();
           if (update.isAvailable) {
             await Updates.fetchUpdateAsync();
-            await Updates.reloadAsync();
           }
         }
-      } catch (e) {
+      } catch {
         // Silencioso en caso de red inestable
       }
     }
@@ -41,23 +40,21 @@ export default function App() {
   const iconAnim = useRef(new Animated.Value(0.3)).current;
 
   useEffect(() => {
-    // Secuencia animada de iconos (movilidad, aviones, hoteles, excursiones, maletas, logo final)
-    const t1 = setTimeout(() => setActiveIcon('airplane'), 700);
-    const t2 = setTimeout(() => setActiveIcon('bed'), 1400);
-    const t3 = setTimeout(() => setActiveIcon('compass'), 2100);
-    const t4 = setTimeout(() => setActiveIcon('briefcase'), 2800);
-    const t5 = setTimeout(() => setActiveIcon('logo'), 3500);
+    const t1 = setTimeout(() => setActiveIcon('airplane'), 250);
+    const t2 = setTimeout(() => setActiveIcon('bed'), 500);
+    const t3 = setTimeout(() => setActiveIcon('compass'), 750);
+    const t4 = setTimeout(() => setActiveIcon('briefcase'), 1000);
+    const t5 = setTimeout(() => setActiveIcon('logo'), 1250);
 
-    // Desvanecer splash a los 5200ms
     const timer = setTimeout(() => {
       Animated.timing(splashOpacity, {
         toValue: 0,
-        duration: 900,
+        duration: 450,
         useNativeDriver: true,
       }).start(() => {
         setShowSplash(false);
       });
-    }, 5200);
+    }, 1750);
 
     return () => {
       clearTimeout(t1);
@@ -70,7 +67,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // Animación de pulso/rebote al cambiar de icono
     iconAnim.setValue(0.2);
     Animated.spring(iconAnim, {
       toValue: 1,
@@ -79,6 +75,10 @@ export default function App() {
       useNativeDriver: true,
     }).start();
   }, [activeIcon]);
+
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
 
   return (
     <SafeAreaProvider>

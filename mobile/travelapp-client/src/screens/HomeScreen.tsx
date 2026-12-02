@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, Switch,
-  TextInput, ActivityIndicator, Animated, ScrollView, Dimensions, Alert, Modal, Image, Linking, Platform, Vibration, AppState,
+  TextInput, ActivityIndicator, Animated, ScrollView, Dimensions, Alert, Modal, Image, Linking, Platform, Vibration, AppState, KeyboardAvoidingView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
@@ -9,9 +9,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { doc, getDoc, setDoc, onSnapshot, collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, Timestamp, orderBy, limit, increment } from 'firebase/firestore';
 import { updateProfile, deleteUser } from 'firebase/auth';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
-import { auth, db } from '../lib/firebase';
-import { Colors, Fonts, TRAVIS_WEBHOOK_URL, GOOGLE_MAPS_KEY, API_BASE_URL } from '../lib/constants';
+import { auth, db, uploadClientImageToStorage } from '../lib/firebase';
+import { Colors, Fonts, GOOGLE_MAPS_KEY, API_BASE_URL } from '../lib/constants';
 import { TravelCabLogo, TravelAppLogo, TravelExperienceLogo } from '../components/BrandLogos';
 import { InteractiveMapView } from '../components/InteractiveMapView';
 import { playSeatbeltSafetyPrompt, playCustomVoiceNotification } from '../lib/audioService';
@@ -19,6 +20,7 @@ import { WebView } from 'react-native-webview';
 import * as Notifications from 'expo-notifications';
 import {
   registerForPushNotificationsAsync,
+  clearClientPushToken,
   presentLocalNotification,
   ROUTE_DEVIATION_CATEGORY,
   ACTION_CONFIRM_OK,
@@ -168,7 +170,7 @@ export const formatPlate = (plate?: string, visibleLastChars = 3) => {
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
-  const user = auth.currentUser!;
+  const user = auth.currentUser;
   const firstName = user?.displayName?.split(' ')[0] || 'Pasajero';
 
   // Navegación de Tabs: 'home' | 'experience' | 'trips' | 'rewards' | 'profile'
@@ -194,6 +196,7 @@ export default function HomeScreen() {
   const [originCoords, setOriginCoords] = useState<any>(null);
   const [destinationCoords, setDestinationCoords] = useState<any>(null);
   const [routePolyline, setRoutePolyline] = useState<any>('');
+  const decodedRouteCoords = useMemo(() => (routePolyline ? decodePolyline(routePolyline) : null), [routePolyline]);
   const [routeDistance, setRouteDistance] = useState<number>(0);
   const [routeDuration, setRouteDuration] = useState<number>(0);
   const [activeSearchField, setActiveSearchField] = useState<'origin' | 'destination' | 'stop-0' | 'stop-1' | 'stop-2' | null>(null);
@@ -217,13 +220,22 @@ export default function HomeScreen() {
   // Flujo de Viaje Activo
   const [requestFlowStep, setRequestFlowStep] = useState<'idle' | 'pricing' | 'searching' | 'active'>('idle');
   const [activeTrip, setActiveTrip] = useState<any>(null);
+  const activeTripRef = useRef<any>(null);
   const [driverDetails, setDriverDetails] = useState<any>(null);
-  const [searchTimer, setSearchTimer] = useState<any>(null);
   const [isRecording, setIsRecording] = useState(false);
   const unsubTripRef = useRef<(() => void) | null>(null);
   const unsubGroupMessagesRef = useRef<(() => void) | null>(null);
   const placeAutocompleteTimerRef = useRef<any>(null);
   const processedPaymentTripIdRef = useRef<string | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isCreatingTripRef = useRef(false);
+  const [creatingTrip, setCreatingTrip] = useState(false);
+  const [calculatingRoute, setCalculatingRoute] = useState(false);
+  const lastRouteKeyRef = useRef<string>('');
+  const lastTripStatusRef = useRef<string | null>(null);
+  const lastReadDriverMsgCountRef = useRef(0);
+  const isChatModalVisibleRef = useRef(false);
+  const verifyingMpRef = useRef(false);
 
   // ── Experiencia Dinámica del Pasajero (editable desde Dashboard) ──────────
   const [expConfig, setExpConfig] = useState<PassengerExpConfig>(DEFAULT_CLIENT_PASSENGER_EXP_CONFIG);
@@ -245,6 +257,10 @@ export default function HomeScreen() {
   const deviationDismissedTripRef = useRef<string | null>(null);
   const lastAssignedTripShownRef = useRef<string | null>(null);
   const lastAssignedNotifiedTripRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    activeTripRef.current = activeTrip;
+  }, [activeTrip]);
 
   // 1. Sincronizar configuración de experiencia en tiempo real desde Firestore
   useEffect(() => {
@@ -389,37 +405,56 @@ export default function HomeScreen() {
     };
   }, [user?.uid, expConfig.welcomePopup.enabled]);
 
-  // 4. Escuchar promociones in-app enviadas desde BroadcastPanel
+  // 4. Escuchar notificaciones y promociones compatibles con Firestore Rules (target in ['all', 'passengers'])
   useEffect(() => {
     if (!user?.uid) return;
     const mountedAt = Date.now() - 5000;
-    const q = query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(5));
+    const q = query(
+      collection(db, 'notifications'),
+      where('target', 'in', ['all', 'passengers']),
+      limit(10)
+    );
     const unsub = onSnapshot(
       q,
       (snap) => {
-        snap.docs.forEach((d) => {
+        const sortedDocs = [...snap.docs].sort((a, b) => {
+          const da = a.data();
+          const dbData = b.data();
+          const ta = da.createdAt?.toMillis?.() ?? Number(da.createdAt || da.timestamp || 0);
+          const tb = dbData.createdAt?.toMillis?.() ?? Number(dbData.createdAt || dbData.timestamp || 0);
+          return tb - ta;
+        });
+        sortedDocs.forEach((d) => {
           const data: any = d.data();
           if (seenPromoIdsRef.current.has(d.id)) return;
-          const createdAt = Number(data.createdAt || data.timestamp || 0);
+          const createdAt = data.createdAt?.toMillis?.() ?? Number(data.createdAt || data.timestamp || 0);
           if (createdAt < mountedAt) {
             seenPromoIdsRef.current.add(d.id);
             return;
           }
           const targetsMe =
-            data.audience === 'all' ||
-            data.audience === 'passengers' ||
+            !data.targetUserId ||
             data.targetUserId === user.uid ||
             (Array.isArray(data.specificIds) && data.specificIds.includes(user.uid));
 
-          if (targetsMe && data.inAppPopup !== false) {
+          if (targetsMe) {
             seenPromoIdsRef.current.add(d.id);
-            setActivePromo({
-              title: data.title || '📢 Novedad TravelApp',
-              message: data.message || '',
-              ctaLabel: data.ctaLabel || undefined,
-              ctaTab: data.ctaTab || undefined,
-            });
-            setPromoModalVisible(true);
+            if (data.inAppPopup !== false) {
+              setActivePromo({
+                title: data.title || '📢 Novedad TravelApp',
+                message: data.message || '',
+                ctaLabel: data.ctaLabel || undefined,
+                ctaTab: data.ctaTab || undefined,
+              });
+              setPromoModalVisible(true);
+            } else if (data.message) {
+              showOverlayNotification(`${data.title ? data.title + ': ' : ''}${data.message}`);
+            }
+            if (data.soundAlert === 'seatbelt_safety') {
+              playSeatbeltSafetyPrompt();
+            } else if (data.soundAlert && data.soundAlert !== 'none' && data.message) {
+              playCustomVoiceNotification(data.message);
+            }
           }
         });
       },
@@ -492,10 +527,11 @@ export default function HomeScreen() {
             setDeviationModalVisible(true);
             playNotificationSoundAndVibrate();
 
+            activeSafetyAlertIdRef.current = 'pending';
             addDoc(collection(db, 'safety_alerts'), {
               type: 'route_deviation',
               tripId: activeTrip.id,
-              passengerId: user.uid,
+              passengerId: user?.uid || '',
               passengerName: firstName,
               passengerPhone: userPhone || '',
               driverId: driverDetails?.id || activeTrip.driverId || '',
@@ -526,7 +562,9 @@ export default function HomeScreen() {
                   data: { safetyAlertId: ref.id, tripId: activeTrip.id },
                 });
               })
-              .catch(() => {});
+              .catch(() => {
+                activeSafetyAlertIdRef.current = null;
+              });
           }
         } else {
           deviationStartedAtRef.current = null;
@@ -561,7 +599,7 @@ export default function HomeScreen() {
     setDriverAssignedModalVisible(false);
 
     if (expConfig.tripCompletedRating.enabled && completedTripObj?.id) {
-      if (expConfig.tripCompletedRating.persistUntilRatedOrSkipped) {
+      if (expConfig.tripCompletedRating.persistUntilRatedOrSkipped && user?.uid) {
         await setDoc(
           doc(db, 'users', user.uid),
           { pendingRatingTripId: completedTripObj.id },
@@ -596,8 +634,10 @@ export default function HomeScreen() {
       feedbackTags: tags,
       tipAmount,
       ratedAt: Timestamp.now(),
-    });
-    await setDoc(doc(db, 'users', user.uid), { pendingRatingTripId: null }, { merge: true });
+    }).catch(() => {});
+    if (user?.uid) {
+      await setDoc(doc(db, 'users', user.uid), { pendingRatingTripId: null }, { merge: true }).catch(() => {});
+    }
     setRatingModalVisible(false);
     setPendingRatingTrip(null);
     showOverlayNotification('¡Gracias por valorar tu viaje! ⭐');
@@ -609,7 +649,9 @@ export default function HomeScreen() {
         ratingDismissed: true,
       }).catch(() => {});
     }
-    await setDoc(doc(db, 'users', user.uid), { pendingRatingTripId: null }, { merge: true }).catch(() => {});
+    if (user?.uid) {
+      await setDoc(doc(db, 'users', user.uid), { pendingRatingTripId: null }, { merge: true }).catch(() => {});
+    }
     setRatingModalVisible(false);
     setPendingRatingTrip(null);
   };
@@ -626,6 +668,9 @@ export default function HomeScreen() {
       }
       if (placeAutocompleteTimerRef.current) {
         clearTimeout(placeAutocompleteTimerRef.current);
+      }
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
       }
     };
   }, []);
@@ -707,7 +752,7 @@ export default function HomeScreen() {
     } else if (type === 'email') {
       Linking.openURL('mailto:soporte@travelapp.ar?subject=Consulta%20desde%20TravelApp%20Cliente');
     } else if (type === 'whatsapp') {
-      Linking.openURL('https://wa.me/?text=Hola%20TravelApp%2C%20necesito%20atenci%C3%B3n%20al%20cliente%20con%20mi%20cuenta.');
+      Linking.openURL('https://travelapp.ar').catch(() => {});
     } else if (type === 'travis') {
       navigation.navigate('Chat');
     } else if (type === 'emergency') {
@@ -841,12 +886,14 @@ export default function HomeScreen() {
 
   useEffect(() => {
     if (requestFlowStep === 'active') {
-      Animated.loop(
+      const loop = Animated.loop(
         Animated.sequence([
           Animated.timing(bounceAnim, { toValue: -6, duration: 800, useNativeDriver: true }),
           Animated.timing(bounceAnim, { toValue: 0, duration: 800, useNativeDriver: true }),
         ])
-      ).start();
+      );
+      loop.start();
+      return () => loop.stop();
     }
   }, [requestFlowStep]);
 
@@ -866,7 +913,12 @@ export default function HomeScreen() {
         if (snap.exists()) {
           const data = snap.data();
           setPassport(data.passport || '');
-          setEmergencyContact(data.emergencyContact || '');
+          const ec = data.emergencyContact;
+          setEmergencyContact(
+            typeof ec === 'object' && ec
+              ? [ec.name, ec.phone].filter(Boolean).join(' - ')
+              : String(ec || '')
+          );
           setMedicalNotes(data.medicalNotes || '');
           setMpLinked(!!data.mpLinked);
           setMpLinkedEmail(data.mpUserEmail || '');
@@ -878,10 +930,9 @@ export default function HomeScreen() {
           if (data.walletBalance !== undefined) {
             setWalletBalance(data.walletBalance);
           }
-          if (data.phoneNumber) {
-            setUserPhone(data.phoneNumber);
-          } else if (user?.phoneNumber) {
-            setUserPhone(user.phoneNumber);
+          const resolvedPhone = data.phoneNumber || data.phone || user?.phoneNumber || '';
+          if (resolvedPhone) {
+            setUserPhone(resolvedPhone);
           }
           if (data.photoURL) {
             setUserPhotoURL(data.photoURL);
@@ -889,7 +940,7 @@ export default function HomeScreen() {
             setUserPhotoURL(user.photoURL);
           }
         }
-      });
+      }, () => {});
       return unsubProfile;
     }
   }, [user?.uid]);
@@ -914,7 +965,6 @@ export default function HomeScreen() {
                 allowsEditing: true,
                 aspect: [1, 1],
                 quality: 0.7,
-                base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {
                 await uploadProfilePhoto(result.assets[0]);
@@ -939,7 +989,6 @@ export default function HomeScreen() {
                 allowsEditing: true,
                 aspect: [1, 1],
                 quality: 0.7,
-                base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {
                 await uploadProfilePhoto(result.assets[0]);
@@ -956,43 +1005,24 @@ export default function HomeScreen() {
   };
 
   const uploadProfilePhoto = async (asset: ImagePicker.ImagePickerAsset) => {
+    if (!user?.uid || !asset?.uri) return;
     try {
-      const photoUri = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
-      setUserPhotoURL(photoUri);
+      const uploadedUrl = await uploadClientImageToStorage(
+        asset.uri,
+        `users/${user.uid}/avatar_${Date.now()}.jpg`
+      );
+      setUserPhotoURL(uploadedUrl);
 
-      // Firebase Auth solo admite URLs HTTP cortas (<2KB), no cadenas Base64
-      if (auth.currentUser && !photoUri.startsWith('data:')) {
-        await updateProfile(auth.currentUser, { photoURL: photoUri });
+      if (auth.currentUser && /^https?:\/\//i.test(uploadedUrl)) {
+        await updateProfile(auth.currentUser, { photoURL: uploadedUrl }).catch(() => {});
       }
 
-      // Consultar bono por foto de perfil en rewards_config/global
-      let photoBonus = 10;
-      try {
-        const configSnap = await getDoc(doc(db, 'rewards_config', 'global'));
-        if (configSnap.exists()) {
-          photoBonus = Number(configSnap.data().profilePhotoBonusPoints ?? 10);
-        }
-      } catch (err) {
-        console.warn('Could not read profilePhotoBonusPoints, using 10:', err);
-      }
-
-      if (!hasReceivedPhotoBonus) {
-        const newPoints = (rewardsPoints || 0) + photoBonus;
-        await setDoc(doc(db, 'users', user.uid), { 
-          photoURL: photoUri,
-          rewardsPoints: newPoints,
-          hasReceivedPhotoBonus: true
-        }, { merge: true });
-        setRewardsPoints(newPoints);
-        setHasReceivedPhotoBonus(true);
-        Alert.alert(
-          '¡Foto Actualizada!',
-          `Tu foto de perfil se guardó correctamente y sumaste +${photoBonus} Puntos Rewards a tu saldo.`
-        );
-      } else {
-        await setDoc(doc(db, 'users', user.uid), { photoURL: photoUri }, { merge: true });
-        Alert.alert('¡Foto Actualizada!', 'Tu foto de perfil se guardó correctamente.');
-      }
+      await setDoc(
+        doc(db, 'users', user.uid),
+        { photoURL: uploadedUrl, updatedAt: Date.now() },
+        { merge: true }
+      );
+      Alert.alert('¡Foto Actualizada!', 'Tu foto de perfil se guardó correctamente.');
     } catch (e) {
       console.error('Error actualizando foto:', e);
       Alert.alert('Error', 'No se pudo guardar la foto de perfil.');
@@ -1000,25 +1030,41 @@ export default function HomeScreen() {
   };
 
   const handleSavePhone = async () => {
-    if (!userPhone.trim()) {
+    if (!user?.uid) return;
+    const cleanPhone = userPhone.trim();
+    if (!cleanPhone) {
       return Alert.alert('Campo Requerido', 'Ingresá tu número de teléfono / WhatsApp.');
     }
     setIsSavingPhone(true);
     try {
-      await setDoc(doc(db, 'users', user.uid), { phoneNumber: userPhone.trim() }, { merge: true });
+      await setDoc(
+        doc(db, 'users', user.uid),
+        { phone: cleanPhone, phoneNumber: cleanPhone, updatedAt: Date.now() },
+        { merge: true }
+      );
       Alert.alert('Guardado', 'Número de teléfono actualizado con éxito.');
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'No se pudo actualizar el número de teléfono.');
     } finally {
       setIsSavingPhone(false);
     }
   };
 
-  const [editingChatMessageId, setEditingChatMessageId] = useState<string | null>(null);
   const [unreadDriverMessages, setUnreadDriverMessages] = useState(0);
   const isChatEnabledForTrip = Boolean(
     activeTrip?.id && ['accepted', 'on_way', 'arrived', 'in_progress'].includes(activeTrip?.status)
   );
+
+  useEffect(() => {
+    isChatModalVisibleRef.current = isChatModalVisible;
+    if (isChatModalVisible) {
+      const driverMsgs = chatMessages.filter(
+        (m: any) => m.senderRole === 'driver' || (m.senderId && m.senderId !== user?.uid)
+      );
+      lastReadDriverMsgCountRef.current = driverMsgs.length;
+      setUnreadDriverMessages(0);
+    }
+  }, [isChatModalVisible]);
 
   // Escuchar mensajes del chat del viaje activo en Firestore (Habilitado SOLO cuando el conductor acepta el viaje)
   useEffect(() => {
@@ -1032,85 +1078,47 @@ export default function HomeScreen() {
           return tA - tB;
         });
         setChatMessages(msgs);
-        if (!isChatModalVisible) {
-          const driverMsgs = msgs.filter(m => m.senderRole === 'driver' || (m.senderId && m.senderId !== user?.uid));
-          setUnreadDriverMessages(driverMsgs.length);
+        const driverMsgs = msgs.filter(
+          (m: any) => m.senderRole === 'driver' || (m.senderId && m.senderId !== user?.uid)
+        );
+        if (isChatModalVisibleRef.current) {
+          lastReadDriverMsgCountRef.current = driverMsgs.length;
+          setUnreadDriverMessages(0);
+        } else {
+          setUnreadDriverMessages(Math.max(0, driverMsgs.length - lastReadDriverMsgCountRef.current));
         }
-      });
+      }, () => {});
       return unsubChat;
     } else {
       setChatMessages([]);
+      lastReadDriverMsgCountRef.current = 0;
       setUnreadDriverMessages(0);
-      setEditingChatMessageId(null);
     }
   }, [activeTrip?.id, activeTrip?.status]);
 
   const handleSendMessage = async (presetText?: string) => {
     const messageText = (presetText ?? chatInputText).trim();
-    if (!messageText || !activeTrip?.id) return;
+    if (!messageText || !activeTrip?.id || !user?.uid) return;
     if (!['accepted', 'on_way', 'arrived', 'in_progress'].includes(activeTrip?.status)) {
       Alert.alert('Chat no disponible', 'El chat con el conductor se habilita únicamente cuando el conductor acepta tu viaje.');
       return;
     }
-    if (!presetText) setChatInputText('');
     setIsSendingMessage(true);
     try {
-      if (editingChatMessageId && !presetText) {
-        await updateDoc(doc(db, 'trips', activeTrip.id, 'messages', editingChatMessageId), {
-          text: messageText,
-          edited: true,
-          updatedAt: Timestamp.now(),
-        });
-        setEditingChatMessageId(null);
-      } else {
-        await addDoc(collection(db, 'trips', activeTrip.id, 'messages'), {
-          text: messageText,
-          senderId: user.uid,
-          senderName: firstName || 'Pasajero',
-          senderRole: 'passenger',
-          createdAt: Timestamp.now(),
-        });
-      }
+      await addDoc(collection(db, 'trips', activeTrip.id, 'messages'), {
+        text: messageText,
+        senderId: user.uid,
+        senderName: firstName || 'Pasajero',
+        senderRole: 'passenger',
+        createdAt: Timestamp.now(),
+      });
+      if (!presetText) setChatInputText('');
     } catch (e) {
       console.error('Error enviando mensaje:', e);
       Alert.alert('Error', 'No se pudo enviar el mensaje.');
     } finally {
       setIsSendingMessage(false);
     }
-  };
-
-  const handleSelectChatMessage = (msg: any) => {
-    const isMe = msg.senderId === user?.uid || msg.senderRole === 'passenger';
-    if (!isMe || !activeTrip?.id) return;
-    Alert.alert(
-      'Gestionar Mensaje',
-      `"${msg.text}"`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Editar mensaje',
-          onPress: () => {
-            setEditingChatMessageId(msg.id);
-            setChatInputText(msg.text || '');
-          },
-        },
-        {
-          text: 'Eliminar',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteDoc(doc(db, 'trips', activeTrip.id, 'messages', msg.id));
-              if (editingChatMessageId === msg.id) {
-                setEditingChatMessageId(null);
-                setChatInputText('');
-              }
-            } catch (err) {
-              Alert.alert('Error', 'No se pudo eliminar el mensaje.');
-            }
-          },
-        },
-      ]
-    );
   };
   useEffect(() => {
     if (user?.uid) {
@@ -1131,13 +1139,13 @@ export default function HomeScreen() {
             const msgs = msgSnap.docs.map(d => ({ id: d.id, ...d.data() }));
             msgs.sort((a: any, b: any) => (a.timestamp || 0) - (b.timestamp || 0));
             setGroupMessages(msgs);
-          });
+          }, () => {});
         } else {
           setContractedTrip(null);
           setExcursionsList([]);
           setGroupMessages([]);
         }
-      });
+      }, () => {});
       return () => {
         unsubTrip();
         if (unsubGroupMessagesRef.current) {
@@ -1160,7 +1168,7 @@ export default function HomeScreen() {
           return tB - tA;
         });
         setPassengerTrips(list);
-      });
+      }, () => {});
       return unsubPassengerTrips;
     }
   }, [user?.uid]);
@@ -1181,9 +1189,13 @@ export default function HomeScreen() {
     setTravisLoading(true);
     setTravisAnswer('');
     try {
-      const res = await fetch(TRAVIS_WEBHOOK_URL, {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      const res = await fetch(`${API_BASE_URL}/api/travis/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           subscriber_id: user?.uid || 'app_user',
           message: `Pregunta sobre mi viaje grupal a ${contractedTrip?.destination || 'nuestro destino'}: ${text}`,
@@ -1191,10 +1203,14 @@ export default function HomeScreen() {
           channel: 'app_client',
         }),
       });
-      const data = await res.json();
-      const reply = data.messages?.[0]?.text || data.reply || 'No tengo respuesta en este momento sobre el destino.';
+      const data = await res.json().catch(() => ({}));
+      const reply =
+        data.reply ||
+        data.message ||
+        data.messages?.[0]?.text ||
+        (res.ok ? 'No tengo respuesta en este momento sobre el destino.' : 'Travis AI no está disponible en este momento.');
       setTravisAnswer(reply);
-    } catch (err) {
+    } catch {
       setTravisAnswer('Hubo un problema de conexión con Travis AI. Intentá de nuevo.');
     } finally {
       setTravisLoading(false);
@@ -1204,7 +1220,7 @@ export default function HomeScreen() {
   // Enviar mensaje real al grupo del coordinador (Concorde 360 / App Supervisor)
   const handleSendCoordinatorMessage = async () => {
     const text = coordinatorMessage.trim();
-    if (!text || !contractedTrip?.id) return;
+    if (!text || !contractedTrip?.id || !user?.uid) return;
     try {
       const msgRef = doc(collection(db, 'contracted_trips', contractedTrip.id, 'group_messages'), `msg_${Date.now()}`);
       await setDoc(msgRef, {
@@ -1221,74 +1237,19 @@ export default function HomeScreen() {
     }
   };
 
-  // Procesar pago real de excursión opcional con Nave Galicia / Concorde 360
+  // Excursiones opcionales: coordinar pago con asesor asignado
   const handleStartGaliciaPayment = (excursion: any) => {
     setSelectedExcursion(excursion);
     setIsGaliciaPaying(true);
   };
 
   const handleConfirmGaliciaPayment = async () => {
-    if (!selectedExcursion || !contractedTrip?.id) return;
-    setIsGaliciaPaying(true);
-
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/checkout/nave`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tripId: contractedTrip.id,
-          excursionId: selectedExcursion.id,
-          title: selectedExcursion.title || selectedExcursion.name || 'Excursión Opcional',
-          amount: selectedExcursion.price,
-          userId: user.uid,
-          businessUnit: contractedTrip.businessUnit || 'EXPERIENCE',
-        }),
-      });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData?.error || 'No se pudo generar la orden de cobro.');
-      }
-
-      const data = await res.json();
-      if (data?.checkoutUrl) {
-        await Linking.openURL(data.checkoutUrl);
-      }
-
-      const tripRef = doc(db, 'contracted_trips', contractedTrip.id);
-      const updatedExcursions = excursionsList.map(exc => {
-        if (exc.id === selectedExcursion.id) {
-          return { ...exc, paid: true, paidAt: new Date().toISOString() };
-        }
-        return exc;
-      });
-
-      const currentPaid = Number(contractedTrip?.payment?.paidAmount || 0);
-      await updateDoc(tripRef, {
-        optionalExcursions: updatedExcursions,
-        'payment.paidAmount': currentPaid + Number(selectedExcursion.price || 0),
-      });
-
-      // Consultar configuración de puntos en Concorde 360 antes de acreditar puntos por compra
-      const rewardsCfgSnap = await getDoc(doc(db, 'rewards_config', 'global'));
-      const pointsPerUnit = rewardsCfgSnap.exists() ? Number(rewardsCfgSnap.data()?.pointsPerPurchaseUnit ?? 0) : 0;
-      if (pointsPerUnit > 0) {
-        const earned = Math.round(Number(selectedExcursion.price || 0) * pointsPerUnit);
-        if (earned > 0) {
-          await updateDoc(doc(db, 'users', user.uid), {
-            rewardsPoints: increment(earned),
-          });
-        }
-      }
-
-      setExcursionsList(updatedExcursions);
-      setIsGaliciaPaying(false);
-      setPaymentSuccessModal(true);
-    } catch (err: any) {
-      console.warn("Error executing Galicia payment:", err);
-      setIsGaliciaPaying(false);
-      Alert.alert("Error de pago", err?.message || "No se pudo procesar la transacción.");
-    }
+    setIsGaliciaPaying(false);
+    Alert.alert(
+      'Coordinación con tu Asesor',
+      'Para abonar excursiones opcionales de TravelApp Experience, coordiná el link de cobro directo con tu coordinador asignado o escribinos a soporte@travelapp.ar.',
+      [{ text: 'Entendido' }]
+    );
   };
 
   // Cargar ubicación GPS inicial
@@ -1377,47 +1338,38 @@ export default function HomeScreen() {
 
   // Escuchar Choferes online, Categorías de Vehículos y CMS en tiempo real
   useEffect(() => {
-    // 1. Choferes activos
-    const qDrivers = query(collection(db, 'drivers'), where('isOnline', '==', true));
-    const unsubDrivers = onSnapshot(qDrivers, (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setOnlineDrivers(list);
-    });
-
-    // 2. Categorías dinámicas (mismo catálogo que la Landing)
+    // 1. Categorías dinámicas (mismo catálogo que la Landing)
     const unsubCategories = onSnapshot(collection(db, 'categories'), (snap) => {
       if (!snap.empty) {
         setCategories(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       } else {
-        // Fallbacks si la base de datos está limpia
         setCategories([
           { id: 'cat-1', name: 'Estandar', multiplier: 1.0, basePrice: 400, icon: 'car-outline' },
           { id: 'cat-2', name: 'Premium', multiplier: 1.5, basePrice: 600, icon: 'sparkles-outline' },
           { id: 'cat-3', name: 'Taxi', multiplier: 1.1, basePrice: 450, icon: 'color-palette-outline' },
         ]);
       }
-    });
+    }, () => {});
 
-    // 3. Bloques CMS para carrusel promocional
+    // 2. Bloques CMS para carrusel promocional
     const unsubCMS = onSnapshot(collection(db, 'cms_blocks'), (snap) => {
       if (!snap.empty) {
         const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
         const block1 = list.find(b => b.id === 'block-1');
         const block2 = list.find(b => b.id === 'block-2');
-        
+
         if (block1) {
           setCmsBlocks([block1]);
         } else {
           setCmsBlocks([]);
         }
-        
+
         if (block2) {
           setRewardsBlocks(block2.cards || []);
         } else {
           setRewardsBlocks([]);
         }
       } else {
-        // Fallback CMS Blocks
         setCmsBlocks([
           {
             id: 'block-1',
@@ -1425,7 +1377,7 @@ export default function HomeScreen() {
             cards: [
               {
                 title: 'TravelApp Rewards',
-                description: 'Completá tu foto de perfil en el panel y ganá 150 puntos extra al instante para tu próximo canje.',
+                description: 'Completá tu perfil en el panel para disfrutar todos los beneficios del ecosistema TravelApp.',
                 imageUrl: 'https://images.unsplash.com/photo-1513151233558-d860c5398176?auto=format&fit=crop&w=600&q=80',
                 url: 'https://travelapp.ar/rewards',
               },
@@ -1453,9 +1405,9 @@ export default function HomeScreen() {
           }
         ]);
       }
-    });
+    }, () => {});
 
-    // 4. Catálogo de Canjes / Beneficios de Rewards
+    // 3. Catálogo de Canjes / Beneficios de Rewards
     const unsubRewards = onSnapshot(collection(db, 'rewards_catalog'), (snap) => {
       if (!snap.empty) {
         setRewardsList(snap.docs.map(d => ({ id: d.id, ...d.data() } as RewardItem)));
@@ -1477,9 +1429,9 @@ export default function HomeScreen() {
           }
         ]);
       }
-    });
+    }, () => {});
 
-    // 5. Catálogo de Experiencias en tiempo real
+    // 4. Catálogo de Experiencias en tiempo real
     const unsubExperiences = onSnapshot(collection(db, 'experiences'), (snap) => {
       if (!snap.empty) {
         setExperiences(snap.docs.map(d => ({ id: d.id, ...d.data() })));
@@ -1511,17 +1463,17 @@ export default function HomeScreen() {
           }
         ]);
       }
-    });
+    }, () => {});
 
-    // 5b. Catálogo de Viajes Emisivos (ota_packages) en tiempo real
+    // 4b. Catálogo de Viajes Emisivos (ota_packages) en tiempo real
     const unsubOtaPackages = onSnapshot(collection(db, 'ota_packages'), (snap) => {
       const list = snap.docs
         .map(d => ({ id: d.id, ...d.data() }) as any)
         .filter(p => p.active !== false);
       setOtaPackages(list);
-    });
+    }, () => {});
 
-    // 6. Tarifarios activos sincronizados en tiempo real con el Dashboard Web
+    // 5. Tarifarios activos sincronizados en tiempo real con el Dashboard Web
     const unsubTariffs = onSnapshot(collection(db, 'tariffs'), (snap) => {
       const rawList = snap.docs.map(d => ({ id: d.id, ...d.data() }) as any);
       setAllTariffs(rawList);
@@ -1529,7 +1481,7 @@ export default function HomeScreen() {
       setActiveTariffs(list);
     }, (err) => console.log("Error fetching active tariffs:", err));
 
-    // 7. Configuración de sonido y logística
+    // 6. Configuración de sonido y logística
     const unsubLogistics = onSnapshot(doc(db, 'system_config', 'logistics'), (snap) => {
       if (snap.exists()) {
         const data = snap.data();
@@ -1539,30 +1491,7 @@ export default function HomeScreen() {
       }
     }, (err) => console.log("Error fetching logistics config:", err));
 
-    // 8. Notificaciones push y alertas de audio en vivo desde el Dashboard Web
-    const lastNotifProcessed = { current: 0 };
-    const qNotifications = query(collection(db, 'notifications'), orderBy('timestamp', 'desc'), limit(1));
-    const unsubNotifications = onSnapshot(qNotifications, (snap) => {
-      if (!snap.empty) {
-        const notif = snap.docs[0].data();
-        const notifTime = notif.timestamp || 0;
-        if (notifTime > lastNotifProcessed.current && (Date.now() - notifTime < 30000)) {
-          lastNotifProcessed.current = notifTime;
-          const currentUserId = auth.currentUser?.uid;
-          if (notif.audience === 'all' || notif.audience === 'passengers' || (currentUserId && notif.targetUserId === currentUserId)) {
-            showOverlayNotification(notif.title + ': ' + notif.message);
-            if (notif.soundAlert === 'seatbelt_safety') {
-              playSeatbeltSafetyPrompt();
-            } else if (notif.soundAlert !== 'none' && notif.message) {
-              playCustomVoiceNotification(notif.message);
-            }
-          }
-        }
-      }
-    });
-
     return () => {
-      unsubDrivers();
       unsubCategories();
       unsubCMS();
       unsubRewards();
@@ -1570,9 +1499,29 @@ export default function HomeScreen() {
       unsubOtaPackages();
       unsubTariffs();
       unsubLogistics();
-      unsubNotifications();
     };
   }, []);
+
+  // Radar de conductores cercanos desde drivers_public (sin PII, pausado cuando no está en mapa de inicio)
+  useEffect(() => {
+    if (!user?.uid || activeTab !== 'home' || requestFlowStep === 'active') {
+      return;
+    }
+    const qDrivers = query(
+      collection(db, 'drivers_public'),
+      where('isOnline', '==', true),
+      limit(50)
+    );
+    const unsubDrivers = onSnapshot(
+      qDrivers,
+      (snap) => {
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        setOnlineDrivers(list);
+      },
+      () => {}
+    );
+    return unsubDrivers;
+  }, [user?.uid, activeTab, requestFlowStep]);
 
   const showOverlayNotification = (msg: string) => {
     setOverlayMessage(msg);
@@ -1602,8 +1551,15 @@ export default function HomeScreen() {
   };
 
   const fetchPlaceSuggestions = (text: string, field: 'origin' | 'destination') => {
-    if (field === 'origin') setOrigin(text);
-    else setDestination(text);
+    if (field === 'origin') {
+      setOrigin(text);
+      setOriginCoords(null);
+      setRoutePolyline('');
+    } else {
+      setDestination(text);
+      setDestinationCoords(null);
+      setRoutePolyline('');
+    }
 
     if (placeAutocompleteTimerRef.current) {
       clearTimeout(placeAutocompleteTimerRef.current);
@@ -1627,7 +1583,7 @@ export default function HomeScreen() {
           if (field === 'origin') setOriginSuggestions([]);
           else setDestSuggestions([]);
         }
-      } catch (e) {
+      } catch {
         if (field === 'origin') setOriginSuggestions([]);
         else setDestSuggestions([]);
       }
@@ -1844,6 +1800,14 @@ export default function HomeScreen() {
         Boolean(pt && typeof pt.latitude === 'number' && typeof pt.longitude === 'number')
     );
 
+    const routeKey = `${Number(lat1).toFixed(5)},${Number(lon1).toFixed(5)}->${Number(lat2).toFixed(5)},${Number(lon2).toFixed(5)}|${validWaypoints
+      .map((p) => `${p.latitude.toFixed(4)},${p.longitude.toFixed(4)}`)
+      .join(';')}`;
+    if (routeKey === lastRouteKeyRef.current && Boolean(routePolyline)) {
+      return;
+    }
+    lastRouteKeyRef.current = routeKey;
+
     // 1. Google Directions API con Tránsito en Tiempo Real + Paradas Intermedias (Waypoints)
     try {
       const waypointsParam =
@@ -1918,198 +1882,154 @@ export default function HomeScreen() {
     }
   };
 
-  const startSearchDriver = async () => {
-    if (!origin || !destination) {
-      return Alert.alert('Ruta incompleta', 'Por favor ingresá origen y destino del traslado.');
+  const verifyActiveTripMpPayment = async (tripIdOverride?: string, paymentIdOverride?: string) => {
+    const targetTripId = tripIdOverride || activeTripRef.current?.id;
+    if (!targetTripId || verifyingMpRef.current) return;
+    if (!tripIdOverride && activeTripRef.current?.paymentMethod !== 'Mercado Pago') return;
+    if (!tripIdOverride && activeTripRef.current?.paymentStatus === 'paid') return;
+
+    verifyingMpRef.current = true;
+    try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) return;
+      const qs = new URLSearchParams({ tripId: targetTripId });
+      if (paymentIdOverride) qs.set('payment_id', paymentIdOverride);
+      const res = await fetch(`${API_BASE_URL}/api/checkout/verify-trip-payment?${qs.toString()}`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.paid) {
+          showOverlayNotification('¡Pago con Mercado Pago confirmado ✓!');
+        }
+      }
+    } catch {}
+    finally {
+      verifyingMpRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    const handleIncomingUrl = (rawUrl?: string | null) => {
+      if (!rawUrl || !rawUrl.startsWith('travelapp-client://')) return;
+      try {
+        const qStr = rawUrl.includes('?') ? rawUrl.split('?')[1] : '';
+        const params = new URLSearchParams(qStr);
+        const tripIdParam = params.get('tripId') || undefined;
+        const payIdParam =
+          params.get('payment_id') ||
+          params.get('collection_id') ||
+          undefined;
+        const statusParam =
+          params.get('collection_status') ||
+          params.get('status') ||
+          params.get('mpStatus') ||
+          '';
+        if (tripIdParam || payIdParam || statusParam === 'approved' || rawUrl.includes('trip-paid')) {
+          verifyActiveTripMpPayment(tripIdParam, payIdParam);
+        }
+      } catch {}
+    };
+
+    Linking.getInitialURL().then(handleIncomingUrl).catch(() => {});
+    const linkSub = Linking.addEventListener('url', (ev) => handleIncomingUrl(ev.url));
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (
+        nextState === 'active' &&
+        activeTripRef.current?.id &&
+        activeTripRef.current?.paymentMethod === 'Mercado Pago' &&
+        activeTripRef.current?.paymentStatus !== 'paid'
+      ) {
+        verifyActiveTripMpPayment(activeTripRef.current.id);
+      }
+    });
+    return () => {
+      linkSub.remove();
+      appSub.remove();
+    };
+  }, [user?.uid]);
+
+  const attachTripListener = (tripId: string, fallbackPrice = 0) => {
+    if (unsubTripRef.current) {
+      unsubTripRef.current();
+      unsubTripRef.current = null;
     }
 
-    try {
-      const estimatedPrice = calculateFare(selectedCategory);
+    const unsubTrip = onSnapshot(doc(db, 'trips', tripId), async (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data();
 
-      // Si el pasajero elige pagar con Puntos Rewards, validar saldo real contra la tasa de Concorde 360
-      let requiredPoints = 0;
-      let pointValueArs = 1;
-      if (selectedPayment === 'Rewards') {
-        try {
-          const rewardsCfgSnap = await getDoc(doc(db, 'rewards_config', 'global'));
-          if (rewardsCfgSnap.exists() && Number(rewardsCfgSnap.data()?.pointValueArs) > 0) {
-            pointValueArs = Number(rewardsCfgSnap.data()?.pointValueArs);
-          }
-        } catch {
-          pointValueArs = 1;
+      // 1. Aceptado (también cubre si ya entró en on_way/arrived/in_progress al reabrir app)
+      if (['accepted', 'on_way', 'arrived', 'in_progress'].includes(data.status) && data.driverId) {
+        if (searchTimerRef.current) {
+          clearTimeout(searchTimerRef.current);
+          searchTimerRef.current = null;
         }
-        requiredPoints = Math.ceil(estimatedPrice / pointValueArs);
-        if (rewardsPoints < requiredPoints) {
-          return Alert.alert(
-            'Puntos Rewards insuficientes',
-            `Este viaje requiere ${requiredPoints.toLocaleString('es-AR')} Pts y tu saldo actual es de ${rewardsPoints.toLocaleString('es-AR')} Pts. Elegí Efectivo o Mercado Pago.`
-          );
+
+        const isNewAccepted = lastTripStatusRef.current !== 'accepted' && data.status === 'accepted';
+        const prevStatus = lastTripStatusRef.current;
+        lastTripStatusRef.current = data.status;
+
+        let fallbackDriverDoc: any = null;
+        if (!data.driverCarPhoto || (!data.driverProfilePhoto && !data.driverAvatar && !data.driverPhoto) || !data.vehiclePlate || !data.vehicleBrand || !data.vehicleColor) {
+          try {
+            const dSnap = await getDoc(doc(db, 'drivers_public', data.driverId));
+            if (dSnap.exists()) fallbackDriverDoc = dSnap.data();
+          } catch {}
         }
-      }
 
-      const randomPin = String(Math.floor(1000 + Math.random() * 9000));
-      const cat = activeSubMode === 'traslados' ? 'TRANSFER' : activeSubMode === 'interurbano' ? 'ARC' : 'MU';
-      const isTripScheduled = isScheduled || Boolean(scheduleDate && scheduleTime);
+        const rawDriverName = data.driverName || fallbackDriverDoc?.name || 'Conductor';
+        const firstNameOnly = formatDriverName(rawDriverName);
+        const rawPlateVal =
+          data.vehiclePlate || data.driverPlate || fallbackDriverDoc?.vehiclePlate || 'S/D';
+        const maskedPlateVal = formatPlate(rawPlateVal, expConfig.driverAssignedModal.maskPlateVisibleLastChars || 3);
+        const realBrand = data.vehicleBrand || fallbackDriverDoc?.vehicleBrand || '';
+        const realModelName = data.vehicleModel || fallbackDriverDoc?.vehicleModel || '';
+        const realColor = data.vehicleColor || fallbackDriverDoc?.vehicleColor || '';
+        const realModel =
+          [realBrand, realModelName].filter(Boolean).join(' ').trim() +
+          (realColor ? ` (${realColor})` : '');
+        const realRating = Number(data.driverRating || fallbackDriverDoc?.rating || 5.0).toFixed(1);
+        const realTotalTrips = Number(data.driverTotalTrips ?? fallbackDriverDoc?.totalTrips ?? 0);
+        const realDriverAvatar =
+          data.driverProfilePhoto ||
+          data.driverAvatar ||
+          data.driverPhoto ||
+          '';
+        const realCarPhoto =
+          data.driverCarPhoto ||
+          data.vehiclePhoto ||
+          data.vehiclePhotoUrl ||
+          '';
 
-      const validStops = intermediateStops.map(s => s.trim()).filter(Boolean);
-      const validStopCoords = intermediateStopCoords
-        .filter((pt): pt is { latitude: number; longitude: number } => Boolean(pt))
-        .map(pt => ({ lat: pt.latitude, lng: pt.longitude, latitude: pt.latitude, longitude: pt.longitude }));
+        const driverDetailsObj: AcceptedDriverInfo & { phone?: string } = {
+          id: data.driverId,
+          name: firstNameOnly,
+          plate: rawPlateVal,
+          brand: realBrand || 'Verificada',
+          vehicleModelName: realModelName || realBrand || 'Habilitado',
+          color: realColor || 'Estándar',
+          model: realModel || 'Vehículo Habilitado',
+          rating: realRating,
+          totalTrips: realTotalTrips,
+          phone: data.driverPhone || '',
+          avatar: realDriverAvatar,
+          carPhoto: realCarPhoto,
+        };
 
-      const tripData: any = {
-        passengerId: user.uid,
-        passengerName: firstName,
-        userName: firstName,
-        passengerPhoto: userPhotoURL || user?.photoURL || null,
-        passengerPhone: userPhone || '',
-        origin,
-        destination,
-        stops: validStops,
-        stopCoords: validStopCoords,
-        originCoords: originCoords ? { 
-          lat: originCoords.latitude ?? originCoords.lat, 
-          lng: originCoords.longitude ?? originCoords.lng,
-          latitude: originCoords.latitude ?? originCoords.lat,
-          longitude: originCoords.longitude ?? originCoords.lng,
-        } : null,
-        destinationCoords: destinationCoords ? { 
-          lat: destinationCoords.latitude ?? destinationCoords.lat, 
-          lng: destinationCoords.longitude ?? destinationCoords.lng,
-          latitude: destinationCoords.latitude ?? destinationCoords.lat,
-          longitude: destinationCoords.longitude ?? destinationCoords.lng,
-        } : null,
-        routePolyline: routePolyline || '',
-        estimatedDistanceKm: routeDistance || 0,
-        estimatedDurationMins: routeDuration || 0,
-        serviceType: selectedCategory,
-        serviceCategory: cat,
-        isScheduled: isTripScheduled,
-        scheduledDate: isTripScheduled ? scheduleDate : null,
-        scheduledTime: isTripScheduled ? scheduleTime : null,
-        scheduledDateTime: isTripScheduled && scheduleDate && scheduleTime ? new Date(`${scheduleDate}T${scheduleTime}:00`) : null,
-        estimatedPrice,
-        pointsUsed: selectedPayment === 'Rewards' ? requiredPoints : 0,
-        pointValueArs: selectedPayment === 'Rewards' ? pointValueArs : null,
-        securityPin: randomPin,
-        paymentMethod: selectedPayment,
-        paymentStatus: selectedPayment === 'Efectivo' ? 'pending' : 'awaiting_payment',
-        status: 'searching',
-        createdAt: Timestamp.now()
-      };
+        setDriverDetails(driverDetailsObj);
+        setActiveTrip({ id: snap.id, ...data });
+        setRequestFlowStep('active');
 
-      // Búsqueda en vivo de choferes reales en Firestore
-      setRequestFlowStep('searching');
-      const docRef = await addDoc(collection(db, 'trips'), tripData);
-      setActiveTrip({ id: docRef.id, ...tripData });
-
-      if (unsubTripRef.current) {
-        unsubTripRef.current();
-        unsubTripRef.current = null;
-      }
-
-      // Escuchar el documento en tiempo real
-      const unsubTrip = onSnapshot(doc(db, 'trips', docRef.id), async (snap) => {
-        if (!snap.exists()) return;
-        const data = snap.data();
-
-        // 1. Aceptado
-        if (data.status === 'accepted' && data.driverId) {
-          if (searchTimer) clearTimeout(searchTimer);
-
-          let fallbackDriverDoc: any = null;
-          if (!data.driverCarPhoto || (!data.driverProfilePhoto && !data.driverAvatar && !data.driverPhoto) || !data.vehiclePlate || !data.vehicleBrand || !data.vehicleColor) {
-            try {
-              const dSnap = await getDoc(doc(db, 'drivers', data.driverId));
-              if (dSnap.exists()) fallbackDriverDoc = dSnap.data();
-            } catch (e) {}
-          }
-
-          const rawDriverName = data.driverName || fallbackDriverDoc?.name || 'Conductor';
-          const firstNameOnly = formatDriverName(rawDriverName);
-          const rawPlateVal =
-            data.vehiclePlate || data.driverPlate || fallbackDriverDoc?.activeVehicle?.plate || fallbackDriverDoc?.plate || 'S/D';
-          const maskedPlateVal = formatPlate(rawPlateVal, expConfig.driverAssignedModal.maskPlateVisibleLastChars || 3);
-          const realBrand = data.vehicleBrand || fallbackDriverDoc?.activeVehicle?.brand || fallbackDriverDoc?.vehicleBrand || '';
-          const realModelName = data.vehicleModel || fallbackDriverDoc?.activeVehicle?.model || fallbackDriverDoc?.vehicleModel || '';
-          const realColor = data.vehicleColor || fallbackDriverDoc?.activeVehicle?.color || fallbackDriverDoc?.vehicleColor || '';
-          const realModel =
-            [realBrand, realModelName].filter(Boolean).join(' ').trim() +
-            (realColor ? ` (${realColor})` : '');
-          const realRating = Number(data.driverRating || fallbackDriverDoc?.rating || 5.0).toFixed(1);
-          const realTotalTrips = Number(data.driverTotalTrips ?? fallbackDriverDoc?.totalTrips ?? 0);
-          const realDriverAvatar =
-            data.driverProfilePhoto ||
-            data.driverAvatar ||
-            data.driverPhoto ||
-            fallbackDriverDoc?.photoURL ||
-            fallbackDriverDoc?.photoUrl ||
-            fallbackDriverDoc?.avatar ||
-            fallbackDriverDoc?.profilePhoto ||
-            fallbackDriverDoc?.selfieUrl ||
-            '';
-          const realCarPhoto =
-            data.driverCarPhoto ||
-            data.vehiclePhoto ||
-            data.vehiclePhotoUrl ||
-            fallbackDriverDoc?.activeVehicle?.photoUrl ||
-            fallbackDriverDoc?.activeVehicle?.vehiclePhoto ||
-            fallbackDriverDoc?.vehiclePhotoUrl ||
-            '';
-
-          const driverDetailsObj: AcceptedDriverInfo & { phone?: string } = {
-            id: data.driverId,
-            name: firstNameOnly,
-            plate: rawPlateVal,
-            brand: realBrand || 'Verificada',
-            vehicleModelName: realModelName || realBrand || 'Habilitado',
-            color: realColor || 'Estándar',
-            model: realModel || 'Vehículo Habilitado',
-            rating: realRating,
-            totalTrips: realTotalTrips,
-            phone: data.driverPhone || fallbackDriverDoc?.phone || '',
-            avatar: realDriverAvatar,
-            carPhoto: realCarPhoto,
-          };
-
-          // DEBITAR PUNTOS REWARDS UNA SOLA VEZ SI EL VIAJE FUE SOLICITADO CON PUNTOS
-          if (
-            data.paymentMethod === 'Rewards' &&
-            data.paymentStatus === 'awaiting_payment' &&
-            processedPaymentTripIdRef.current !== docRef.id
-          ) {
-            processedPaymentTripIdRef.current = docRef.id;
-            try {
-              const ptsToDeduct = Number(data.pointsUsed || requiredPoints || estimatedPrice);
-              await updateDoc(doc(db, 'users', user.uid), {
-                rewardsPoints: increment(-ptsToDeduct),
-              });
-              await updateDoc(doc(db, 'trips', docRef.id), {
-                paymentStatus: 'paid_with_points',
-                pointsUsed: ptsToDeduct,
-              });
-              await setDoc(
-                doc(db, 'drivers', data.driverId),
-                {
-                  pendingRewardsPoints: increment(ptsToDeduct),
-                  pendingRewardsArs: increment(Number(data.estimatedPrice || estimatedPrice)),
-                },
-                { merge: true }
-              );
-              showOverlayNotification(`¡Viaje abonado con ${ptsToDeduct.toLocaleString('es-AR')} Puntos Rewards!`);
-            } catch (ptsErr) {
-              processedPaymentTripIdRef.current = null;
-              console.warn('Error debitando Puntos Rewards:', ptsErr);
-            }
-          }
-
-          // En viajes con Mercado Pago, el pasajero confirma el pago vía Checkout Pro ANTES de iniciar el viaje
+        if (isNewAccepted || (prevStatus === null && data.status === 'accepted')) {
           if (data.paymentMethod === 'Mercado Pago' && data.paymentStatus === 'awaiting_payment') {
             showOverlayNotification('Conductor asignado. Confirmá el pago en Mercado Pago para iniciar el viaje.');
+          } else {
+            showOverlayNotification(
+              `¡Viaje aceptado! ${driverDetailsObj.name} (⭐ ${driverDetailsObj.rating}) está en camino en ${driverDetailsObj.model} · Dominio: ${maskedPlateVal}`
+            );
           }
-
-          setDriverDetails(driverDetailsObj);
-          setActiveTrip({ id: snap.id, ...data });
-          setRequestFlowStep('active');
+          playNotificationSoundAndVibrate();
 
           if (expConfig.driverAssignedModal.enabled && lastAssignedTripShownRef.current !== snap.id) {
             lastAssignedTripShownRef.current = snap.id;
@@ -2132,120 +2052,302 @@ export default function HomeScreen() {
               });
             }
           }
-
-          showOverlayNotification(
-            `¡Viaje aceptado! ${driverDetailsObj.name} (⭐ ${driverDetailsObj.rating}) está en camino en ${driverDetailsObj.model} · Dominio: ${maskedPlateVal}`
-          );
+        } else if (data.status === 'arrived' && prevStatus !== 'arrived') {
+          showOverlayNotification("¡Tu conductor ha llegado! Te espera en el punto de encuentro.");
           playNotificationSoundAndVibrate();
-        }
-
-        // 2. En camino al pasajero (actualizar ubicación y estado en vivo)
-        if (data.status === 'on_way') {
-          setActiveTrip({ id: snap.id, ...data });
-        }
-
-        // 3. Chofer llegó
-        if (data.status === 'arrived') {
-          setActiveTrip((prev: any) => {
-            if (prev?.status !== 'arrived') {
-              showOverlayNotification("¡Tu conductor ha llegado! Te espera en el punto de encuentro.");
-              playNotificationSoundAndVibrate();
-            }
-            return { id: snap.id, ...data };
-          });
-        }
-
-        // 4. Viaje en curso
-        if (data.status === 'in_progress') {
-          setActiveTrip((prev: any) => {
-            if (prev?.status !== 'in_progress') {
-              showOverlayNotification("Viaje iniciado. ¡Disfrutá tu viaje!");
-              playNotificationSoundAndVibrate();
-            }
-            return { id: snap.id, ...data };
-          });
-        }
-
-        // 5. Completado
-        if (data.status === 'completed') {
-          const completedTripObj = { id: snap.id, ...data };
-          const ptsEarned = Number(data.rewardsPointsEarned || 0);
-          setActiveTrip((prev: any) => prev ? { ...prev, status: 'completed', finalPrice: data.finalPrice } : null);
-          const userEmail = user?.email || 'tu correo';
-          showOverlayNotification(`¡Viaje finalizado! Enviamos tu recibo digital a ${userEmail} 📧`);
+        } else if (data.status === 'in_progress' && prevStatus !== 'in_progress') {
+          showOverlayNotification("Viaje iniciado. ¡Disfrutá tu viaje!");
           playNotificationSoundAndVibrate();
-          
-          // Enviar recibo digital automáticamente por correo electrónico
-          if (user?.email) {
-            fetch(`${API_BASE_URL}/api/receipt/send`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                tripId: snap.id,
-                passengerEmail: user.email,
-                passengerName: user.displayName || 'Pasajero',
-                amount: data.finalPrice || estimatedPrice,
-                origin: data.origin || origin,
-                destination: data.destination || destination,
-                driverName: data.driverName || 'Conductor TravelCab',
-                paymentMethod: data.paymentMethod || 'Efectivo',
-                date: new Date().toLocaleDateString('es-AR')
-              })
-            }).catch(console.warn);
-          }
+          playSeatbeltSafetyPrompt();
+        }
+      }
 
-          setTimeout(() => {
-            setRequestFlowStep('idle');
-            setActiveTrip(null);
-            setDriverDetails(null);
-            setOrigin('');
-            setDestination('');
-            setOriginCoords(null);
-            setDestinationCoords(null);
-            setRoutePolyline('');
-            setRouteDistance(0);
-            setRouteDuration(0);
-            triggerPendingRatingFlow(completedTripObj, ptsEarned);
-          }, 1200);
+      // 2. Completado
+      if (data.status === 'completed') {
+        if (searchTimerRef.current) {
+          clearTimeout(searchTimerRef.current);
+          searchTimerRef.current = null;
+        }
+        lastTripStatusRef.current = null;
+        const completedTripObj = { id: snap.id, ...data };
+        const ptsEarned = Number(data.rewardsPointsEarned || 0);
+        setActiveTrip((prev: any) => prev ? { ...prev, status: 'completed', finalPrice: data.finalPrice } : null);
+        const userEmail = auth.currentUser?.email || 'tu correo';
+        showOverlayNotification(`¡Viaje finalizado! Comprobante registrado para ${userEmail} 📧`);
+        playNotificationSoundAndVibrate();
 
-          unsubTrip();
-          unsubTripRef.current = null;
+        if (auth.currentUser?.email) {
+          const idToken = await auth.currentUser.getIdToken().catch(() => null);
+          fetch(`${API_BASE_URL}/api/receipt/send`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+            },
+            body: JSON.stringify({
+              tripId: snap.id,
+              passengerEmail: auth.currentUser.email,
+              passengerName: auth.currentUser.displayName || 'Pasajero',
+              amount: data.finalPrice || fallbackPrice || Number(data.estimatedPrice || 0),
+              origin: data.origin || origin,
+              destination: data.destination || destination,
+              driverName: data.driverName || 'Conductor TravelCab',
+              paymentMethod: data.paymentMethod || 'Efectivo',
+              date: new Date().toLocaleDateString('es-AR'),
+            }),
+          }).catch(console.warn);
         }
 
-        // 6. Cancelado
-        if (data.status === 'cancelled') {
-          if (data.cancelledBy !== 'passenger') {
-            Alert.alert('Viaje Cancelado', 'El conductor canceló el traslado.');
-          }
+        setTimeout(() => {
           setRequestFlowStep('idle');
           setActiveTrip(null);
           setDriverDetails(null);
-          unsubTrip();
-          unsubTripRef.current = null;
-        }
+          setOrigin('');
+          setDestination('');
+          setOriginCoords(null);
+          setDestinationCoords(null);
+          setRoutePolyline('');
+          setRouteDistance(0);
+          setRouteDuration(0);
+          setIsScheduled(false);
+          setScheduleDate('');
+          setScheduleTime('');
+          triggerPendingRatingFlow(completedTripObj, ptsEarned);
+        }, 1200);
 
-        // 7. Sincronizar ubicación del marcador
-        if (data.driverLocation) {
-          setOnlineDrivers([
-            {
-              id: data.driverId,
-              latitude: data.driverLocation.latitude,
-              longitude: data.driverLocation.longitude,
-              name: data.driverName
+        unsubTrip();
+        unsubTripRef.current = null;
+      }
+
+      // 3. Cancelado
+      if (data.status === 'cancelled') {
+        if (searchTimerRef.current) {
+          clearTimeout(searchTimerRef.current);
+          searchTimerRef.current = null;
+        }
+        arrivingNotifiedPhaseRef.current = {};
+        lastTripStatusRef.current = null;
+        if (data.cancelledBy !== 'passenger') {
+          Alert.alert('Viaje Cancelado', 'El conductor canceló el traslado.');
+        }
+        setRequestFlowStep('idle');
+        setActiveTrip(null);
+        setDriverDetails(null);
+        unsubTrip();
+        unsubTripRef.current = null;
+      }
+    }, () => {});
+    unsubTripRef.current = unsubTrip;
+  };
+
+  // Recuperar viaje activo en curso al iniciar / reabrir la app (evita perder seguimiento tras volver de Mercado Pago o kill de OS)
+  useEffect(() => {
+    if (!user?.uid) return;
+    let cancelled = false;
+    const resumeActiveTrip = async () => {
+      try {
+        const qResume = query(
+          collection(db, 'trips'),
+          where('passengerId', '==', user.uid),
+          where('status', 'in', ['searching', 'accepted', 'on_way', 'arrived', 'in_progress']),
+          limit(5)
+        );
+        const snap = await getDocs(qResume);
+        if (cancelled || snap.empty || activeTripRef.current) return;
+
+        const now = Date.now();
+        const docs = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as any) }))
+          .filter((t) => {
+            if (t.status === 'searching') {
+              const createdMs = t.createdAt?.toMillis?.() ?? (typeof t.createdAt === 'number' ? t.createdAt : 0);
+              if (createdMs > 0 && now - createdMs > 15 * 60 * 1000) return false;
             }
-          ]);
-        }
-      });
-      unsubTripRef.current = unsubTrip;
+            return true;
+          })
+          .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
 
+        const target = docs[0];
+        if (!target) return;
+
+        if (target.origin) setOrigin(target.origin);
+        if (target.destination) setDestination(target.destination);
+        if (target.originCoords) setOriginCoords(target.originCoords);
+        if (target.destinationCoords) setDestinationCoords(target.destinationCoords);
+        if (target.routePolyline) setRoutePolyline(target.routePolyline);
+        if (target.paymentMethod) setSelectedPayment(target.paymentMethod);
+
+        setActiveTrip(target);
+        setRequestFlowStep(target.status === 'searching' ? 'searching' : 'active');
+        attachTripListener(target.id, Number(target.estimatedPrice || target.price || 0));
+      } catch (err) {
+        console.warn('Error resuming active trip:', err);
+      }
+    };
+    resumeActiveTrip();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid]);
+
+  const startSearchDriver = async () => {
+    if (!user?.uid) return;
+    if (!origin || !destination) {
+      return Alert.alert('Ruta incompleta', 'Por favor ingresá origen y destino del traslado.');
+    }
+    if (isCreatingTripRef.current) return;
+    isCreatingTripRef.current = true;
+    setCreatingTrip(true);
+
+    try {
+      const estimatedPrice = calculateFare(selectedCategory);
+      const randomPin = String(Math.floor(1000 + Math.random() * 9000));
+      const cat = activeSubMode === 'traslados' ? 'TRANSFER' : activeSubMode === 'interurbano' ? 'ARC' : 'MU';
+      const isTripScheduled = isScheduled || Boolean(scheduleDate && scheduleTime);
+
+      let parsedScheduledDate: Date | null = null;
+      if (isTripScheduled) {
+        const cleanD = scheduleDate.trim();
+        const [hhStr, mmStr] = (scheduleTime || '09:00').trim().split(':');
+        const hh = Number(hhStr);
+        const mm = Number(mmStr);
+        if (/^\d{2}\/\d{2}\/\d{4}$/.test(cleanD)) {
+          const [d, m, y] = cleanD.split('/').map(Number);
+          parsedScheduledDate = new Date(y, m - 1, d, hh || 9, mm || 0, 0);
+        } else if (/^\d{4}-\d{2}-\d{2}$/.test(cleanD)) {
+          const [y, m, d] = cleanD.split('-').map(Number);
+          parsedScheduledDate = new Date(y, m - 1, d, hh || 9, mm || 0, 0);
+        }
+        if (!parsedScheduledDate || Number.isNaN(parsedScheduledDate.getTime())) {
+          Alert.alert('Fecha inválida', 'Ingresá una fecha válida (DD/MM/AAAA) y hora (HH:MM) para agendar el traslado.');
+          return;
+        }
+      }
+
+      const validStops = intermediateStops.map(s => s.trim()).filter(Boolean);
+      const validStopCoords = intermediateStopCoords
+        .filter((pt): pt is { latitude: number; longitude: number } => Boolean(pt))
+        .map(pt => ({ lat: pt.latitude, lng: pt.longitude, latitude: pt.latitude, longitude: pt.longitude }));
+
+      const chosenMethod = selectedPayment === 'Mercado Pago' ? 'Mercado Pago' : 'Efectivo';
+
+      const tripData: any = {
+        passengerId: user.uid,
+        passengerName: firstName,
+        userName: firstName,
+        passengerPhoto: userPhotoURL || user?.photoURL || null,
+        passengerPhone: userPhone || '',
+        origin,
+        destination,
+        stops: validStops,
+        stopCoords: validStopCoords,
+        originCoords: originCoords ? {
+          lat: originCoords.latitude ?? originCoords.lat,
+          lng: originCoords.longitude ?? originCoords.lng,
+          latitude: originCoords.latitude ?? originCoords.lat,
+          longitude: originCoords.longitude ?? originCoords.lng,
+        } : null,
+        destinationCoords: destinationCoords ? {
+          lat: destinationCoords.latitude ?? destinationCoords.lat,
+          lng: destinationCoords.longitude ?? destinationCoords.lng,
+          latitude: destinationCoords.latitude ?? destinationCoords.lat,
+          longitude: destinationCoords.longitude ?? destinationCoords.lng,
+        } : null,
+        routePolyline: routePolyline || '',
+        estimatedDistanceKm: routeDistance || 0,
+        estimatedDurationMins: routeDuration || 0,
+        serviceType: selectedCategory,
+        serviceCategory: cat,
+        passengers: Number(schedulePassengers || 1),
+        city: scheduleCity.trim() || null,
+        isScheduled: isTripScheduled,
+        scheduledDate: isTripScheduled ? scheduleDate : null,
+        scheduledTime: isTripScheduled ? scheduleTime : null,
+        scheduledDateTime: parsedScheduledDate ? Timestamp.fromDate(parsedScheduledDate) : null,
+        scheduledTimestamp: parsedScheduledDate ? parsedScheduledDate.getTime() : null,
+        estimatedPrice,
+        driverId: null,
+        securityPin: randomPin,
+        paymentMethod: chosenMethod,
+        paymentStatus: chosenMethod === 'Efectivo' ? 'pending' : 'awaiting_payment',
+        status: isTripScheduled ? 'scheduled' : 'searching',
+        createdAt: Timestamp.now()
+      };
+
+      const docRef = await addDoc(collection(db, 'trips'), tripData);
+
+      if (isTripScheduled) {
+        setIsScheduled(false);
+        setScheduleDate('');
+        setScheduleTime('');
+        setRequestFlowStep('idle');
+        Alert.alert(
+          '¡Viaje Agendado! 📅',
+          `Tu traslado para el ${scheduleDate} a las ${scheduleTime} hs quedó registrado. Un supervisor o conductor asignado lo confirmará antes del horario.`
+        );
+        return;
+      }
+
+      lastTripStatusRef.current = 'searching';
+      setRequestFlowStep('searching');
+      setActiveTrip({ id: docRef.id, ...tripData });
+      attachTripListener(docRef.id, estimatedPrice);
+
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = setTimeout(async () => {
+        if (activeTripRef.current?.id === docRef.id && activeTripRef.current?.status === 'searching') {
+          try {
+            await updateDoc(doc(db, 'trips', docRef.id), {
+              status: 'cancelled',
+              cancelledBy: 'timeout',
+              cancelledAt: Timestamp.now(),
+            });
+          } catch {}
+          if (unsubTripRef.current) {
+            unsubTripRef.current();
+            unsubTripRef.current = null;
+          }
+          setActiveTrip(null);
+          setDriverDetails(null);
+          setRequestFlowStep('idle');
+          Alert.alert(
+            'Sin conductores disponibles',
+            'No encontramos un móvil cercano disponible en este momento. Intentá nuevamente en unos minutos.'
+          );
+        }
+      }, 120000);
+
+      // Notificar por push a conductores online aprobados cercanos (no bloqueante)
+      auth.currentUser
+        ?.getIdToken()
+        .then((idToken) =>
+          fetch(`${API_BASE_URL}/api/trips/dispatch-push`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ tripId: docRef.id }),
+          })
+        )
+        .catch(() => {});
     } catch (e) {
       console.log("Error creating trip", e);
+      Alert.alert('Error', 'No se pudo iniciar la búsqueda de viaje. Intentá nuevamente.');
       setRequestFlowStep('idle');
+    } finally {
+      isCreatingTripRef.current = false;
+      setCreatingTrip(false);
     }
   };
 
   const cancelSearch = async () => {
-    if (searchTimer) clearTimeout(searchTimer);
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    arrivingNotifiedPhaseRef.current = {};
+    lastTripStatusRef.current = null;
     if (unsubTripRef.current) {
       unsubTripRef.current();
       unsubTripRef.current = null;
@@ -2267,33 +2369,46 @@ export default function HomeScreen() {
   };
 
   const handleCancelTrip = () => {
-    Alert.alert('Cancelar viaje', '¿Seguro que deseas cancelar el traslado actual?', [
-      { text: 'No', style: 'cancel' },
-      {
-        text: 'Sí, Cancelar',
-        style: 'destructive',
-        onPress: async () => {
-          if (unsubTripRef.current) {
-            unsubTripRef.current();
-            unsubTripRef.current = null;
-          }
-          if (activeTrip?.id) {
-            try {
-              await updateDoc(doc(db, 'trips', activeTrip.id), {
-                status: 'cancelled',
-                cancelledBy: 'passenger',
-                cancelledAt: Timestamp.now(),
-              });
-            } catch (e) {
-              console.warn('Error cancelling active trip in Firestore:', e);
+    const isMpPaid = activeTrip?.paymentMethod === 'Mercado Pago' && activeTrip?.paymentStatus === 'paid';
+    Alert.alert(
+      'Cancelar viaje',
+      isMpPaid
+        ? 'Este viaje ya fue abonado con Mercado Pago. Si cancelás, contactá a soporte@travelapp.ar para gestionar el reintegro. ¿Deseás cancelar de todos modos?'
+        : '¿Seguro que deseas cancelar el traslado actual?',
+      [
+        { text: 'No', style: 'cancel' },
+        {
+          text: 'Sí, Cancelar',
+          style: 'destructive',
+          onPress: async () => {
+            if (searchTimerRef.current) {
+              clearTimeout(searchTimerRef.current);
+              searchTimerRef.current = null;
             }
-          }
-          setActiveTrip(null);
-          setDriverDetails(null);
-          setRequestFlowStep('idle');
+            arrivingNotifiedPhaseRef.current = {};
+            lastTripStatusRef.current = null;
+            if (unsubTripRef.current) {
+              unsubTripRef.current();
+              unsubTripRef.current = null;
+            }
+            if (activeTrip?.id) {
+              try {
+                await updateDoc(doc(db, 'trips', activeTrip.id), {
+                  status: 'cancelled',
+                  cancelledBy: 'passenger',
+                  cancelledAt: Timestamp.now(),
+                });
+              } catch (e) {
+                console.warn('Error cancelling active trip in Firestore:', e);
+              }
+            }
+            setActiveTrip(null);
+            setDriverDetails(null);
+            setRequestFlowStep('idle');
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   // Abrir escáner QR de pasajero solicitando permisos de cámara de manera nativa
@@ -2320,6 +2435,7 @@ export default function HomeScreen() {
 
   // Vincular pasajero con chofer vía QR o código de ventanilla
   const handleLinkDriver = async (directCode?: string) => {
+    if (!user?.uid) return;
     const raw = (typeof directCode === 'string' && directCode ? directCode : driverCodeInput).trim().toUpperCase();
     if (!raw) {
       Alert.alert('Código requerido', 'Por favor ingresá la patente o el código del chofer que figura en la ventanilla.');
@@ -2339,23 +2455,23 @@ export default function HomeScreen() {
 
     try {
       setIsLinkingDriver(true);
-      const driversRef = collection(db, 'drivers');
-      const qPlate = query(driversRef, where('activeVehicle.plate', '==', targetPlate));
+      const driversPublicRef = collection(db, 'drivers_public');
+      const qPlate = query(driversPublicRef, where('vehiclePlate', '==', targetPlate), limit(5));
       const snapPlate = await getDocs(qPlate);
 
       let matchedDriver: any = null;
       if (!snapPlate.empty) {
         matchedDriver = { id: snapPlate.docs[0].id, ...snapPlate.docs[0].data() };
       } else {
-        const docSnap = await getDoc(doc(db, 'drivers', targetUid));
+        const docSnap = await getDoc(doc(db, 'drivers_public', targetUid));
         if (docSnap.exists()) {
           matchedDriver = { id: docSnap.id, ...docSnap.data() };
         } else {
-          const qOnline = query(driversRef, where('isOnline', '==', true));
+          const qOnline = query(driversPublicRef, where('isOnline', '==', true), limit(50));
           const snapOnline = await getDocs(qOnline);
           const found = snapOnline.docs.find(d => {
             const data = d.data();
-            const plate = (data.activeVehicle?.plate || '').replace(/\s+/g, '').toUpperCase();
+            const plate = (data.vehiclePlate || '').replace(/\s+/g, '').toUpperCase();
             const cleanTarget = targetPlate.replace(/\s+/g, '').toUpperCase();
             return d.id.toUpperCase().startsWith(cleanTarget) || (plate && plate === cleanTarget);
           });
@@ -2368,127 +2484,82 @@ export default function HomeScreen() {
       if (!matchedDriver) {
         Alert.alert(
           'Conductor no encontrado',
-          `No se encontró ningún conductor con el código "${raw}". Verificá la patente o código de ventanilla.`
+          `No se encontró ningún conductor activo con el código "${raw}". Verificá la patente o pedile al chofer que se conecte.`
         );
         setIsLinkingDriver(false);
         return;
       }
 
       const driverName = formatDriverName(matchedDriver.name || 'Conductor');
-      const rawDriverPlate = matchedDriver.activeVehicle?.plate || matchedDriver.plate || '';
-      const driverPlate = formatPlate(rawDriverPlate, expConfig.driverAssignedModal.maskPlateVisibleLastChars || 3);
-      const vBrand = matchedDriver.activeVehicle?.brand || matchedDriver.vehicleBrand || '';
-      const vModelName = matchedDriver.activeVehicle?.model || matchedDriver.vehicleModel || '';
-      const vColor = matchedDriver.activeVehicle?.color || matchedDriver.vehicleColor || '';
-      const vehicleModel = matchedDriver.activeVehicle
-        ? `${vBrand} ${vModelName} ${vColor ? `(${vColor})` : ''}`.trim()
-        : vBrand || 'Vehículo Oficial';
-      const vehicleInfo = `${vehicleModel} · Dominio ${driverPlate}`;
-      const driverRatingStr = Number(matchedDriver.rating || 5.0).toFixed(1);
-      const driverAvatar =
-        matchedDriver.photoURL ||
-        matchedDriver.photoUrl ||
-        matchedDriver.avatar ||
-        matchedDriver.profilePhoto ||
-        matchedDriver.selfieUrl ||
-        '';
-      const driverCarPhoto =
-        matchedDriver.activeVehicle?.photoUrl ||
-        matchedDriver.activeVehicle?.vehiclePhoto ||
-        matchedDriver.vehiclePhotoUrl ||
-        '';
+      const rawDriverPlate = matchedDriver.vehiclePlate || '';
+      const maskedPlate = formatPlate(rawDriverPlate, expConfig.driverAssignedModal.maskPlateVisibleLastChars || 3);
+      const randomPin = String(Math.floor(1000 + Math.random() * 9000));
+      const hasQuotedRoute = Boolean(originCoords && destinationCoords && origin && destination);
+      const estimatedPrice = hasQuotedRoute ? calculateFare(selectedCategory) : 0;
+      const chosenMethod = hasQuotedRoute && selectedPayment === 'Mercado Pago' ? 'Mercado Pago' : 'Efectivo';
 
-      const linkedDriverDetails: AcceptedDriverInfo & { phone?: string } = {
-        id: matchedDriver.id,
-        name: driverName,
-        plate: rawDriverPlate || driverPlate,
-        brand: vBrand || 'Verificada',
-        vehicleModelName: vModelName || vBrand || 'Habilitado',
-        color: vColor || 'Estándar',
-        model: vehicleModel,
-        rating: driverRatingStr,
-        totalTrips: Number(matchedDriver.totalTrips || 0),
-        phone: matchedDriver.phone || '',
-        avatar: driverAvatar,
-        carPhoto: driverCarPhoto,
-      };
-
-      // Si el pasajero ya cotizó destino (viaje con tarifa fija pactada)
-      if (requestFlowStep === 'pricing' && originCoords && destinationCoords) {
-        const estimatedPrice = calculateFare(selectedCategory);
-        const tripData: any = {
-          passengerId: user?.uid || 'anonymous',
-          passengerName: firstName || user?.displayName || 'Pasajero',
-          passengerPhoto: userPhotoURL || user?.photoURL || null,
-          passengerPhone: userPhone || user?.phoneNumber || '',
-          origin,
-          destination,
-          originCoords: { lat: originCoords.lat || originCoords.latitude, lng: originCoords.lng || originCoords.longitude, latitude: originCoords.latitude || originCoords.lat, longitude: originCoords.longitude || originCoords.lng },
-          destinationCoords: { lat: destinationCoords.lat || destinationCoords.latitude, lng: destinationCoords.lng || destinationCoords.longitude, latitude: destinationCoords.latitude || destinationCoords.lat, longitude: destinationCoords.longitude || destinationCoords.lng },
-          status: 'accepted',
-          driverId: matchedDriver.id,
-          driverName: driverName,
-          driverRating: Number(matchedDriver.rating || 5.0),
-          vehicleModel: vehicleModel,
-          vehiclePlate: driverPlate,
-          driverPlate: driverPlate,
-          driverProfilePhoto: driverAvatar || null,
-          driverCarPhoto: driverCarPhoto || null,
-          driverPhone: matchedDriver.phone || '',
-          directAssigned: true,
-          estimatedPrice,
-          routeDistance,
-          routeDuration,
-          routePolyline,
-          createdAt: Timestamp.now(),
-          paymentMethod: selectedPayment,
-        };
-
-        const docRef = await addDoc(collection(db, 'trips'), tripData);
-        setDriverDetails(linkedDriverDetails);
-        setActiveTrip({ id: docRef.id, ...tripData });
-        setRequestFlowStep('active');
-        setQrModalVisible(false);
-        setDriverCodeInput('');
-        Alert.alert(
-          '¡Conductor Vinculado!',
-          `Tu viaje hacia "${destination}" fue asignado a ${driverName} (⭐ ${driverRatingStr}) · ${vehicleInfo}.`
-        );
-        return;
-      }
-
-      // Si el pasajero subió al auto en la calle (Modo Taxímetro / Taxi Libre)
-      const freeTripData: any = {
-        passengerId: user?.uid || 'anonymous',
-        passengerName: user?.displayName || 'Pasajero a Bordo',
-        passengerPhone: user?.phoneNumber || '',
-        origin: 'Subida Directa en Calle (QR)',
-        destination: 'En trayecto (Taxímetro)',
-        pricingMode: 'taximeter',
-        serviceType: 'TAXI_METER',
-        status: 'in_progress',
-        driverId: matchedDriver.id,
-        driverName: driverName,
-        driverRating: Number(matchedDriver.rating || 5.0),
-        vehicleModel: vehicleModel,
-        vehiclePlate: driverPlate,
-        driverPlate: driverPlate,
-        driverProfilePhoto: driverAvatar || null,
-        driverCarPhoto: driverCarPhoto || null,
+      const tripData: any = {
+        passengerId: user.uid,
+        passengerName: firstName || user.displayName || 'Pasajero',
+        userName: firstName || user.displayName || 'Pasajero',
+        passengerPhoto: userPhotoURL || user.photoURL || null,
+        passengerPhone: userPhone || user.phoneNumber || '',
+        origin: hasQuotedRoute ? origin : 'Subida Directa en Calle (QR)',
+        destination: hasQuotedRoute ? destination : 'En trayecto (Taxímetro)',
+        originCoords: originCoords ? {
+          lat: originCoords.lat || originCoords.latitude,
+          lng: originCoords.lng || originCoords.longitude,
+          latitude: originCoords.latitude || originCoords.lat,
+          longitude: originCoords.longitude || originCoords.lng,
+        } : null,
+        destinationCoords: destinationCoords ? {
+          lat: destinationCoords.lat || destinationCoords.latitude,
+          lng: destinationCoords.lng || destinationCoords.longitude,
+          latitude: destinationCoords.latitude || destinationCoords.lat,
+          longitude: destinationCoords.longitude || destinationCoords.lng,
+        } : null,
+        pricingMode: hasQuotedRoute ? 'fixed' : 'taximeter',
+        serviceType: hasQuotedRoute ? selectedCategory : 'TAXI_METER',
+        status: 'searching',
+        driverId: null,
+        preferredDriverId: matchedDriver.id,
         directAssigned: true,
+        vehiclePlate: rawDriverPlate,
+        estimatedPrice,
+        routeDistance: hasQuotedRoute ? routeDistance : 0,
+        routeDuration: hasQuotedRoute ? routeDuration : 0,
+        routePolyline: hasQuotedRoute ? (routePolyline || '') : '',
+        securityPin: randomPin,
+        paymentMethod: chosenMethod,
+        paymentStatus: chosenMethod === 'Mercado Pago' ? 'awaiting_payment' : 'pending',
         createdAt: Timestamp.now(),
-        paymentMethod: 'Efectivo',
       };
 
-      const docRef = await addDoc(collection(db, 'trips'), freeTripData);
-      setDriverDetails(linkedDriverDetails);
-      setActiveTrip({ id: docRef.id, ...freeTripData });
-      setRequestFlowStep('active');
+      const docRef = await addDoc(collection(db, 'trips'), tripData);
+      lastTripStatusRef.current = 'searching';
+      setActiveTrip({ id: docRef.id, ...tripData });
+      setRequestFlowStep('searching');
       setQrModalVisible(false);
       setDriverCodeInput('');
+      attachTripListener(docRef.id, estimatedPrice);
+
+      auth.currentUser
+        ?.getIdToken()
+        .then((idToken) =>
+          fetch(`${API_BASE_URL}/api/trips/dispatch-push`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ tripId: docRef.id }),
+          })
+        )
+        .catch(() => {});
+
       Alert.alert(
-        '¡Viaje Iniciado!',
-        `Te vinculaste con ${driverName} (⭐ ${driverRatingStr} · ${vehicleInfo}). El taxímetro digital está corriendo en tu pantalla.`
+        'Solicitud Enviada al Móvil 🚕',
+        `Enviamos tu vinculación a ${driverName} (Dominio ${maskedPlate}). Cuando el chofer acepte desde su app, comenzará el seguimiento en vivo.`
       );
     } catch (err: any) {
       console.error('Error linking driver via QR:', err);
@@ -2578,19 +2649,19 @@ export default function HomeScreen() {
     try {
       const match = dateStr.match(/(\d+)\s+([A-Za-z]+).*?(\d{4})/);
       if (match) {
-        const day = parseInt(match[1]);
+        const day = parseInt(match[1], 10);
         const monthStr = match[2].toLowerCase();
-        const year = parseInt(match[3]);
-        
+        const year = parseInt(match[3], 10);
+
         const months: any = {
           jan: 0, ene: 0, feb: 1, mar: 2, apr: 3, abr: 3, may: 4, jun: 5, jul: 6, aug: 7, ago: 7, sep: 8, oct: 9, nov: 10, dec: 11, dic: 11
         };
-        
-        const month = months[monthStr.substring(0, 3)] || 9; // default Oct
+
+        const month = months[monthStr.substring(0, 3)] ?? 9;
         const targetDate = new Date(year, month, day);
         const today = new Date();
-        targetDate.setHours(0,0,0,0);
-        today.setHours(0,0,0,0);
+        targetDate.setHours(0, 0, 0, 0);
+        today.setHours(0, 0, 0, 0);
         const diffTime = targetDate.getTime() - today.getTime();
         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
         return diffDays > 0 ? diffDays : 0;
@@ -2598,13 +2669,7 @@ export default function HomeScreen() {
     } catch (e) {
       console.error(e);
     }
-    const targetDate = new Date(2026, 9, 12); // Oct 12, 2026
-    const today = new Date();
-    targetDate.setHours(0,0,0,0);
-    today.setHours(0,0,0,0);
-    const diffTime = targetDate.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays > 0 ? diffDays : 0;
+    return 0;
   };
 
   const formatDate = (timestamp: any) => {
@@ -2644,9 +2709,13 @@ export default function HomeScreen() {
 
     setPayingMpTrip(true);
     try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
       const response = await fetch(`${API_BASE_URL}/api/checkout/preference`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           amount: tripAmount,
           tripId: tripObj.id,
@@ -2688,66 +2757,9 @@ export default function HomeScreen() {
     }
   };
 
-  // Finalizar viaje y procesar el cobro según el método de pago real
-  const handleCompleteTrip = async () => {
-    if (!activeTrip) return;
-    setSavingProfile(true);
-    try {
-      const tripPaymentMethod = activeTrip.paymentMethod || selectedPayment;
-
-      // Consultar puntos por viaje configurados en Concorde 360 (0 si no se definió aún)
-      let configuredPoints = 0;
-      try {
-        const rewardsCfgSnap = await getDoc(doc(db, 'rewards_config', 'global'));
-        if (rewardsCfgSnap.exists() && rewardsCfgSnap.data()?.pointsPerTrip !== undefined) {
-          configuredPoints = Number(rewardsCfgSnap.data()?.pointsPerTrip) || 0;
-        }
-      } catch {
-        configuredPoints = 0;
-      }
-
-      if (tripPaymentMethod === 'Mercado Pago' && activeTrip.paymentStatus !== 'paid') {
-        setSavingProfile(false);
-        Alert.alert(
-          'Pago pendiente en Mercado Pago',
-          'Este viaje aún figura pendiente de pago en Mercado Pago. Tocá "Pagar con Mercado Pago" para abonarlo con tu dinero en cuenta o tarjetas.',
-          [
-            { text: 'Cancelar', style: 'cancel' },
-            { text: 'Pagar con Mercado Pago', onPress: () => handlePayTripWithMercadoPago(activeTrip) },
-          ]
-        );
-        return;
-      }
-
-      if (activeTrip.id) {
-        await updateDoc(doc(db, 'trips', activeTrip.id), {
-          status: 'completed',
-          completedAt: Timestamp.now(),
-          rewardsPointsEarned: tripPaymentMethod === 'Rewards' ? 0 : configuredPoints,
-        });
-      }
-
-      if (tripPaymentMethod !== 'Rewards' && configuredPoints > 0) {
-        await updateDoc(doc(db, 'users', user.uid), {
-          rewardsPoints: increment(configuredPoints),
-        });
-      }
-
-      const finalPts = tripPaymentMethod === 'Rewards' ? 0 : configuredPoints;
-      const completedSnapObj = { ...activeTrip, status: 'completed', rewardsPointsEarned: finalPts };
-      setRequestFlowStep('idle');
-      setActiveTrip(null);
-      await triggerPendingRatingFlow(completedSnapObj, finalPts);
-    } catch (err) {
-      console.warn('Error al finalizar viaje:', err);
-      Alert.alert('Error', 'No se pudo cerrar el viaje. Verificá tu conexión.');
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
   // Guardar Datos extendidos de perfil
   const handleSaveProfile = async () => {
+    if (!user?.uid) return;
     setSavingProfile(true);
     try {
       await setDoc(doc(db, 'users', user.uid), {
@@ -2773,7 +2785,7 @@ export default function HomeScreen() {
             <InteractiveMapView
               originCoords={originCoords}
               destinationCoords={destinationCoords}
-              routeCoordinates={routePolyline ? decodePolyline(routePolyline) : null}
+              routeCoordinates={decodedRouteCoords}
               onlineDrivers={activeTrip?.driverLocation ? [{ id: 'active_driver', name: driverDetails?.name, location: activeTrip.driverLocation, heading: activeTrip.driverHeading }] : onlineDrivers}
               style={{ width: '100%', height: '100%' }}
             />
@@ -2848,7 +2860,7 @@ export default function HomeScreen() {
                     borderRadius: 8,
                   }}>
                     <Text style={{ fontSize: 15, fontFamily: 'Quicksand-Bold', color: '#FFFFFF', letterSpacing: 2 }}>
-                      {activeTrip?.securityPin || '4829'}
+                      {activeTrip?.securityPin || '----'}
                     </Text>
                   </View>
                 </View>
@@ -2929,25 +2941,16 @@ export default function HomeScreen() {
                       )}
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={{ alignItems: 'center', paddingVertical: 4 }}
-                      onPress={async () => {
-                        if (!activeTrip?.id) return;
-                        try {
-                          await updateDoc(doc(db, 'trips', activeTrip.id), {
-                            paymentMethod: 'Efectivo',
-                            paymentStatus: 'pending',
-                          });
-                          setSelectedPayment('Efectivo');
-                          showOverlayNotification('Cambiaste el medio de pago a Efectivo.');
-                        } catch {
-                          Alert.alert('Error', 'No se pudo cambiar a Efectivo.');
-                        }
-                      }}
+                      style={{ alignItems: 'center', paddingVertical: 6 }}
+                      onPress={() => verifyActiveTripMpPayment(activeTrip?.id)}
                     >
-                      <Text style={{ fontSize: 12, fontFamily: 'Quicksand-Bold', color: Colors.textSecondary }}>
-                        ¿Preferís abonar en Efectivo? Cambiar medio de pago
+                      <Text style={{ fontSize: 12, fontFamily: 'Quicksand-Bold', color: '#0369A1' }}>
+                        Ya pagué · Verificar confirmación
                       </Text>
                     </TouchableOpacity>
+                    <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Medium', color: Colors.textSecondary, textAlign: 'center' }}>
+                      Si preferís abonar en Efectivo, cancelá antes de iniciar el viaje y solicitalo en Efectivo.
+                    </Text>
                   </View>
                 )
               )}
@@ -2966,15 +2969,6 @@ export default function HomeScreen() {
                           securityMonitoringUpdatedAt: Timestamp.now(),
                         });
                         if (nextState) {
-                          await addDoc(collection(db, 'audit_logs'), {
-                            action: 'PASSENGER_SECURITY_MONITOR_ACTIVATED',
-                            tripId: activeTrip.id,
-                            passengerId: user.uid,
-                            driverId: driverDetails?.id || activeTrip.driverId || '',
-                            origin: activeTrip.origin || origin,
-                            destination: activeTrip.destination || destination,
-                            createdAt: Timestamp.now(),
-                          });
                           Alert.alert(
                             '🛡️ Monitoreo Activo',
                             'Se activó la alerta preventiva de monitoreo en tiempo real en la central de seguridad de TravelCab.'
@@ -3098,18 +3092,19 @@ export default function HomeScreen() {
 
               {/* Botones Finales */}
               <View style={{ gap: 10, marginTop: 12 }}>
-                <TouchableOpacity 
-                  style={[styles.cancelTripBtn, { borderColor: Colors.success, paddingVertical: 12 }]} 
-                  onPress={handleCompleteTrip}
-                >
-                  <Text style={[styles.cancelTripBtnText, { color: Colors.success }]}>
-                    Confirmar Llegada y Pagar
-                  </Text>
-                </TouchableOpacity>
+                {activeTrip?.status === 'in_progress' && (
+                  <View style={{ backgroundColor: '#F0F9FF', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#BAE6FD' }}>
+                    <Text style={{ fontSize: 12, fontFamily: 'Quicksand-Bold', color: '#0369A1', textAlign: 'center' }}>
+                      Viaje en curso — El conductor finalizará el recorrido al llegar a destino.
+                    </Text>
+                  </View>
+                )}
 
-                <TouchableOpacity style={[styles.cancelTripBtn, { paddingVertical: 12 }]} onPress={handleCancelTrip}>
-                  <Text style={styles.cancelTripBtnText}>Cancelar Viaje</Text>
-                </TouchableOpacity>
+                {['searching', 'accepted', 'on_way', 'arrived'].includes(activeTrip?.status) && (
+                  <TouchableOpacity style={[styles.cancelTripBtn, { paddingVertical: 12 }]} onPress={handleCancelTrip}>
+                    <Text style={styles.cancelTripBtnText}>Cancelar Viaje</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             </ScrollView>
           </View>
@@ -3121,7 +3116,7 @@ export default function HomeScreen() {
             <InteractiveMapView
               originCoords={originCoords}
               destinationCoords={destinationCoords}
-              routeCoordinates={routePolyline ? decodePolyline(routePolyline) : null}
+              routeCoordinates={decodedRouteCoords}
               onlineDrivers={onlineDrivers}
               style={{ width: '100%', height: '100%' }}
             />
@@ -3232,8 +3227,16 @@ export default function HomeScreen() {
                 <TouchableOpacity style={styles.canvaBackBtn} onPress={() => setRequestFlowStep('idle')}>
                   <Text style={styles.canvaBackBtnText}>Volver</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.canvaConfirmBtn} onPress={startSearchDriver}>
-                  <Text style={styles.canvaConfirmBtnText}>Solicitar viaje</Text>
+                <TouchableOpacity
+                  style={[styles.canvaConfirmBtn, creatingTrip && { opacity: 0.65 }]}
+                  onPress={startSearchDriver}
+                  disabled={creatingTrip}
+                >
+                  {creatingTrip ? (
+                    <ActivityIndicator size="small" color={Colors.white} />
+                  ) : (
+                    <Text style={styles.canvaConfirmBtnText}>Solicitar viaje</Text>
+                  )}
                 </TouchableOpacity>
               </View>
 
@@ -3264,7 +3267,7 @@ export default function HomeScreen() {
               style={styles.map}
               originCoords={originCoords}
               destinationCoords={destinationCoords}
-              routeCoordinates={routePolyline ? decodePolyline(routePolyline) : null}
+              routeCoordinates={decodedRouteCoords}
               onlineDrivers={onlineDrivers}
             />
           )}
@@ -3429,7 +3432,7 @@ export default function HomeScreen() {
                           onFocus={() => setActiveSearchField('origin')}
                         />
                         {origin.length > 0 && (
-                          <TouchableOpacity onPress={() => { setOrigin(''); setOriginSuggestions([]); }}>
+                          <TouchableOpacity onPress={() => { setOrigin(''); setOriginCoords(null); setRoutePolyline(''); setOriginSuggestions([]); }}>
                             <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
                           </TouchableOpacity>
                         )}
@@ -3518,7 +3521,7 @@ export default function HomeScreen() {
                           onFocus={() => setActiveSearchField('destination')}
                         />
                         {destination.length > 0 && (
-                          <TouchableOpacity onPress={() => { setDestination(''); setDestSuggestions([]); }}>
+                          <TouchableOpacity onPress={() => { setDestination(''); setDestinationCoords(null); setRoutePolyline(''); setDestSuggestions([]); }}>
                             <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
                           </TouchableOpacity>
                         )}
@@ -3559,7 +3562,28 @@ export default function HomeScreen() {
                           onChangeText={(text) => fetchPlaceSuggestions(text, 'origin')}
                           onFocus={() => setActiveSearchField('origin')}
                         />
+                        {origin.length > 0 && (
+                          <TouchableOpacity onPress={() => { setOrigin(''); setOriginCoords(null); setRoutePolyline(''); setOriginSuggestions([]); }}>
+                            <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
+                          </TouchableOpacity>
+                        )}
                       </View>
+                      {activeSearchField === 'origin' && originSuggestions.length > 0 && (
+                        <View style={styles.suggestionsContainer}>
+                          {originSuggestions.map((item) => (
+                            <TouchableOpacity
+                              key={item.place_id}
+                              style={styles.suggestionItem}
+                              onPress={() => handleSelectSuggestion(item, 'origin')}
+                            >
+                              <Ionicons name="location-outline" size={16} color={Colors.textMuted} style={{ marginRight: 6 }} />
+                              <Text style={styles.suggestionText} numberOfLines={1}>
+                                {item.description}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      )}
                     </View>
 
                     {/* Destino */}
@@ -3575,7 +3599,28 @@ export default function HomeScreen() {
                           onChangeText={(text) => fetchPlaceSuggestions(text, 'destination')}
                           onFocus={() => setActiveSearchField('destination')}
                         />
+                        {destination.length > 0 && (
+                          <TouchableOpacity onPress={() => { setDestination(''); setDestinationCoords(null); setRoutePolyline(''); setDestSuggestions([]); }}>
+                            <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
+                          </TouchableOpacity>
+                        )}
                       </View>
+                      {activeSearchField === 'destination' && destSuggestions.length > 0 && (
+                        <View style={styles.suggestionsContainer}>
+                          {destSuggestions.map((item) => (
+                            <TouchableOpacity
+                              key={item.place_id}
+                              style={styles.suggestionItem}
+                              onPress={() => handleSelectSuggestion(item, 'destination')}
+                            >
+                              <Ionicons name="location-outline" size={16} color={Colors.textMuted} style={{ marginRight: 6 }} />
+                              <Text style={styles.suggestionText} numberOfLines={1}>
+                                {item.description}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      )}
                     </View>
 
                     {/* Cantidad de Pasajeros */}
@@ -3653,8 +3698,30 @@ export default function HomeScreen() {
                           placeholderTextColor="#A0AEC0"
                           value={origin}
                           onChangeText={(text) => fetchPlaceSuggestions(text, 'origin')}
+                          onFocus={() => setActiveSearchField('origin')}
                         />
+                        {origin.length > 0 && (
+                          <TouchableOpacity onPress={() => { setOrigin(''); setOriginCoords(null); setRoutePolyline(''); setOriginSuggestions([]); }}>
+                            <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
+                          </TouchableOpacity>
+                        )}
                       </View>
+                      {activeSearchField === 'origin' && originSuggestions.length > 0 && (
+                        <View style={styles.suggestionsContainer}>
+                          {originSuggestions.map((item) => (
+                            <TouchableOpacity
+                              key={item.place_id}
+                              style={styles.suggestionItem}
+                              onPress={() => handleSelectSuggestion(item, 'origin')}
+                            >
+                              <Ionicons name="location-outline" size={16} color={Colors.textMuted} style={{ marginRight: 6 }} />
+                              <Text style={styles.suggestionText} numberOfLines={1}>
+                                {item.description}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      )}
                     </View>
 
                     {/* Destino */}
@@ -3668,19 +3735,40 @@ export default function HomeScreen() {
                           placeholderTextColor="#A0AEC0"
                           value={destination}
                           onChangeText={(text) => fetchPlaceSuggestions(text, 'destination')}
+                          onFocus={() => setActiveSearchField('destination')}
                         />
+                        {destination.length > 0 && (
+                          <TouchableOpacity onPress={() => { setDestination(''); setDestinationCoords(null); setRoutePolyline(''); setDestSuggestions([]); }}>
+                            <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
+                          </TouchableOpacity>
+                        )}
                       </View>
+                      {activeSearchField === 'destination' && destSuggestions.length > 0 && (
+                        <View style={styles.suggestionsContainer}>
+                          {destSuggestions.map((item) => (
+                            <TouchableOpacity
+                              key={item.place_id}
+                              style={styles.suggestionItem}
+                              onPress={() => handleSelectSuggestion(item, 'destination')}
+                            >
+                              <Ionicons name="location-outline" size={16} color={Colors.textMuted} style={{ marginRight: 6 }} />
+                              <Text style={styles.suggestionText} numberOfLines={1}>
+                                {item.description}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      )}
                     </View>
                   </View>
                 )}
 
-                {/* Selector Sutil de Forma de Pago */}
+                {/* Selector Sutil de Forma de Pago (MVP: Efectivo + Mercado Pago) */}
                 <Text style={styles.canvaPaymentTitle}>Forma de pago</Text>
                 <View style={styles.canvaPaymentCompactBar}>
                   {[
                     { id: 'Efectivo', label: 'Efectivo', icon: 'cash-outline', isMP: false, color: '#15803D' },
                     { id: 'Mercado Pago', label: 'Mercado Pago', icon: null, isMP: true, color: '#009EE3' },
-                    { id: 'Rewards', label: 'Puntos Rewards', icon: 'gift-outline', isMP: false, color: '#D97706' }
                   ].map(m => {
                     const isSelected = selectedPayment === m.id;
                     return (
@@ -3713,18 +3801,30 @@ export default function HomeScreen() {
 
                 {/* Botón Calcular Viaje Naranja Redondeado */}
                 <TouchableOpacity 
-                  style={styles.canvaCalcularBtn}
+                  style={[styles.canvaCalcularBtn, calculatingRoute && { opacity: 0.7 }]}
+                  disabled={calculatingRoute}
                   onPress={async () => {
-                    if (!destination) {
+                    if (!destination.trim()) {
                       return Alert.alert('Destino incompleto', 'Por favor ingresá la dirección a donde querés ir.');
                     }
-                    await ensureCoordsAndRoute();
-                    setRequestFlowStep('pricing');
+                    setCalculatingRoute(true);
+                    try {
+                      const ok = await ensureCoordsAndRoute();
+                      if (ok) {
+                        setRequestFlowStep('pricing');
+                      }
+                    } finally {
+                      setCalculatingRoute(false);
+                    }
                   }}
                 >
-                  <Text style={styles.canvaCalcularBtnText}>
-                    {activeSubMode === 'traslados' ? 'Calcular traslado' : 'Calcular viaje'}
-                  </Text>
+                  {calculatingRoute ? (
+                    <ActivityIndicator size="small" color={Colors.white} />
+                  ) : (
+                    <Text style={styles.canvaCalcularBtnText}>
+                      {activeSubMode === 'traslados' ? 'Calcular traslado' : 'Calcular viaje'}
+                    </Text>
+                  )}
                 </TouchableOpacity>
               </Animated.View>
             </>
@@ -4422,7 +4522,7 @@ export default function HomeScreen() {
                             nestedScrollEnabled
                           >
                             {groupMessages.map((msg) => {
-                              const isMe = msg.senderRole === 'pasajero' && msg.sender === user.displayName;
+                              const isMe = msg.senderRole === 'pasajero' && (msg.senderId ? msg.senderId === user?.uid : msg.sender === user?.displayName);
                               const isCoord = msg.senderRole === 'coordinador';
                               return (
                                 <View 
@@ -4592,7 +4692,7 @@ export default function HomeScreen() {
                     
                     <View style={styles.qrFrame}>
                       <Image 
-                        source={{ uri: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=trip_checkin:${user.uid}:${contractedTrip.id}` }} 
+                        source={{ uri: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=trip_checkin:${user?.uid || ''}:${contractedTrip.id}` }} 
                         style={styles.qrCodeImg} 
                       />
                     </View>
@@ -4662,30 +4762,11 @@ export default function HomeScreen() {
                           <TouchableOpacity 
                             style={[styles.canjearBtn, rewardsPoints < item.points && styles.canjearBtnDisabled]}
                             disabled={rewardsPoints < item.points}
-                            onPress={async () => {
-                              try {
-                                const couponCode = 'TVL-' + Math.floor(100000 + Math.random() * 900000);
-                                const userRef = doc(db, 'users', user.uid);
-                                await updateDoc(userRef, {
-                                  rewardsPoints: increment(-item.points),
-                                });
-                                await addDoc(collection(db, 'reward_redemptions'), {
-                                  userId: user.uid,
-                                  userEmail: user.email || '',
-                                  rewardId: item.id,
-                                  rewardTitle: item.title,
-                                  pointsSpent: item.points,
-                                  couponCode,
-                                  status: 'active',
-                                  createdAt: Timestamp.now(),
-                                });
-                                Alert.alert(
-                                  '¡Canje exitoso!',
-                                  `Has canjeado "${item.title}".\n\nTu código de cupón registrado es: ${couponCode}`
-                                );
-                              } catch (err: any) {
-                                Alert.alert('Error', 'No se pudo procesar el canje: ' + err.message);
-                              }
+                            onPress={() => {
+                              Alert.alert(
+                                'Canjes TravelApp Rewards',
+                                `Tenés seleccionado "${item.title}" (${item.points} Pts). El canje directo desde la app estará disponible próximamente; podés solicitarlo ahora escribiendo a soporte@travelapp.ar.`
+                              );
                             }}
                           >
                             <Text style={styles.canjearBtnText}>Canjear</Text>
@@ -4768,7 +4849,7 @@ export default function HomeScreen() {
                     
                     <View style={styles.qrFrame}>
                       <Image 
-                        source={{ uri: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=benefit_code:${selectedBenefit.code}:${user.uid}` }} 
+                        source={{ uri: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=benefit_code:${selectedBenefit.code}:${user?.uid || ''}` }} 
                         style={styles.qrCodeImg} 
                       />
                     </View>
@@ -4876,7 +4957,7 @@ export default function HomeScreen() {
                 <Text style={styles.label}>Nombre y Apellido (Registrado)</Text>
                 <TextInput 
                   style={[styles.formInput, { backgroundColor: '#ECEFF1', color: '#64748B' }]} 
-                  value={user.displayName || 'Pasajero'} 
+                  value={user?.displayName || 'Pasajero'} 
                   editable={false} 
                 />
               </View>
@@ -4886,7 +4967,7 @@ export default function HomeScreen() {
                 <Text style={styles.label}>Correo Electrónico (Registrado)</Text>
                 <TextInput 
                   style={[styles.formInput, { backgroundColor: '#ECEFF1', color: '#64748B' }]} 
-                  value={user.email || 'Email'} 
+                  value={user?.email || 'Email'} 
                   editable={false} 
                 />
               </View>
@@ -4965,14 +5046,24 @@ export default function HomeScreen() {
                 <View style={{ flex: 1, marginLeft: 10 }}>
                   <Text style={[styles.dossierLaunchBtnText, { textAlign: 'left', fontSize: 14 }]}>Centro de Seguridad & SOS</Text>
                   <Text style={{ color: '#94A3B8', fontSize: 11, fontFamily: Fonts.medium }}>
-                    Grabación de Audio · 911 · PIN de Viaje
+                    Monitoreo Activo · 911 · PIN de Viaje
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
               </TouchableOpacity>
 
               {/* Cerrar Sesión */}
-              <TouchableOpacity style={styles.logoutBtn} onPress={() => auth.signOut()}>
+              <TouchableOpacity
+                style={styles.logoutBtn}
+                onPress={async () => {
+                  const uid = auth.currentUser?.uid;
+                  if (uid) {
+                    await clearClientPushToken(uid);
+                  }
+                  await AsyncStorage.removeItem('travelapp_saved_user_credentials').catch(() => {});
+                  await auth.signOut().catch(() => {});
+                }}
+              >
                 <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
                 <Text style={styles.logoutBtnText}>Cerrar Sesión</Text>
               </TouchableOpacity>
@@ -4991,9 +5082,10 @@ export default function HomeScreen() {
                         style: 'destructive',
                         onPress: async () => {
                           try {
-                            if (auth.currentUser) {
-                              await deleteDoc(doc(db, 'users', auth.currentUser.uid));
-                              await deleteUser(auth.currentUser);
+                            const current = auth.currentUser;
+                            if (current) {
+                              await deleteUser(current);
+                              await AsyncStorage.removeItem('travelapp_saved_user_credentials').catch(() => {});
                             }
                           } catch (err: any) {
                             if (err?.code === 'auth/requires-recent-login') {
@@ -5025,18 +5117,21 @@ export default function HomeScreen() {
         animationType="slide"
         transparent={false}
         onRequestClose={() => {
+          isChatModalVisibleRef.current = false;
           setIsChatModalVisible(false);
-          setEditingChatMessageId(null);
         }}
       >
-        <View style={styles.chatModalContainer}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.chatModalContainer}
+        >
           {/* Header del Chat */}
           <View style={[styles.chatModalHeader, { paddingTop: insets.top > 0 ? insets.top + 10 : 20 }]}>
             <TouchableOpacity
               style={styles.chatCloseBtn}
               onPress={() => {
+                isChatModalVisibleRef.current = false;
                 setIsChatModalVisible(false);
-                setEditingChatMessageId(null);
               }}
             >
               <Ionicons name="arrow-back" size={24} color={Colors.primary} />
@@ -5045,7 +5140,7 @@ export default function HomeScreen() {
               <Text style={styles.chatHeaderName}>
                 {driverDetails ? `${formatDriverName(driverDetails.name)} · ${formatPlate(driverDetails.plate)}` : 'Conductor Asignado'}
               </Text>
-              <Text style={styles.chatHeaderSub}>Tocá un mensaje enviado para editarlo o eliminarlo</Text>
+              <Text style={styles.chatHeaderSub}>Chat en vivo del viaje activo</Text>
             </View>
             <View style={styles.concordeBadge}>
               <Ionicons name="shield-checkmark" size={16} color={Colors.success} />
@@ -5059,29 +5154,18 @@ export default function HomeScreen() {
                 const isMe = msg.senderId === user?.uid || msg.senderRole === 'passenger';
                 const isAdmin = msg.senderRole === 'admin';
                 return (
-                  <TouchableOpacity
+                  <View
                     key={msg.id}
-                    activeOpacity={isMe ? 0.75 : 1}
-                    onPress={() => isMe && handleSelectChatMessage(msg)}
-                    onLongPress={() => isMe && handleSelectChatMessage(msg)}
                     style={[
                       styles.liveChatBubble,
                       isMe ? styles.liveChatBubbleMe : isAdmin ? styles.liveChatBubbleAdmin : styles.liveChatBubbleDriver
                     ]}
                   >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <Text style={[styles.chatSenderLabel, isMe && { color: 'rgba(255,255,255,0.8)' }]}>
-                        {isAdmin ? '🛡️ Central Concorde 360' : isMe ? 'Vos' : formatDriverName(msg.senderName || driverDetails?.name || 'Conductor')}
-                      </Text>
-                      {isMe && <Ionicons name="create-outline" size={12} color="rgba(255,255,255,0.75)" />}
-                    </View>
+                    <Text style={[styles.chatSenderLabel, isMe && { color: 'rgba(255,255,255,0.8)' }]}>
+                      {isAdmin ? '🛡️ Central Concorde 360' : isMe ? 'Vos' : formatDriverName(msg.senderName || driverDetails?.name || 'Conductor')}
+                    </Text>
                     <Text style={[styles.liveChatBubbleText, isMe && { color: Colors.white }]}>{msg.text}</Text>
-                    {msg.edited && (
-                      <Text style={{ fontSize: 9, color: isMe ? 'rgba(255,255,255,0.7)' : Colors.textMuted, marginTop: 2 }}>
-                        (editado)
-                      </Text>
-                    )}
-                  </TouchableOpacity>
+                  </View>
                 );
               })
             ) : (
@@ -5115,39 +5199,13 @@ export default function HomeScreen() {
             </ScrollView>
           </View>
 
-          {/* Banner de edición activa */}
-          {editingChatMessageId && (
-            <View style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              backgroundColor: '#FEF3C7',
-              paddingHorizontal: 16,
-              paddingVertical: 6,
-              borderTopWidth: 1,
-              borderTopColor: '#FDE68A',
-            }}>
-              <Text style={{ fontSize: 12, fontFamily: 'Quicksand-Bold', color: '#92400E' }}>
-                ✏️ Editando mensaje seleccionado...
-              </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setEditingChatMessageId(null);
-                  setChatInputText('');
-                }}
-              >
-                <Ionicons name="close-circle" size={18} color="#92400E" />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Input para enviar o guardar edición de mensaje */}
+          {/* Input para enviar mensaje */}
           <View style={[styles.chatInputBar, { paddingBottom: insets.bottom > 0 ? insets.bottom + 10 : 16 }]}>
             <TextInput
               style={styles.chatTextInput}
               value={chatInputText}
               onChangeText={setChatInputText}
-              placeholder={editingChatMessageId ? 'Modificá tu mensaje...' : 'Escribí un mensaje...'}
+              placeholder="Escribí un mensaje..."
               placeholderTextColor={Colors.textMuted}
             />
             <TouchableOpacity 
@@ -5158,11 +5216,11 @@ export default function HomeScreen() {
               {isSendingMessage ? (
                 <ActivityIndicator size="small" color={Colors.white} />
               ) : (
-                <Ionicons name={editingChatMessageId ? 'checkmark' : 'send'} size={18} color={Colors.white} />
+                <Ionicons name="send" size={18} color={Colors.white} />
               )}
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* MODAL DE ATENCIÓN AL CLIENTE 24/7 */}
@@ -5650,10 +5708,10 @@ export default function HomeScreen() {
 
             <View style={styles.safetyInfoCard}>
               <View style={styles.safetyInfoRow}>
-                <Ionicons name="mic-circle" size={24} color={Colors.primary} />
+                <Ionicons name="shield-checkmark" size={24} color={Colors.primary} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.safetyInfoTitle}>Grabación de Audio en Cabina</Text>
-                  <Text style={styles.safetyInfoDesc}>Durante cualquier viaje activo podés activar el micrófono para respaldar el audio del recorrido con encriptación segura.</Text>
+                  <Text style={styles.safetyInfoTitle}>Monitoreo Activo en Ruta</Text>
+                  <Text style={styles.safetyInfoDesc}>Alerta preventiva en tiempo real y seguimiento de desvío de ruta conectado con la central Concorde 360.</Text>
                 </View>
               </View>
 
@@ -6071,13 +6129,17 @@ export default function HomeScreen() {
         config={expConfig.welcomePopup}
         onCompleteProfile={async () => {
           setWelcomePopupVisible(false);
-          await setDoc(doc(db, 'users', user.uid), { hasSeenWelcomePopup: true }, { merge: true }).catch(() => {});
+          if (user?.uid) {
+            await setDoc(doc(db, 'users', user.uid), { hasSeenWelcomePopup: true }, { merge: true }).catch(() => {});
+          }
           setActiveTab('profile');
           setTimeout(() => handlePickProfileImage(), 350);
         }}
         onDismiss={async () => {
           setWelcomePopupVisible(false);
-          await setDoc(doc(db, 'users', user.uid), { hasSeenWelcomePopup: true }, { merge: true }).catch(() => {});
+          if (user?.uid) {
+            await setDoc(doc(db, 'users', user.uid), { hasSeenWelcomePopup: true }, { merge: true }).catch(() => {});
+          }
         }}
       />
 

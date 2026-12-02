@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 import {
   adminAwareGetDoc,
   adminAwareGetDocs,
@@ -12,13 +13,27 @@ import {
 import {
   getMpTokenForBusinessUnit,
   getValidDriverMpToken,
+  signTripCheckoutSig,
 } from '@/lib/mp-oauth';
 
+function isSafeRedirectUrl(candidate: string | undefined, baseOrigin: string): boolean {
+  if (!candidate) return false;
+  if (candidate.startsWith('travelapp-client://')) return true;
+  try {
+    const parsed = new URL(candidate);
+    const base = new URL(baseOrigin);
+    return parsed.origin === base.origin;
+  } catch {
+    return false;
+  }
+}
+
 // POST /api/checkout/preference
-// Pasarela Oficial Unificada — Mercado Pago Checkout Pro
-// Soporta viajes TravelCab (con split OAuth 1:1 si el chofer vinculó cuenta MP, o cobro directo a TravelApp)
-// y reservas directas de TravelApp Experience / Luna Viajera / TravelMarket / OTA / ERP.
+// Pasarela Oficial Unificada — Mercado Pago Checkout Pro (con verificación server-side de monto y titularidad)
 export async function POST(req: NextRequest) {
+  const authRes = await requireAuth(req);
+  if (authRes.error) return authRes.error;
+
   try {
     const body = await req.json();
     const {
@@ -28,7 +43,6 @@ export async function POST(req: NextRequest) {
       productDescription,
       passengerEmail,
       buyer,
-      driverId,
       tripId,
       businessUnit,
       externalPaymentId,
@@ -37,34 +51,121 @@ export async function POST(req: NextRequest) {
       callbackUrl,
     } = body;
 
-    const numAmount = Number(amount);
-    if (!numAmount || isNaN(numAmount) || numAmount <= 0) {
-      return NextResponse.json({ error: 'Monto válido es requerido' }, { status: 400 });
-    }
-
-    const isTravelCab = Boolean(tripId) || String(businessUnit || '').toLowerCase() === 'travelcab';
+    const isTravelCab =
+      Boolean(tripId) || String(businessUnit || '').toLowerCase() === 'travelcab';
     const resolvedUnit = businessUnit || (isTravelCab ? 'travelcab' : 'experience');
     const platformAccessToken = getMpTokenForBusinessUnit(resolvedUnit);
     const isProduction = process.env.NODE_ENV === 'production';
+    const baseOrigin = (
+      req.nextUrl?.origin ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      'https://travelapp.ar'
+    ).replace(/\/+$/, '');
+
+    let numAmount = 0;
+    let resolvedDriverId = '';
+    let tripData: any = null;
+    let commissionPct = Number(process.env.MP_MARKETPLACE_FEE_PERCENTAGE || 15);
+
+    if (isTravelCab) {
+      if (!tripId) {
+        return NextResponse.json(
+          { error: 'tripId es requerido para pagos TravelCab.' },
+          { status: 400 }
+        );
+      }
+
+      const tripSnap = await adminAwareGetDoc('trips', String(tripId), authRes.idToken);
+      if (!tripSnap.exists || !tripSnap.data()) {
+        return NextResponse.json({ error: 'Viaje no encontrado.' }, { status: 404 });
+      }
+      tripData = tripSnap.data();
+
+      const isTripPassenger =
+        tripData.passengerId === authRes.user.uid || tripData.userId === authRes.user.uid;
+      if (!isTripPassenger && !authRes.user.isAdmin) {
+        return NextResponse.json(
+          { error: 'No autorizado para abonar este viaje.' },
+          { status: 403 }
+        );
+      }
+
+      numAmount = Number(
+        tripData.finalPrice || tripData.estimatedPrice || tripData.price || 0
+      );
+      if (!numAmount || Number.isNaN(numAmount) || numAmount <= 0) {
+        return NextResponse.json(
+          { error: 'El viaje no posee un importe válido en el servidor.' },
+          { status: 400 }
+        );
+      }
+
+      resolvedDriverId = String(tripData.driverId || '');
+    } else {
+      if (reservationId) {
+        const resSnap = await adminAwareGetDoc(
+          'experience_reservations',
+          String(reservationId),
+          authRes.idToken
+        );
+        if (!resSnap.exists || !resSnap.data()) {
+          return NextResponse.json({ error: 'Reserva no encontrada.' }, { status: 404 });
+        }
+        const rData = resSnap.data();
+        if (!authRes.user.isAdmin && rData.userId !== authRes.user.uid) {
+          return NextResponse.json(
+            { error: 'No autorizado para operar sobre esta reserva.' },
+            { status: 403 }
+          );
+        }
+        const norm = normalizeReservationDoc(String(reservationId), rData);
+        const dueAmount = Number(norm.financials.balanceDue || norm.financials.totalPrice || 0);
+        const requestedAmt = Number(amount || dueAmount);
+        numAmount = authRes.user.isAdmin
+          ? requestedAmt
+          : Math.max(dueAmount, requestedAmt);
+      } else {
+        if (!authRes.user.isAdmin) {
+          return NextResponse.json(
+            { error: 'Solo operadores autorizados pueden crear preferencias libres.' },
+            { status: 403 }
+          );
+        }
+        numAmount = Number(amount);
+      }
+
+      if (!numAmount || Number.isNaN(numAmount) || numAmount <= 0) {
+        return NextResponse.json({ error: 'Monto válido es requerido' }, { status: 400 });
+      }
+    }
 
     const resolvedExternalRef = String(
-      externalPaymentId || (isTravelCab && tripId ? `TCAB-${tripId}` : tripId || reservationId || `TAPP-${Date.now()}`)
+      isTravelCab && tripId
+        ? `TCAB-${tripId}`
+        : externalPaymentId || reservationId || `TAPP-${Date.now()}`
     );
-    const resolvedTitle = String(productName || description || 'Servicio Ecosistema TravelApp');
-    const resolvedDescription = productDescription ? String(productDescription) : resolvedTitle;
-    const resolvedEmail = String(buyer?.email || passengerEmail || 'pagos@travelapp.ar');
+    const resolvedTitle = String(
+      productName || description || 'Servicio Ecosistema TravelApp'
+    );
+    const resolvedDescription = productDescription
+      ? String(productDescription)
+      : resolvedTitle;
+    const resolvedEmail = String(
+      buyer?.email || passengerEmail || authRes.user.email || 'pagos@travelapp.ar'
+    );
 
-    // Si es un viaje TravelCab con chofer que vinculó su propio MP OAuth token, aplicar Split 1:1.
-    // Si cobra directamente la cuenta recaudadora de TravelApp, NO enviar marketplace_fee (MP rechaza marketplace_fee sobre el propio collector).
     let activeAccessToken = platformAccessToken;
     let sellerOAuthConnected = false;
     let driverCollectorId: string | null = null;
-    let commissionPct = Number(process.env.MP_MARKETPLACE_FEE_PERCENTAGE || 15);
 
-    if (driverId) {
+    if (resolvedDriverId) {
       try {
-        const driverMp = await getValidDriverMpToken(String(driverId));
-        if (driverMp.linked && driverMp.accessToken && driverMp.accessToken !== platformAccessToken) {
+        const driverMp = await getValidDriverMpToken(resolvedDriverId);
+        if (
+          driverMp.linked &&
+          driverMp.accessToken &&
+          driverMp.accessToken !== platformAccessToken
+        ) {
           activeAccessToken = driverMp.accessToken;
           sellerOAuthConnected = true;
           driverCollectorId = driverMp.collectorId;
@@ -74,46 +175,52 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (tripId) {
+    if (tripData) {
       try {
         let tariffData: any = null;
-        const tripSnap = await adminAwareGetDoc('trips', String(tripId));
-        if (tripSnap.exists && tripSnap.data()) {
-          const tripVal = tripSnap.data();
-          if (typeof tripVal.driverCommissionPct === 'number' && tripVal.driverCommissionPct >= 0) {
-            commissionPct = tripVal.driverCommissionPct;
-          } else {
-            const category = tripVal.category || 'estandar';
-            const rawType = (tripVal.serviceType || '').toLowerCase();
-            let normalizedType = 'mu';
-            if (rawType.includes('arc') || rawType.includes('interurban') || rawType.includes('compartido')) {
-              normalizedType = 'arc';
-            } else if (rawType.includes('transfer') || rawType.includes('traslado') || rawType.includes('punto')) {
-              normalizedType = 'transfers';
-            }
-            const qSnap = await adminAwareGetDocs('tariffs', {
-              where: [
-                ['type', '==', normalizedType],
-                ['category', '==', category],
-                ['isActive', '==', true],
-              ],
-              limit: 1,
-            });
-            if (!qSnap.empty) {
-              tariffData = qSnap.docs[0].data();
-            }
+        if (
+          typeof tripData.driverCommissionPct === 'number' &&
+          tripData.driverCommissionPct >= 0
+        ) {
+          commissionPct = tripData.driverCommissionPct;
+        } else {
+          const category = tripData.category || 'estandar';
+          const rawType = (tripData.serviceType || '').toLowerCase();
+          let normalizedType = 'mu';
+          if (
+            rawType.includes('arc') ||
+            rawType.includes('interurban') ||
+            rawType.includes('compartido')
+          ) {
+            normalizedType = 'arc';
+          } else if (
+            rawType.includes('transfer') ||
+            rawType.includes('traslado') ||
+            rawType.includes('punto')
+          ) {
+            normalizedType = 'transfers';
           }
-        }
-        if (!tariffData && !tripSnap.data()?.driverCommissionPct) {
-          const tariffDoc = await adminAwareGetDoc('tariffs', 'mu_active').catch(() => null);
-          if (tariffDoc?.exists && tariffDoc.data()) tariffData = tariffDoc.data();
-        }
-        if (tariffData) {
-          commissionPct =
-            tariffData.commissionRate ??
-            tariffData.commissionRatePct ??
-            tariffData.electronicPaymentFee ??
-            commissionPct;
+          const qSnap = await adminAwareGetDocs('tariffs', {
+            where: [
+              ['type', '==', normalizedType],
+              ['category', '==', category],
+              ['isActive', '==', true],
+            ],
+            limit: 1,
+          });
+          if (!qSnap.empty) {
+            tariffData = qSnap.docs[0].data();
+          } else {
+            const tariffDoc = await adminAwareGetDoc('tariffs', 'mu_active').catch(() => null);
+            if (tariffDoc?.exists && tariffDoc.data()) tariffData = tariffDoc.data();
+          }
+          if (tariffData) {
+            commissionPct =
+              tariffData.commissionRate ??
+              tariffData.commissionRatePct ??
+              tariffData.electronicPaymentFee ??
+              commissionPct;
+          }
         }
       } catch (err) {
         console.warn('[MP Preference] Fallback comisión:', err);
@@ -125,22 +232,32 @@ export async function POST(req: NextRequest) {
         ? Math.max(0, Math.min(numAmount - 1, Math.round(numAmount * (commissionPct / 100))))
         : 0;
 
-    const baseOrigin = (req.nextUrl?.origin || process.env.NEXT_PUBLIC_APP_URL || 'https://travelapp.ar').replace(/\/+$/, '');
+    const tripSig = isTravelCab && tripId ? signTripCheckoutSig(String(tripId)) : '';
+    const safeCustomCallback = isSafeRedirectUrl(callbackUrl, baseOrigin)
+      ? callbackUrl
+      : undefined;
+
     const successUrl =
-      callbackUrl ||
+      safeCustomCallback ||
       (isTravelCab && tripId
-        ? `${baseOrigin}/checkout/success?type=travelcab&tripId=${encodeURIComponent(String(tripId))}&amount=${numAmount}`
-        : `${baseOrigin}/checkout/success?file=${encodeURIComponent(resolvedExternalRef)}&amount=${numAmount}`);
-    const pendingUrl = isTravelCab && tripId
-      ? `${baseOrigin}/checkout/pending?type=travelcab&tripId=${encodeURIComponent(String(tripId))}`
-      : `${baseOrigin}/checkout/pending?file=${encodeURIComponent(resolvedExternalRef)}`;
-    const failureUrl = isTravelCab && tripId
-      ? `${baseOrigin}/checkout/failure?type=travelcab&tripId=${encodeURIComponent(String(tripId))}`
-      : `${baseOrigin}/checkout/failure?file=${encodeURIComponent(resolvedExternalRef)}`;
+        ? `${baseOrigin}/checkout/success?type=travelcab&tripId=${encodeURIComponent(
+            String(tripId)
+          )}&sig=${encodeURIComponent(tripSig)}`
+        : `${baseOrigin}/checkout/success?file=${encodeURIComponent(resolvedExternalRef)}`);
+
+    const pendingUrl =
+      isTravelCab && tripId
+        ? `${baseOrigin}/checkout/pending?type=travelcab&tripId=${encodeURIComponent(String(tripId))}`
+        : `${baseOrigin}/checkout/pending?file=${encodeURIComponent(resolvedExternalRef)}`;
+
+    const failureUrl =
+      isTravelCab && tripId
+        ? `${baseOrigin}/checkout/failure?type=travelcab&tripId=${encodeURIComponent(String(tripId))}`
+        : `${baseOrigin}/checkout/failure?file=${encodeURIComponent(resolvedExternalRef)}`;
+
     const notificationOrigin = (process.env.NEXT_PUBLIC_APP_URL || baseOrigin).replace(/\/+$/, '');
 
     if (activeAccessToken && !activeAccessToken.includes('TU_ACCESS_TOKEN')) {
-      // Mercado Pago Argentina procesa Checkout Pro en ARS
       const preferencePayload: Record<string, any> = {
         items: [
           {
@@ -167,7 +284,7 @@ export async function POST(req: NextRequest) {
         metadata: {
           business_unit: resolvedUnit,
           trip_id: tripId ? String(tripId) : undefined,
-          driver_id: driverId ? String(driverId) : undefined,
+          driver_id: resolvedDriverId || undefined,
           split_applied: sellerOAuthConnected,
           commission_pct: commissionPct,
           marketplace_fee: marketplaceFee,
@@ -194,23 +311,25 @@ export async function POST(req: NextRequest) {
       if (response.ok) {
         const mpData = await response.json();
 
-        // Guardar trazabilidad en el viaje de TravelCab
         if (isTravelCab && tripId) {
-          await adminAwareUpdateDoc('trips', String(tripId), {
-            externalReference: resolvedExternalRef,
-            mpPreferenceId: mpData.id,
-            mpCheckoutUrl: mpData.init_point,
-            mpSplitApplied: sellerOAuthConnected,
-            mpDriverCollectorId: driverCollectorId || null,
-            mpCommissionPct: commissionPct,
-            mpMarketplaceFee: marketplaceFee,
-          }).catch((tripErr) => {
+          await adminAwareUpdateDoc(
+            'trips',
+            String(tripId),
+            {
+              externalReference: resolvedExternalRef,
+              mpPreferenceId: mpData.id,
+              mpCheckoutUrl: mpData.init_point,
+              mpSplitApplied: sellerOAuthConnected,
+              mpDriverCollectorId: driverCollectorId || null,
+              mpCommissionPct: commissionPct,
+              mpMarketplaceFee: marketplaceFee,
+            }
+          ).catch((tripErr) => {
             console.warn('[MP Preference] No se pudo actualizar metadata MP en trip:', tripErr);
           });
         }
 
-        // Sincronizar reserva de experiencia si fue enviada desde el catálogo o ERP
-        if (reservationPayload && resolvedExternalRef && !reservationId) {
+        if (reservationPayload && resolvedExternalRef && !reservationId && authRes.user.isAdmin) {
           try {
             const payloadToSave = {
               ...reservationPayload,
@@ -233,15 +352,19 @@ export async function POST(req: NextRequest) {
           }
         } else if (reservationId) {
           try {
-            await adminAwareUpdateDoc('experience_reservations', reservationId, {
-              paymentGateway: 'MERCADOPAGO',
-              mpPreferenceId: mpData.id,
-              mpCheckoutUrl: mpData.init_point,
-              'financials.mpPreferenceId': mpData.id,
-              'financials.mpCheckoutUrl': mpData.init_point,
-              paymentMethodUsed: 'Mercado Pago Checkout Pro',
-              updatedAt: new Date().toISOString(),
-            });
+            await adminAwareUpdateDoc(
+              'experience_reservations',
+              reservationId,
+              {
+                paymentGateway: 'MERCADOPAGO',
+                mpPreferenceId: mpData.id,
+                mpCheckoutUrl: mpData.init_point,
+                'financials.mpPreferenceId': mpData.id,
+                'financials.mpCheckoutUrl': mpData.init_point,
+                paymentMethodUsed: 'Mercado Pago Checkout Pro',
+                updatedAt: new Date().toISOString(),
+              }
+            );
           } catch (dbErr) {
             console.warn('[MP Preference] No se pudo actualizar reserva en Firestore:', dbErr);
           }
@@ -266,7 +389,8 @@ export async function POST(req: NextRequest) {
           return NextResponse.json(
             {
               success: false,
-              error: 'Mercado Pago rechazó la generación del link de pago. Verificá las credenciales productivas en Vercel.',
+              error:
+                'Mercado Pago rechazó la generación del link de pago. Verificá las credenciales productivas en Vercel.',
               mpStatus: response.status,
             },
             { status: 502 }
@@ -283,7 +407,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Fallback simulado ÚNICAMENTE permitido en desarrollo local (bloqueado en producción)
     const simulatedInitPoint = `${baseOrigin}/checkout/mp-simulated-pay?amount=${numAmount}&tripId=${encodeURIComponent(resolvedExternalRef)}`;
     return NextResponse.json({
       success: true,

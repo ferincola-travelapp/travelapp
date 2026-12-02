@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, query, doc, updateDoc, deleteDoc, addDoc, serverTimestamp, onSnapshot, where } from 'firebase/firestore';
+import { collection, query, doc, updateDoc, deleteDoc, addDoc, getDoc, serverTimestamp, onSnapshot, where, orderBy } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
 import { subscribeToRealFleet } from '../lib/supervisorService';
 
@@ -22,10 +22,19 @@ export default function MessagingScreen({ route, navigation }: any) {
   const [totalDrivers, setTotalDrivers] = useState(route.params?.totalDrivers || 0);
   const [history, setHistory] = useState<AnnouncementItem[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
+  const [supervisorCode, setSupervisorCode] = useState('');
 
-  // Escuchar total de choferes en tiempo real
+  // Escuchar total de choferes en tiempo real y obtener supervisorCode
   useEffect(() => {
     const uid = auth.currentUser?.uid || '';
+    if (uid) {
+      getDoc(doc(db, 'users', uid))
+        .then((snap) => {
+          const code = snap.data()?.supervisorCode || snap.data()?.referralCode || '';
+          if (code) setSupervisorCode(String(code).toUpperCase().trim());
+        })
+        .catch(() => {});
+    }
     const unsub = subscribeToRealFleet(uid, (drivers) => {
       setTotalDrivers(drivers.length);
     });
@@ -44,7 +53,8 @@ export default function MessagingScreen({ route, navigation }: any) {
     try {
       const q = query(
         collection(db, 'fleet_announcements'),
-        where('supervisorId', '==', uid)
+        where('supervisorId', '==', uid),
+        orderBy('createdAt', 'desc')
       );
 
       const unsub = onSnapshot(
@@ -111,10 +121,11 @@ export default function MessagingScreen({ route, navigation }: any) {
         await addDoc(collection(db, 'fleet_announcements'), {
           text: trimmed,
           supervisorId: uid,
+          supervisorCode: supervisorCode || null,
           supervisorEmail: auth.currentUser?.email || '',
           supervisorName: auth.currentUser?.displayName || 'Supervisor',
           createdAt: serverTimestamp(),
-          targetFleet: 'all',
+          targetFleet: supervisorCode || 'all',
         });
 
         Alert.alert(

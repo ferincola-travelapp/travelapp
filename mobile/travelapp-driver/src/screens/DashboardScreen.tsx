@@ -6,19 +6,20 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { doc, setDoc, onSnapshot, collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, Timestamp, orderBy, limit, increment } from 'firebase/firestore';
+import { doc, getDoc, setDoc, onSnapshot, collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, Timestamp, orderBy, limit } from 'firebase/firestore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useNavigation } from '@react-navigation/native';
 import { signOut } from 'firebase/auth';
-import { db, auth } from '../lib/firebase';
+import { db, auth, uploadDriverImageToStorage } from '../lib/firebase';
 import { Colors, API_BASE_URL } from '../lib/constants';
 import { TravelCabLogo } from '../components/BrandLogos';
 import { InteractiveMapView } from '../components/InteractiveMapView';
 import { PanicSosButton } from '../components/PanicSosButton';
-import { registerDriverForPushNotificationsAsync } from '../lib/notificationsService';
+import { registerDriverForPushNotificationsAsync, clearDriverPushToken } from '../lib/notificationsService';
 import { playTripRequestAlertSound, stopTripRequestAlertSound, playSeatbeltSafetyPrompt, playCustomVoiceNotification } from '../lib/audioService';
 
 const { width, height } = Dimensions.get('window');
@@ -43,6 +44,15 @@ export default function DashboardScreen() {
   const [totalCompletedTrips, setTotalCompletedTrips] = useState(0);
   const [activeTrip, setActiveTrip] = useState<any>(null);
   const activeTripRef = useRef<any>(null);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [driverProfile, setDriverProfile] = useState<any>(null);
+  const lastPromptedTripIdRef = useRef<string | null>(null);
+  const isApprovedDriver =
+    isAdminUser ||
+    (Boolean(driverProfile) &&
+      !driverProfile.isSuspended &&
+      (driverProfile.isApproved === true ||
+        ['Activo', 'active', 'approved'].includes(String(driverProfile.status || ''))));
 
   // Inactividad y Validación Biométrica
   const [lastActiveTime, setLastActiveTime] = useState(Date.now());
@@ -50,6 +60,7 @@ export default function DashboardScreen() {
   const [biometricTimeoutMinutes, setBiometricTimeoutMinutes] = useState(5); // default 5 mins
   const [isBiometricScanning, setIsBiometricScanning] = useState(false);
   const [biometricSuccess, setBiometricSuccess] = useState(false);
+  const [savingTaximeter, setSavingTaximeter] = useState(false);
 
   // Taxímetro de viaje libre (Modo Taxi)
   const [taximeterVisible, setTaximeterVisible] = useState(false);
@@ -133,14 +144,21 @@ export default function DashboardScreen() {
     return unsub;
   }, []);
 
+  const taximeterStartMsRef = useRef<number | null>(null);
+
   // Efecto del taxímetro digital activo con GPS Real y tarifas dinámicas de Firestore
   useEffect(() => {
     let timerInterval: any = null;
 
     if (taximeterStep === 'running') {
-      // 1. Contador de tiempo por segundo (tiempo de viaje / espera)
+      if (!taximeterStartMsRef.current) {
+        taximeterStartMsRef.current = Date.now() - taxiSeconds * 1000;
+      }
+      // 1. Contador de tiempo exacto por reloj (resiste segundo plano)
       timerInterval = setInterval(() => {
-        setTaxiSeconds(prev => prev + 1);
+        if (taximeterStartMsRef.current) {
+          setTaxiSeconds(Math.max(0, Math.floor((Date.now() - taximeterStartMsRef.current) / 1000)));
+        }
       }, 1000);
 
       // 2. Rastreo GPS de alta precisión en tiempo real
@@ -152,7 +170,7 @@ export default function DashboardScreen() {
               accuracy: Location.Accuracy.High,
             }).catch(() => null);
 
-            if (currentPos) {
+            if (currentPos && (!currentPos.coords.accuracy || currentPos.coords.accuracy <= 50)) {
               lastTaximeterLocation.current = {
                 latitude: currentPos.coords.latitude,
                 longitude: currentPos.coords.longitude,
@@ -163,9 +181,10 @@ export default function DashboardScreen() {
               {
                 accuracy: Location.Accuracy.High,
                 timeInterval: 2000,
-                distanceInterval: 4, // Actualizar cada 4 metros de desplazamiento real
+                distanceInterval: 4,
               },
               (loc) => {
+                if (typeof loc.coords.accuracy === 'number' && loc.coords.accuracy > 50) return;
                 if (lastTaximeterLocation.current) {
                   const deltaKm = calculateDistanceKm(
                     lastTaximeterLocation.current.latitude,
@@ -174,9 +193,10 @@ export default function DashboardScreen() {
                     loc.coords.longitude
                   );
 
-                  // Filtrar jitter / ruido de GPS (solo si recorrió entre 4 metros y 500 metros por lectura)
-                  if (deltaKm >= 0.004 && deltaKm <= 0.5) {
-                    setTaxiDistance(prev => Number((prev + deltaKm).toFixed(3)));
+                  if (deltaKm >= 0.004) {
+                    if (deltaKm <= 0.5) {
+                      setTaxiDistance(prev => Number((prev + deltaKm).toFixed(3)));
+                    }
                     lastTaximeterLocation.current = {
                       latitude: loc.coords.latitude,
                       longitude: loc.coords.longitude,
@@ -199,6 +219,7 @@ export default function DashboardScreen() {
 
       startTaximeterGps();
     } else {
+      taximeterStartMsRef.current = null;
       if (taximeterWatcher.current) {
         taximeterWatcher.current.remove();
         taximeterWatcher.current = null;
@@ -233,15 +254,15 @@ export default function DashboardScreen() {
     }
   }, [taxiSeconds, taxiDistance, freeTripTariff, taximeterStep]);
 
-  // Timer de inactividad activa en pantalla
+  // Timer de inactividad activa en pantalla (solo online y sin viaje activo)
   useEffect(() => {
     const checkInterval = setInterval(() => {
       const inactiveMs = Date.now() - lastActiveTime;
       const timeoutMs = biometricTimeoutMinutes * 60 * 1000;
-      if (inactiveMs > timeoutMs && !showBiometricModal && isOnline) {
+      if (inactiveMs > timeoutMs && !showBiometricModal && isOnline && !activeTripRef.current) {
         setShowBiometricModal(true);
       }
-    }, 10000); // Chequear cada 10 segundos
+    }, 10000);
     return () => clearInterval(checkInterval);
   }, [lastActiveTime, biometricTimeoutMinutes, showBiometricModal, isOnline]);
 
@@ -249,17 +270,15 @@ export default function DashboardScreen() {
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
       if (appState.current.match(/inactive|background/) && nextAppState === 'active') {
-        // App vuelve al primer plano
         if (lastBackgroundTime) {
           const inactiveMs = Date.now() - lastBackgroundTime;
           const timeoutMs = biometricTimeoutMinutes * 60 * 1000;
-          if (inactiveMs > timeoutMs && !showBiometricModal) {
+          if (inactiveMs > timeoutMs && !showBiometricModal && isOnline && !activeTripRef.current) {
             setShowBiometricModal(true);
           }
         }
-        setLastActiveTime(Date.now()); // Reiniciar tiempo activo al volver
+        setLastActiveTime(Date.now());
       } else if (nextAppState.match(/inactive|background/)) {
-        // App pasa al segundo plano
         setLastBackgroundTime(Date.now());
       }
       appState.current = nextAppState;
@@ -268,7 +287,7 @@ export default function DashboardScreen() {
     return () => {
       subscription.remove();
     };
-  }, [lastBackgroundTime, biometricTimeoutMinutes, showBiometricModal]);
+  }, [lastBackgroundTime, biometricTimeoutMinutes, showBiometricModal, isOnline]);
 
   // Disparar autenticación biométrica real automáticamente cuando se abre el modal
   useEffect(() => {
@@ -305,24 +324,8 @@ export default function DashboardScreen() {
         }
       } else {
         setIsBiometricScanning(false);
-        Alert.alert(
-          'Verificación de Seguridad Requerida',
-          'Tu dispositivo no cuenta con bloqueo biométrico o PIN configurado. Por seguridad debés volver a iniciar sesión.',
-          [
-            {
-              text: 'Reintentar',
-              onPress: () => handleTriggerBiometric(),
-            },
-            {
-              text: 'Cerrar Sesión',
-              style: 'destructive',
-              onPress: () => {
-                setShowBiometricModal(false);
-                signOut(auth).catch(() => {});
-              },
-            },
-          ]
-        );
+        setShowBiometricModal(false);
+        setLastActiveTime(Date.now());
       }
     } catch (e) {
       console.log('Biometric inactivity prompt error:', e);
@@ -491,7 +494,16 @@ export default function DashboardScreen() {
 
   // Escuchar viajes de hoy, solicitudes y modulo de vehículos
   useEffect(() => {
-    if (!user) return;
+    if (!user?.uid) return;
+
+    getDoc(doc(db, 'users', user.uid))
+      .then((snap) => {
+        if (snap.exists()) {
+          const role = String(snap.data()?.role || '').toLowerCase();
+          setIsAdminUser(role === 'admin' || role === 'superadmin');
+        }
+      })
+      .catch(() => {});
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -500,7 +512,8 @@ export default function DashboardScreen() {
     const q = query(
       collection(db, 'trips'),
       where('driverId', '==', user.uid),
-      where('status', '==', 'completed')
+      where('status', '==', 'completed'),
+      limit(50)
     );
 
     const unsub = onSnapshot(q, (snap) => {
@@ -511,18 +524,27 @@ export default function DashboardScreen() {
         const tripDate = trip.createdAt?.toDate ? trip.createdAt.toDate().getTime() : (typeof trip.createdAt === 'number' ? trip.createdAt : 0);
         if (tripDate >= todayTimestamp) {
           count++;
-          earnings += (trip.finalPrice || trip.estimatedPrice || 0);
+          earnings += Number(trip.finalPrice || trip.estimatedPrice || 0);
         }
       });
       setTodayTrips(count);
       setTodayEarnings(earnings);
-      setTotalCompletedTrips(snap.size);
+      setTotalCompletedTrips((prev) => Math.max(prev, snap.size));
     }, (err) => console.log("Completed trips listener:", err));
 
-    // Escuchar perfil real del conductor (rating y vehículo activo de registro)
+    // Escuchar perfil real del conductor (aprobación, suspensión, rating y vehículo activo)
     const unsubDriverDoc = onSnapshot(doc(db, 'drivers', user.uid), (snap) => {
       if (snap.exists()) {
         const dData = snap.data();
+        setDriverProfile(dData);
+        if (dData.isSuspended) {
+          setIsOnline(false);
+          setDoc(
+            doc(db, 'drivers_public', user.uid),
+            { isOnline: false, updatedAt: Timestamp.now() },
+            { merge: true }
+          ).catch(() => {});
+        }
         if (dData.rating !== undefined) setDriverRating(Number(dData.rating) || 5.0);
         if (dData.totalTrips !== undefined && Number(dData.totalTrips) > 0) {
           setTotalCompletedTrips(prev => Math.max(prev, Number(dData.totalTrips)));
@@ -544,16 +566,26 @@ export default function DashboardScreen() {
       }
     });
 
-    // Escuchar si hay un viaje activo asignado a este chofer
+    // Escuchar si hay un viaje activo asignado a este chofer (sin capturar programados lejanos)
     const qActive = query(
       collection(db, 'trips'),
       where('driverId', '==', user.uid),
       where('status', 'in', ['accepted', 'on_way', 'arrived', 'in_progress'])
     );
     const unsubActive = onSnapshot(qActive, (snap) => {
-      if (!snap.empty) {
-        const d = snap.docs[0];
-        const activeObj = { id: d.id, ...d.data() };
+      const liveDoc = snap.docs.find((d) => {
+        const data = d.data();
+        if (data.isScheduled && data.scheduledTimestamp) {
+          const schedMs =
+            typeof data.scheduledTimestamp === 'number'
+              ? data.scheduledTimestamp
+              : data.scheduledTimestamp?.toMillis?.() ?? 0;
+          if (schedMs > Date.now() + 60 * 60 * 1000) return false;
+        }
+        return true;
+      });
+      if (liveDoc) {
+        const activeObj = { id: liveDoc.id, ...liveDoc.data() };
         activeTripRef.current = activeObj;
         setActiveTrip(activeObj);
       } else {
@@ -562,27 +594,7 @@ export default function DashboardScreen() {
       }
     }, (err) => console.log('Active trip listener err:', err));
 
-    // Escuchar si hay viajes pendientes (en búsqueda real) no rechazados por este chofer
-    const qPending = query(collection(db, 'trips'), where('status', '==', 'searching'));
-    const unsubPending = onSnapshot(qPending, (snap) => {
-      try {
-        if (isOnline && !snap.empty && user?.uid && !activeTripRef.current) {
-          const validDoc = snap.docs.find(docSnap => {
-            const data = docSnap.data();
-            const rejectedList = data.rejectedBy || [];
-            return !rejectedList.includes(user.uid);
-          });
-          if (validDoc) {
-            const trip = { id: validDoc.id, ...validDoc.data() };
-            navigation.navigate('TripRequest', { trip });
-          }
-        }
-      } catch (err) {
-        console.warn("Error checking pending trips:", err);
-      }
-    }, (err) => console.warn("Pending trips error:", err));
-
-    // Escuchar vehículos reales en Firestore (sin inventar vehículos mock)
+    // Escuchar vehículos reales en Firestore
     const unsubVehicles = onSnapshot(collection(db, 'drivers', user.uid, 'vehicles'), async (snap) => {
       try {
         if (!snap.empty) {
@@ -594,19 +606,28 @@ export default function DashboardScreen() {
       }
     }, (err) => console.warn("Vehicles listener error:", err));
 
-    // Escuchar notificaciones y alertas de voz entrantes desde el Dashboard Web
+    // Escuchar notificaciones compatibles con Firestore Rules (target in ['all', 'drivers'])
     const lastNotifProcessed = { current: 0 };
-    const qNotifications = query(collection(db, 'notifications'), orderBy('timestamp', 'desc'), limit(1));
+    const qNotifications = query(
+      collection(db, 'notifications'),
+      where('target', 'in', ['all', 'drivers']),
+      limit(10)
+    );
     const unsubNotifications = onSnapshot(qNotifications, (snap) => {
       if (!snap.empty) {
-        const notif = snap.docs[0].data();
-        const notifTime = notif.timestamp || 0;
-        // Solo reproducir si es nueva (no escuchada previamente en esta sesión) y de los últimos 30 segundos
+        const sortedDocs = [...snap.docs].sort((a, b) => {
+          const da = a.data();
+          const dbData = b.data();
+          const ta = da.createdAt?.toMillis?.() ?? (typeof da.timestamp === 'number' ? da.timestamp : 0);
+          const tb = dbData.createdAt?.toMillis?.() ?? (typeof dbData.timestamp === 'number' ? dbData.timestamp : 0);
+          return tb - ta;
+        });
+        const notif = sortedDocs[0].data();
+        const notifTime = notif.createdAt?.toMillis?.() ?? (typeof notif.timestamp === 'number' ? notif.timestamp : 0);
         if (notifTime > lastNotifProcessed.current && (Date.now() - notifTime < 30000)) {
           lastNotifProcessed.current = notifTime;
           const targetsMe =
-            notif.audience === 'all' ||
-            notif.audience === 'drivers' ||
+            !notif.targetUserId ||
             notif.targetUserId === user.uid ||
             (Array.isArray(notif.specificIds) && notif.specificIds.includes(user.uid));
           if (targetsMe) {
@@ -625,17 +646,62 @@ export default function DashboardScreen() {
           }
         }
       }
-    });
+    }, (err) => console.warn("Notifications listener:", err));
 
     return () => {
       unsub();
       unsubDriverDoc();
       unsubActive();
-      unsubPending();
       unsubVehicles();
       unsubNotifications();
     };
-  }, [isOnline, user?.uid]);
+  }, [user?.uid]);
+
+  // Escuchar solicitudes nuevas solo cuando está en línea, aprobado y sin viaje activo
+  useEffect(() => {
+    if (!isOnline || !isApprovedDriver || !user?.uid) return;
+    const qPending = query(collection(db, 'trips'), where('status', '==', 'searching'), limit(20));
+    const unsubPending = onSnapshot(qPending, (snap) => {
+      try {
+        if (!snap.empty && !activeTripRef.current) {
+          const now = Date.now();
+          const validDoc = snap.docs.find((docSnap) => {
+            const data = docSnap.data();
+            if (data.isScheduled) return false;
+            const rejectedList = Array.isArray(data.rejectedBy) ? data.rejectedBy : [];
+            if (rejectedList.includes(user.uid)) return false;
+
+            const createdMs =
+              data.createdAt?.toMillis?.() ??
+              (typeof data.createdAt === 'number' ? data.createdAt : 0);
+            if (createdMs > 0 && now - createdMs > 15 * 60 * 1000) return false;
+
+            const originLat = data.originLat ?? data.originCoords?.latitude ?? data.originCoords?.lat;
+            const originLng = data.originLng ?? data.originCoords?.longitude ?? data.originCoords?.lng;
+            if (currentLocation?.latitude && originLat && originLng) {
+              const dist = calculateDistanceKm(
+                currentLocation.latitude,
+                currentLocation.longitude,
+                Number(originLat),
+                Number(originLng)
+              );
+              if (dist > 25) return false;
+            }
+            return true;
+          });
+          if (validDoc && lastPromptedTripIdRef.current !== validDoc.id) {
+            lastPromptedTripIdRef.current = validDoc.id;
+            const trip = { id: validDoc.id, ...validDoc.data() };
+            navigation.navigate('TripRequest', { trip });
+          }
+        }
+      } catch (err) {
+        console.warn("Error checking pending trips:", err);
+      }
+    }, (err) => console.warn("Pending trips error:", err));
+
+    return () => unsubPending();
+  }, [isOnline, isApprovedDriver, user?.uid, currentLocation?.latitude, currentLocation?.longitude]);
 
   // Registrar Push Token del conductor y escuchar config dinámica de SOS
   useEffect(() => {
@@ -655,7 +721,7 @@ export default function DashboardScreen() {
     return () => unsubExp();
   }, [user?.uid]);
 
-  // Enviar ubicación periódicamente cuando está online con protección total contra crashes
+  // Enviar ubicación periódicamente cuando está online y sincronizar radar público permitido
   useEffect(() => {
     if (isOnline && user?.uid) {
       try {
@@ -671,14 +737,30 @@ export default function DashboardScreen() {
           if (loc && loc.coords && typeof loc.coords.latitude === 'number' && !isNaN(loc.coords.latitude)) {
             const coords = { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
             setCurrentLocation({ latitude: coords.latitude, longitude: coords.longitude, latitudeDelta: 0.015, longitudeDelta: 0.015 });
-            
+
             if (user?.uid) {
               await setDoc(doc(db, 'drivers', user.uid), {
                 isOnline: true,
                 location: coords,
                 updatedAt: Timestamp.now(),
-                name: user.displayName || 'Conductor',
               }, { merge: true }).catch(() => {});
+
+              if (isApprovedDriver) {
+                const activeVeh = vehicles.find((v) => v.active) || vehicles[0];
+                const resolvedName = driverProfile?.name || user.displayName || undefined;
+                const publicPayload: Record<string, any> = {
+                  isOnline: true,
+                  location: coords,
+                  updatedAt: Timestamp.now(),
+                };
+                if (resolvedName) publicPayload.name = resolvedName;
+                if (activeVeh?.category) publicPayload.category = activeVeh.category;
+                if (activeVeh?.brand) publicPayload.vehicleBrand = activeVeh.brand;
+                if (activeVeh?.plate) publicPayload.vehiclePlate = activeVeh.plate;
+                if (activeVeh?.color) publicPayload.vehicleColor = activeVeh.color;
+                if (typeof driverProfile?.rating === 'number') publicPayload.rating = driverProfile.rating;
+                setDoc(doc(db, 'drivers_public', user.uid), publicPayload, { merge: true }).catch(() => {});
+              }
             }
           }
         } catch (e) {
@@ -695,6 +777,7 @@ export default function DashboardScreen() {
       if (locationInterval.current) clearInterval(locationInterval.current);
       if (user?.uid) {
         setDoc(doc(db, 'drivers', user.uid), { isOnline: false, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {});
+        setDoc(doc(db, 'drivers_public', user.uid), { isOnline: false, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {});
       }
     }
     return () => {
@@ -703,18 +786,27 @@ export default function DashboardScreen() {
       } catch {}
       if (locationInterval.current) clearInterval(locationInterval.current);
     };
-  }, [isOnline, user?.uid]);
+  }, [isOnline, isApprovedDriver, user?.uid, vehicles, driverProfile?.name, driverProfile?.rating]);
 
   const toggleOnline = async () => {
     if (!user) return;
     if (!isOnline) {
+      if (!isApprovedDriver) {
+        Alert.alert(
+          driverProfile?.isSuspended ? 'Cuenta Suspendida' : 'Cuenta Pendiente de Aprobación',
+          driverProfile?.isSuspended
+            ? 'Tu cuenta de conductor está suspendida temporalmente. Comunicate con tu supervisor o soporte.'
+            : 'Tu legajo está en revisión administrativa. Apenas sea aprobado vas a poder conectarte para recibir viajes.'
+        );
+        return;
+      }
       try {
-        const { status } = await Location.requestForegroundPermissionsAsync().catch(() => ({ status: 'granted' }));
+        const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') {
           return Alert.alert('Permisos Requeridos 📍', 'Necesitamos acceso a tu ubicación para conectarte a la flota.');
         }
 
-        const hasServices = await Location.hasServicesEnabledAsync().catch(() => true);
+        const hasServices = await Location.hasServicesEnabledAsync().catch(() => false);
         if (!hasServices) {
           return Alert.alert('GPS Desactivado 📡', 'Por favor activá la Ubicación / GPS de tu teléfono para ponerte en línea.');
         }
@@ -722,11 +814,24 @@ export default function DashboardScreen() {
         setIsOnline(true);
       } catch (err) {
         console.warn("Error toggling online:", err);
-        setIsOnline(true);
+        Alert.alert('Error de ubicación', 'No se pudo verificar el GPS. Intentá nuevamente.');
       }
     } else {
       setIsOnline(false);
     }
+  };
+
+  const handleSafeSignOut = async () => {
+    setMenuVisible(false);
+    setIsOnline(false);
+    const uid = auth.currentUser?.uid;
+    if (uid) {
+      await setDoc(doc(db, 'drivers', uid), { isOnline: false, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {});
+      await setDoc(doc(db, 'drivers_public', uid), { isOnline: false, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {});
+      await clearDriverPushToken(uid).catch(() => {});
+    }
+    await AsyncStorage.removeItem('travelapp_driver_saved_credentials').catch(() => {});
+    await signOut(auth).catch(() => {});
   };
 
   if (!user) {
@@ -743,9 +848,9 @@ export default function DashboardScreen() {
     if (type === 'emergency') {
       Linking.openURL('tel:911');
     } else if (type === 'whatsapp') {
-      Linking.openURL('https://wa.me/5491100000000?text=Hola,%20necesito%20soporte%20como%20conductor%20en%20TravelApp.');
+      Linking.openURL('mailto:soporte@travelapp.ar?subject=Soporte%20Conductor%20TravelCab').catch(() => {});
     } else if (type === 'travis') {
-      Linking.openURL('https://travelapp.ar/support');
+      Linking.openURL('https://travelapp.ar').catch(() => {});
     }
   };
 
@@ -760,14 +865,12 @@ export default function DashboardScreen() {
       const targetVehicle = vehicles.find(v => v.id === vehicleId);
       if (!targetVehicle) return;
 
-      // Actualizar todos los vehículos en Firestore
       for (const v of vehicles) {
         await updateDoc(doc(db, 'drivers', user.uid, 'vehicles', v.id), {
           active: v.id === vehicleId
         }).catch(() => {});
       }
 
-      // Actualizar el vehículo activo en el perfil principal del conductor
       await setDoc(doc(db, 'drivers', user.uid), {
         activeVehicle: {
           id: targetVehicle.id,
@@ -781,8 +884,18 @@ export default function DashboardScreen() {
         ...(targetVehicle.photoUrl ? { vehiclePhotoUrl: targetVehicle.photoUrl } : {})
       }, { merge: true });
 
+      if (isApprovedDriver) {
+        setDoc(doc(db, 'drivers_public', user.uid), {
+          category: targetVehicle.category || 'Standard',
+          vehicleBrand: targetVehicle.brand || '',
+          vehiclePlate: targetVehicle.plate || '',
+          vehicleColor: targetVehicle.color || '',
+          updatedAt: Timestamp.now(),
+        }, { merge: true }).catch(() => {});
+      }
+
       Alert.alert('Vehículo activado', `Ahora estás manejando el ${targetVehicle.brand}.`);
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'No se pudo activar el vehículo. Intentá de nuevo.');
     }
   };
@@ -798,12 +911,20 @@ export default function DashboardScreen() {
     setSavingVehicle(true);
     try {
       const isFirst = vehicles.length === 0;
+      let uploadedPhotoUrl = '';
+      if (newVehiclePhoto) {
+        uploadedPhotoUrl = await uploadDriverImageToStorage(
+          newVehiclePhoto,
+          `drivers/${user.uid}/vehicle_${Date.now()}.jpg`
+        );
+      }
+
       const vehicleData: any = {
         brand: newBrand.trim(),
         plate: newPlate.trim().toUpperCase(),
         color: newColor.trim(),
         category: newCategory,
-        photoUrl: newVehiclePhoto || '',
+        photoUrl: uploadedPhotoUrl,
         active: isFirst,
         createdAt: Timestamp.now()
       };
@@ -813,8 +934,17 @@ export default function DashboardScreen() {
       if (isFirst) {
         await setDoc(doc(db, 'drivers', user.uid), {
           activeVehicle: { id: docRef.id, ...vehicleData },
-          ...(newVehiclePhoto ? { vehiclePhotoUrl: newVehiclePhoto } : {})
+          ...(uploadedPhotoUrl ? { vehiclePhotoUrl: uploadedPhotoUrl } : {})
         }, { merge: true });
+        if (isApprovedDriver) {
+          setDoc(doc(db, 'drivers_public', user.uid), {
+            category: vehicleData.category,
+            vehicleBrand: vehicleData.brand,
+            vehiclePlate: vehicleData.plate,
+            vehicleColor: vehicleData.color,
+            updatedAt: Timestamp.now(),
+          }, { merge: true }).catch(() => {});
+        }
       }
 
       // Limpiar Formulario
@@ -992,8 +1122,10 @@ export default function DashboardScreen() {
           </View>
         </View>
 
-        {/* Botón Viaje Libre / Taxímetro SUTRAPA (Habilitado exclusivamente para taxis y administradores) */}
-        {(vehicles.some(v => v.category?.toLowerCase().includes('taxi')) || (user?.email && (user.email.toLowerCase().includes('admin') || user.email.toLowerCase().includes('fer') || user.email.toLowerCase().includes('carlos') || user.email.toLowerCase().includes('edgar')))) && (
+        {/* Botón Viaje Libre / Taxímetro SUTRAPPA (Habilitado exclusivamente para taxis y administradores) */}
+        {(isAdminUser ||
+          vehicles.some(v => v.category?.toLowerCase().includes('taxi')) ||
+          (Array.isArray(driverProfile?.allowedServiceModes) && driverProfile.allowedServiceModes.includes('taxi'))) && (
           <TouchableOpacity 
             style={[styles.taximeterBtn, { height: 56, justifyContent: 'center' }]} 
             onPress={() => {
@@ -1286,9 +1418,13 @@ export default function DashboardScreen() {
                         onPress={async () => {
                           setSendingReceipt(true);
                           try {
-                            await fetch(`${API_BASE_URL}/api/receipt/send`, {
+                            const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+                            const res = await fetch(`${API_BASE_URL}/api/receipt/send`, {
                               method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
+                              headers: {
+                                'Content-Type': 'application/json',
+                                ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+                              },
                               body: JSON.stringify({
                                 passengerName: freeTripPassengerName || 'Pasajero',
                                 passengerEmail: freeTripPassengerEmail,
@@ -1296,21 +1432,27 @@ export default function DashboardScreen() {
                                 driverName: user?.displayName || 'Conductor TravelCab',
                                 origin: 'Viaje Libre SUTRAPPA',
                                 destination: 'Destino Final',
+                                amount: taxiFare,
                                 totalFare: taxiFare,
                                 distanceKm: Number(taxiDistance.toFixed(2)),
                                 durationMinutes: Math.round(taxiSeconds / 60),
                                 paymentMethod: 'Efectivo',
-                                appDownloadUrl: 'https://travelapp.ar/descargas/usuario',
-                                breakdown: { 
-                                  baseFare: freeTripTariff.baseFare, 
-                                  distanceCost: Math.round(taxiDistance * freeTripTariff.pricePerKm), 
-                                  timeCost: Math.round((taxiSeconds / 60) * freeTripTariff.travelMinutePrice) 
-                                }
-                              })
+                                appDownloadUrl: 'https://travelapp.ar/descargas',
+                                breakdown: {
+                                  baseFare: freeTripTariff.baseFare,
+                                  distanceCost: Math.round(taxiDistance * freeTripTariff.pricePerKm),
+                                  timeCost: Math.round((taxiSeconds / 60) * freeTripTariff.travelMinutePrice),
+                                },
+                              }),
                             });
-                            Alert.alert('Recibo Enviado 📧', `Enviamos el comprobante digital con enlace de descarga a ${freeTripPassengerEmail}`);
+                            if (!res.ok) {
+                              Alert.alert('Aviso', 'No se pudo enviar el recibo por email en este momento.');
+                            } else {
+                              Alert.alert('Recibo Enviado 📧', `Enviamos el comprobante digital con enlace de descarga a ${freeTripPassengerEmail}`);
+                            }
                           } catch (e) {
                             console.warn('Error sending receipt:', e);
+                            Alert.alert('Error', 'No se pudo conectar para enviar el recibo.');
                           } finally {
                             setSendingReceipt(false);
                           }
@@ -1327,9 +1469,13 @@ export default function DashboardScreen() {
                       </TouchableOpacity>
                     ) : null}
 
-                    <TouchableOpacity 
-                      style={styles.btnCollectAndFinish}
+                    <TouchableOpacity
+                      style={[styles.btnCollectAndFinish, savingTaximeter && { opacity: 0.65 }]}
+                      disabled={savingTaximeter}
                       onPress={async () => {
+                        if (savingTaximeter) return;
+                        setSavingTaximeter(true);
+                        let savedRemotely = false;
                         try {
                           const activeVeh = vehicles.find(v => v.active) || vehicles[0];
                           const vehDesc = activeVeh ? `${activeVeh.brand} (${activeVeh.plate})` : '';
@@ -1364,37 +1510,25 @@ export default function DashboardScreen() {
                             paymentStatus: 'paid',
                             createdAt: Timestamp.now(),
                             completedAt: Timestamp.now(),
-                            breakdown: { 
-                              baseFare: freeTripTariff.baseFare, 
-                              distanceCost: Math.round(taxiDistance * freeTripTariff.pricePerKm), 
-                              timeCost: Math.round((taxiSeconds / 60) * freeTripTariff.travelMinutePrice) 
-                            }
+                            breakdown: {
+                              baseFare: freeTripTariff.baseFare,
+                              distanceCost: Math.round(taxiDistance * freeTripTariff.pricePerKm),
+                              timeCost: Math.round((taxiSeconds / 60) * freeTripTariff.travelMinutePrice),
+                            },
                           };
 
-                          const createdTrip = await addDoc(collection(db, 'trips'), tripRecord);
-                          if (user?.uid) {
-                            const commissionFee = Math.round(taxiFare * 0.15);
-                            await addDoc(collection(db, 'drivers', user.uid, 'transactions'), {
-                              tripId: createdTrip.id,
-                              amount: taxiFare,
-                              commissionFee,
-                              netAmount: taxiFare - commissionFee,
-                              type: 'trip_cash',
-                              paymentMethod: 'Efectivo',
-                              description: 'Viaje Libre (Taxímetro Digital)',
-                              createdAt: Timestamp.now(),
-                            });
-                            await updateDoc(doc(db, 'drivers', user.uid), {
-                              totalTrips: increment(1),
-                              currentCommissionBalance: increment(-commissionFee),
-                            });
-                          }
+                          await addDoc(collection(db, 'trips'), tripRecord);
+                          savedRemotely = true;
                         } catch (err) {
                           console.warn('Error guardando viaje de taxímetro en Firestore:', err);
+                        } finally {
+                          setSavingTaximeter(false);
                         }
 
-                        setTodayEarnings(prev => prev + taxiFare);
-                        setTodayTrips(prev => prev + 1);
+                        if (!savedRemotely) {
+                          setTodayEarnings(prev => prev + taxiFare);
+                          setTodayTrips(prev => prev + 1);
+                        }
                         setTaximeterVisible(false);
                         setTaximeterStep('idle');
                         setFreeTripPassengerEmail('');
@@ -1685,11 +1819,11 @@ export default function DashboardScreen() {
             </View>
             
             <Text style={styles.infoText}>
-              **TravelCab Conductor** es la plataforma de movilidad urbana del ecosistema **TravelApp**.
+              TravelCab Conductor es la plataforma de movilidad urbana del ecosistema TravelApp.
             </Text>
 
             <View style={styles.infoSpecs}>
-              <Text style={styles.infoSpecItem}>• Versión del sistema: 1.1</Text>
+              <Text style={styles.infoSpecItem}>• Versión del sistema: 1.0.0</Text>
               <Text style={styles.infoSpecItem}>• Motor de Mapas: Google Maps API</Text>
               <Text style={styles.infoSpecItem}>• Ecosistema: TravelApp Rewards & Experiences</Text>
             </View>

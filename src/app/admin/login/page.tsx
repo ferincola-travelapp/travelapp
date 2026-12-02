@@ -2,9 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Plane, Lock, Mail, AlertCircle, Fingerprint } from "lucide-react";
+import { Eye, EyeOff, Plane, Lock, Mail, AlertCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { isBiometricsAvailable, registerBiometric, verifyBiometric, getSavedBiometricEmail } from "@/lib/biometrics";
 import { sendPasswordResetEmail } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 
@@ -19,17 +18,13 @@ export default function AdminLoginPage() {
   const [success, setSuccess] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
-  const [biometricsAvailable, setBiometricsAvailable] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const savedEmail = getSavedBiometricEmail() || localStorage.getItem("travelapp_last_email");
+      const savedEmail = localStorage.getItem("travelapp_last_email");
       if (savedEmail) {
         setEmail(savedEmail);
       }
-      isBiometricsAvailable().then((supported) => {
-        setBiometricsAvailable(supported);
-      });
     }
   }, []);
 
@@ -65,9 +60,6 @@ export default function AdminLoginPage() {
       await login(trimmedEmail, password);
       if (typeof window !== "undefined") {
         localStorage.setItem("travelapp_last_email", trimmedEmail);
-        if (window.PublicKeyCredential) {
-          registerBiometric(trimmedEmail).catch(() => {});
-        }
       }
       router.replace("/");
     } catch (err: unknown) {
@@ -91,39 +83,6 @@ export default function AdminLoginPage() {
         default:
           setError("Ocurrió un error al iniciar sesión. Intentá nuevamente.");
       }
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleBiometricLogin = async () => {
-    setError(null);
-    setSuccess(null);
-    setIsSubmitting(true);
-
-    try {
-      const result = await verifyBiometric();
-      if (result.success && result.email) {
-        document.cookie = "ta_session=1; path=/; max-age=31536000; SameSite=Lax";
-        setSuccess("¡Identidad biométrica confirmada! Ingresando...");
-        setTimeout(() => {
-          router.replace("/");
-        }, 300);
-      } else {
-        if (email.trim()) {
-          const registered = await registerBiometric(email.trim());
-          if (registered) {
-            setSuccess("¡Huella / Face ID registrado con éxito para este dispositivo!");
-          } else {
-            setError("No se pudo validar la biometría. Por favor ingresá tu contraseña.");
-          }
-        } else {
-          setError("Ingresá tu correo electrónico para registrar o validar tu huella / Face ID.");
-        }
-      }
-    } catch (err) {
-      console.error("Biometrics error:", err);
-      setError("Error al procesar la biometría en este dispositivo.");
     } finally {
       setIsSubmitting(false);
     }
@@ -271,18 +230,6 @@ export default function AdminLoginPage() {
           >
             {isSubmitting ? "Ingresando..." : "Iniciar Sesión"}
           </button>
-
-          {biometricsAvailable && (
-            <button
-              type="button"
-              onClick={handleBiometricLogin}
-              disabled={isSubmitting}
-              className="w-full py-2.5 rounded-lg border border-[#0a2a5b]/20 hover:border-[#0a2a5b]/40 text-[#0a2a5b] font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
-            >
-              <Fingerprint className="w-4 h-4" />
-              <span>Ingresar con biometría</span>
-            </button>
-          )}
         </form>
       </main>
 

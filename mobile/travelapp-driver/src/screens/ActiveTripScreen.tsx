@@ -2,11 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Switch, Modal, TextInput, Linking, ScrollView, KeyboardAvoidingView, Platform, Image } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { doc, onSnapshot, updateDoc, Timestamp, collection, query, orderBy, addDoc, deleteDoc, increment } from 'firebase/firestore';
+import { doc, onSnapshot, updateDoc, setDoc, Timestamp, collection, query, orderBy, addDoc } from 'firebase/firestore';
 import * as Location from 'expo-location';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { db, auth } from '../lib/firebase';
-import { Colors, GOOGLE_MAPS_KEY } from '../lib/constants';
+import { API_BASE_URL, Colors, GOOGLE_MAPS_KEY } from '../lib/constants';
 import { InteractiveMapView } from '../components/InteractiveMapView';
 import { playSeatbeltSafetyPrompt, playCustomVoiceNotification } from '../lib/audioService';
 import { decodePolyline, distanceToPolylineKm, estimateEtaMinutes, haversineDistanceKm } from '../lib/geoUtils';
@@ -72,13 +72,36 @@ export default function ActiveTripScreen() {
 
   // Chat en Vivo con el Pasajero (habilitado tras aceptar el viaje)
   const [showChatModal, setShowChatModal] = useState(false);
+  const showChatModalRef = useRef(false);
+  const lastReadCountRef = useRef(0);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState('');
-  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [liveRouteCoords, setLiveRouteCoords] = useState<any[] | null>(null);
   const [trafficAlertBanner, setTrafficAlertBanner] = useState<string | null>(null);
   const [hasSpokenTrafficAlert, setHasSpokenTrafficAlert] = useState(false);
+  const lastDirectionsFetchRef = useRef<{ at: number; lat: number; lng: number; status: string } | null>(null);
+  const [waitSeconds, setWaitSeconds] = useState(0);
+
+  useEffect(() => {
+    showChatModalRef.current = showChatModal;
+  }, [showChatModal]);
+
+  useEffect(() => {
+    if (trip?.status !== 'arrived' || !trip?.arrivedAt) {
+      setWaitSeconds(0);
+      return;
+    }
+    const arrivedMs =
+      trip.arrivedAt?.toMillis?.() ??
+      (trip.arrivedAt?.seconds ? trip.arrivedAt.seconds * 1000 : Date.now());
+    const updateWait = () => {
+      setWaitSeconds(Math.max(0, Math.floor((Date.now() - arrivedMs) / 1000)));
+    };
+    updateWait();
+    const t = setInterval(updateWait, 1000);
+    return () => clearInterval(t);
+  }, [trip?.status, trip?.arrivedAt]);
 
   useEffect(() => {
     const unsubDriverExp = onSnapshot(doc(db, 'system_config', 'driver_experience'), (snap) => {
@@ -128,6 +151,11 @@ export default function ActiveTripScreen() {
         updateDoc(doc(db, 'trips', tripId), { status: 'on_way', updatedAt: Timestamp.now() }).catch(() => {});
       }
       if (data.status === 'cancelled' && data.cancelledBy !== 'driver') {
+        const uid = auth.currentUser?.uid;
+        if (uid) {
+          updateDoc(doc(db, 'drivers', uid), { currentTripId: null, updatedAt: Timestamp.now() }).catch(() => {});
+          setDoc(doc(db, 'drivers_public', uid), { currentTripId: null, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {});
+        }
         Alert.alert('Viaje cancelado', 'El pasajero o la central canceló el viaje.', [
           { text: 'Volver al Panel', onPress: () => navigation.navigate('Dashboard') },
         ]);
@@ -139,8 +167,13 @@ export default function ActiveTripScreen() {
     const unsubMsgs = onSnapshot(qMsgs, snap => {
       const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setChatMessages(list);
-      const passengerMsgs = list.filter((m: any) => m.senderRole === 'passenger' && !m.readByDriver);
-      setUnreadCount(passengerMsgs.length);
+      const passengerMsgs = list.filter((m: any) => m.senderRole === 'passenger');
+      if (showChatModalRef.current) {
+        lastReadCountRef.current = passengerMsgs.length;
+        setUnreadCount(0);
+      } else {
+        setUnreadCount(Math.max(0, passengerMsgs.length - lastReadCountRef.current));
+      }
     });
 
     // Tracking GPS frecuente (cada 4s) para alimentar aviso 2 min y desvío en ambas apps
@@ -217,7 +250,7 @@ export default function ActiveTripScreen() {
           const elapsed = (Date.now() - deviationStartedAtRef.current) / 1000;
           if (elapsed >= holdSec) {
             setSafetyWarningBanner(
-              `⚠️ Desvío detectado (${devKm.toFixed(1)} km del recorrido). Se notificó por seguridad.`
+              `⚠️ Desvío detectado (${devKm.toFixed(1)} km del recorrido). Mantené la ruta sugerida.`
             );
             if (!deviationAlertedRef.current) {
               deviationAlertedRef.current = true;
@@ -229,6 +262,20 @@ export default function ActiveTripScreen() {
                 body: `Te apartaste ${devKm.toFixed(1)} km de la ruta recomendada.`,
                 channelId: 'safety_alerts',
               });
+              addDoc(collection(db, 'safety_alerts'), {
+                type: 'route_deviation',
+                status: 'active',
+                tripId,
+                driverId: auth.currentUser?.uid || trip?.driverId || '',
+                driverName: trip?.driverName || auth.currentUser?.displayName || 'Conductor',
+                passengerId: trip?.passengerId || trip?.userId || '',
+                passengerName: trip?.passengerName || trip?.userName || 'Pasajero',
+                supervisorCode: trip?.supervisorCode || '',
+                supervisorId: trip?.supervisorId || '',
+                deviationKm: Number(devKm.toFixed(2)),
+                location: driverLocation,
+                createdAt: Timestamp.now(),
+              }).catch(() => {});
             }
           }
         } else {
@@ -242,7 +289,7 @@ export default function ActiveTripScreen() {
     }
   }, [trip?.status, driverLocation?.latitude, driverLocation?.longitude, driverExpCfg, sharedDeviationCfg]);
 
-  // Cálculo de ruta y alerta de tránsito en tiempo real con Google Directions API
+  // Cálculo de ruta y alerta de tránsito en tiempo real con Google Directions API (throttled 30s / 150m)
   useEffect(() => {
     const fetchTrafficRoute = async () => {
       if (!trip) return;
@@ -252,11 +299,23 @@ export default function ActiveTripScreen() {
           ? trip?.originCoords
           : trip?.destinationCoords;
 
-      const oLat = fromCoords?.latitude ?? fromCoords?.lat;
-      const oLng = fromCoords?.longitude ?? fromCoords?.lng;
-      const dLat = toCoords?.latitude ?? toCoords?.lat;
-      const dLng = toCoords?.longitude ?? toCoords?.lng;
+      const oLat = Number(fromCoords?.latitude ?? fromCoords?.lat);
+      const oLng = Number(fromCoords?.longitude ?? fromCoords?.lng);
+      const dLat = Number(toCoords?.latitude ?? toCoords?.lat);
+      const dLng = Number(toCoords?.longitude ?? toCoords?.lng);
       if (!oLat || !oLng || !dLat || !dLng) return;
+
+      const now = Date.now();
+      const prev = lastDirectionsFetchRef.current;
+      if (
+        prev &&
+        prev.status === trip.status &&
+        now - prev.at < 30000 &&
+        haversineDistanceKm({ latitude: prev.lat, longitude: prev.lng }, { latitude: oLat, longitude: oLng }) < 0.15
+      ) {
+        return;
+      }
+      lastDirectionsFetchRef.current = { at: now, lat: oLat, lng: oLng, status: trip.status };
 
       try {
         const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${oLat},${oLng}&destination=${dLat},${dLng}&departure_time=now&traffic_model=best_guess&language=es&key=${GOOGLE_MAPS_KEY}`;
@@ -296,76 +355,37 @@ export default function ActiveTripScreen() {
       Alert.alert('Chat no disponible', 'El chat solo está habilitado una vez que aceptaste el viaje.');
       return;
     }
+    showChatModalRef.current = true;
     setShowChatModal(true);
+    const passengerMsgs = chatMessages.filter((m: any) => m.senderRole === 'passenger');
+    lastReadCountRef.current = passengerMsgs.length;
     setUnreadCount(0);
-    // Marcar mensajes del pasajero como leídos por el conductor
-    chatMessages.forEach((m: any) => {
-      if (m.senderRole === 'passenger' && !m.readByDriver) {
-        updateDoc(doc(db, 'trips', tripId, 'messages', m.id), { readByDriver: true }).catch(() => {});
-      }
-    });
   };
 
   const handleSendDriverMessage = async (presetText?: string) => {
     const textToSend = (presetText !== undefined ? presetText : chatInput).trim();
-    if (!textToSend || !isChatAllowed) return;
+    if (!textToSend || !isChatAllowed || !auth.currentUser?.uid) return;
     try {
-      if (editingMessageId) {
-        await updateDoc(doc(db, 'trips', tripId, 'messages', editingMessageId), {
-          text: textToSend,
-          edited: true,
-          editedAt: Timestamp.now(),
-        });
-        setEditingMessageId(null);
-        setChatInput('');
-        return;
-      }
       if (presetText === undefined) setChatInput('');
       await addDoc(collection(db, 'trips', tripId, 'messages'), {
         text: textToSend,
-        senderId: auth.currentUser?.uid || 'driver',
-        senderName: trip?.driverName || 'Conductor',
+        senderId: auth.currentUser.uid,
+        senderName: trip?.driverName || auth.currentUser.displayName || 'Conductor',
         senderRole: 'driver',
         readByDriver: true,
         readByPassenger: false,
         createdAt: Timestamp.now(),
       });
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'No se pudo enviar el mensaje.');
     }
-  };
-
-  const handleEditDriverMessage = (msg: any) => {
-    setEditingMessageId(msg.id);
-    setChatInput(msg.text || '');
-  };
-
-  const handleDeleteDriverMessage = (msgId: string) => {
-    Alert.alert('Eliminar mensaje', '¿Querés eliminar este mensaje del chat con el pasajero?', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Eliminar',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteDoc(doc(db, 'trips', tripId, 'messages', msgId));
-            if (editingMessageId === msgId) {
-              setEditingMessageId(null);
-              setChatInput('');
-            }
-          } catch {
-            Alert.alert('Error', 'No se pudo eliminar el mensaje.');
-          }
-        },
-      },
-    ]);
   };
 
   const advanceStep = async () => {
     const currentStep = STEPS.find(s => s.status === trip?.status);
     if (!currentStep) return;
 
-    // Bloqueo previo estilo Uber: si el pago es por Mercado Pago, exigir confirmación antes de iniciar el viaje
+    // Bloqueo previo: si el pago es por Mercado Pago, exigir confirmación antes de iniciar el viaje
     if (
       currentStep.next === 'in_progress' &&
       trip?.paymentMethod === 'Mercado Pago' &&
@@ -373,25 +393,8 @@ export default function ActiveTripScreen() {
     ) {
       Alert.alert(
         'Pago pendiente en Mercado Pago',
-        'El pasajero todavía no confirmó el pago del viaje. Esperá la confirmación automática antes de arrancar para evitar viajes sin fondos, o acordá cambiar a Efectivo.',
-        [
-          { text: 'Esperar pago', style: 'cancel' },
-          {
-            text: 'Cambiar cobro a Efectivo',
-            onPress: async () => {
-              try {
-                await updateDoc(doc(db, 'trips', tripId), {
-                  paymentMethod: 'Efectivo',
-                  paymentStatus: 'pending',
-                  updatedAt: Timestamp.now(),
-                });
-                Alert.alert('Medio de pago actualizado', 'El viaje pasó a cobro en Efectivo. Ya podés iniciar.');
-              } catch {
-                Alert.alert('Error', 'No se pudo cambiar el medio de pago.');
-              }
-            },
-          },
-        ]
+        'El pasajero todavía no confirmó el pago del viaje. Esperá la confirmación automática antes de arrancar o cancelá el viaje si corresponde.',
+        [{ text: 'Entendido', style: 'cancel' }]
       );
       return;
     }
@@ -410,9 +413,24 @@ export default function ActiveTripScreen() {
   const [passengerStars, setPassengerStars] = useState(5);
   const [passengerTags, setPassengerTags] = useState<string[]>([]);
 
+  const getTargetNavigationCoords = () => {
+    const goingToPickup = trip?.status === 'accepted' || trip?.status === 'on_way';
+    const targetCoords = goingToPickup ? trip?.originCoords : trip?.destinationCoords;
+    const lat = Number(
+      goingToPickup
+        ? trip?.originLat ?? targetCoords?.latitude ?? targetCoords?.lat ?? -26.8326
+        : trip?.destinationLat ?? targetCoords?.latitude ?? targetCoords?.lat ?? -26.8326
+    );
+    const lng = Number(
+      goingToPickup
+        ? trip?.originLng ?? targetCoords?.longitude ?? targetCoords?.lng ?? -65.2038
+        : trip?.destinationLng ?? targetCoords?.longitude ?? targetCoords?.lng ?? -65.2038
+    );
+    return { lat, lng };
+  };
+
   const handleOpenWaze = () => {
-    const lat = trip?.destinationLat || trip?.destinationCoords?.latitude || -26.8326;
-    const lng = trip?.destinationLng || trip?.destinationCoords?.longitude || -65.2038;
+    const { lat, lng } = getTargetNavigationCoords();
     const url = `waze://?ll=${lat},${lng}&navigate=yes`;
     Linking.openURL(url).catch(() => {
       Alert.alert('Waze no instalado', 'Abriendo en navegador web...');
@@ -421,15 +439,18 @@ export default function ActiveTripScreen() {
   };
 
   const handleOpenGoogleMaps = () => {
-    const lat = trip?.destinationLat || trip?.destinationCoords?.latitude || -26.8326;
-    const lng = trip?.destinationLng || trip?.destinationCoords?.longitude || -65.2038;
-    const url = `google.navigation:q=${lat},${lng}`;
+    const { lat, lng } = getTargetNavigationCoords();
+    const url =
+      Platform.OS === 'ios'
+        ? `comgooglemaps://?daddr=${lat},${lng}&directionsmode=driving`
+        : `google.navigation:q=${lat},${lng}`;
     Linking.openURL(url).catch(() => {
       Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
     });
   };
 
   const executeStepAdvance = async (nextStatus: string) => {
+    if (loading || (nextStatus === 'completed' && trip?.status === 'completed')) return;
     setLoading(true);
     try {
       const update: any = { status: nextStatus, updatedAt: Timestamp.now() };
@@ -439,48 +460,50 @@ export default function ActiveTripScreen() {
         update.startedAt = Timestamp.now();
       } else if (nextStatus === 'completed') {
         const finalPrice = Number(trip.estimatedPrice || trip.price || 0);
-        update.completedAt = Timestamp.now();
-        update.finalPrice = finalPrice;
-        await updateDoc(doc(db, 'trips', tripId), update);
-
-        // Registrar movimiento contable en Billetera del Conductor y actualizar métricas
         const driverUid = auth.currentUser?.uid || trip?.driverId;
-        if (driverUid) {
-          const isCash = !trip?.paymentMethod || trip?.paymentMethod === 'Efectivo';
-          const commissionPctUsed = Number(trip?.driverCommissionPct ?? 15);
-          const commissionFee = Math.round(finalPrice * (commissionPctUsed / 100));
-          const isMpSplitDirect =
-            trip?.paymentMethod === 'Mercado Pago' &&
-            Boolean(trip?.mpSplitConfirmed || trip?.mpSplitApplied);
+        const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+        let backendOk = false;
+
+        if (idToken) {
           try {
-            await addDoc(collection(db, 'drivers', driverUid, 'transactions'), {
-              tripId,
-              amount: finalPrice,
-              commissionFee,
-              netAmount: finalPrice - commissionFee,
-              type: isCash ? 'trip_cash' : 'trip_digital',
-              paymentMethod: trip?.paymentMethod || 'Efectivo',
-              splitPaidDirectly: isMpSplitDirect,
-              description: `Viaje a ${trip?.destination || 'Destino'}`,
-              createdAt: Timestamp.now(),
+            const res = await fetch(`${API_BASE_URL}/api/trips/complete`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ tripId, finalPrice }),
             });
-            await updateDoc(doc(db, 'drivers', driverUid), {
-              totalTrips: increment(1),
-              // Si se pagó con Mercado Pago Split directo, el conductor ya recibió su neto en MP y la comisión ya fue retenida.
-              ...(isCash
-                ? { currentCommissionBalance: increment(-commissionFee) }
-                : isMpSplitDirect
-                  ? {}
-                  : { currentCommissionBalance: increment(finalPrice - commissionFee) }),
+            backendOk = res.ok;
+          } catch {}
+        }
+
+        if (!backendOk) {
+          try {
+            await updateDoc(doc(db, 'trips', tripId), {
+              status: 'completed',
+              completedAt: Timestamp.now(),
+              finalPrice,
+              updatedAt: Timestamp.now(),
             });
-          } catch (walletErr) {
-            console.warn('Error updating driver wallet/transactions:', walletErr);
-          }
+          } catch {}
+          Alert.alert(
+            'Sincronización pendiente',
+            'El viaje finalizó, pero hubo demora sincronizando tu liquidación con el servidor. Revisá tu billetera en unos minutos.'
+          );
+        }
+
+        if (driverUid) {
+          setDoc(
+            doc(db, 'drivers_public', driverUid),
+            { currentTripId: null, updatedAt: Timestamp.now() },
+            { merge: true }
+          ).catch(() => {});
         }
 
         setShowPinModal(false);
         setInputPin('');
-        setShowPassengerRatingModal(true); // Abrir modal de calificación
+        setShowPassengerRatingModal(true);
         return;
       }
       await updateDoc(doc(db, 'trips', tripId), update);
@@ -514,6 +537,18 @@ export default function ActiveTripScreen() {
                 cancelledAt: Timestamp.now(),
                 updatedAt: Timestamp.now(),
               });
+              const driverUid = auth.currentUser?.uid || trip?.driverId;
+              if (driverUid) {
+                updateDoc(doc(db, 'drivers', driverUid), {
+                  currentTripId: null,
+                  updatedAt: Timestamp.now(),
+                }).catch(() => {});
+                setDoc(
+                  doc(db, 'drivers_public', driverUid),
+                  { currentTripId: null, updatedAt: Timestamp.now() },
+                  { merge: true }
+                ).catch(() => {});
+              }
               navigation.navigate('Dashboard');
             } catch {
               Alert.alert('Error', 'No se pudo cancelar el viaje.');
@@ -559,7 +594,14 @@ export default function ActiveTripScreen() {
       return;
     }
     const expectedPin = String(trip?.securityPin || trip?.pin || '').trim();
-    if (!expectedPin || cleanInput === expectedPin) {
+    if (!expectedPin && trip?.requirePin) {
+      Alert.alert(
+        'Código no disponible',
+        'El PIN del pasajero aún no está disponible. Esperá unos segundos y volvé a intentar.'
+      );
+      return;
+    }
+    if ((expectedPin && cleanInput === expectedPin) || (!expectedPin && !trip?.requirePin)) {
       executeStepAdvance('in_progress');
     } else {
       Alert.alert(
@@ -696,6 +738,15 @@ export default function ActiveTripScreen() {
           </TouchableOpacity>
         </View>
 
+        {trip.status === 'arrived' && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF3C7', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 }}>
+            <Ionicons name="time-outline" size={16} color="#B45309" />
+            <Text style={{ fontSize: 12, fontWeight: '800', color: '#92400E' }}>
+              Espera en punto: {String(Math.floor(waitSeconds / 60)).padStart(2, '0')}:{String(waitSeconds % 60).padStart(2, '0')}
+            </Text>
+          </View>
+        )}
+
         {/* Botones de Navegación GPS Externa (1 Clic) */}
         <View style={styles.gpsRow}>
           <TouchableOpacity style={styles.wazeBtn} onPress={handleOpenWaze}>
@@ -729,7 +780,7 @@ export default function ActiveTripScreen() {
           })}
         </View>
 
-        {/* Switch de PIN de 4 dígitos (una vez activado, bloquea inicio hasta verificar los 4 dígitos) */}
+        {/* Switch de PIN de 4 dígitos (una vez activado por el pasajero/sistema, no se puede desactivar) */}
         {(trip.status === 'arrived' || trip.status === 'on_way' || trip.status === 'accepted') && (
           <View style={styles.pinSwitchContainer}>
             <View style={{ flex: 1, paddingRight: 8 }}>
@@ -742,7 +793,9 @@ export default function ActiveTripScreen() {
             </View>
             <Switch
               value={requirePin}
+              disabled={trip?.requirePin === true}
               onValueChange={(val) => {
+                if (trip?.requirePin === true && !val) return;
                 setRequirePin(val);
                 updateDoc(doc(db, 'trips', tripId), { requirePin: val }).catch(() => {});
               }}
@@ -917,8 +970,8 @@ export default function ActiveTripScreen() {
           </View>
         </Modal>
 
-        {/* Modal de Chat en Vivo (Gestionar, Editar y Eliminar Mensajes) */}
-        <Modal visible={showChatModal} transparent animationType="slide" onRequestClose={() => setShowChatModal(false)}>
+        {/* Modal de Chat en Vivo */}
+        <Modal visible={showChatModal} transparent animationType="slide" onRequestClose={() => { showChatModalRef.current = false; setShowChatModal(false); }}>
           <KeyboardAvoidingView
             style={styles.modalBackdrop}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -931,10 +984,10 @@ export default function ActiveTripScreen() {
                   </View>
                   <View>
                     <Text style={{ fontSize: 16, fontWeight: '800', color: Colors.textPrimary }}>{passengerDisplayName}</Text>
-                    <Text style={{ fontSize: 11, color: Colors.success, fontWeight: '600' }}>● Chat del viaje activo • Podés editar o borrar tus mensajes</Text>
+                    <Text style={{ fontSize: 11, color: Colors.success, fontWeight: '600' }}>● Chat del viaje activo</Text>
                   </View>
                 </View>
-                <TouchableOpacity onPress={() => { setShowChatModal(false); setEditingMessageId(null); setChatInput(''); }}>
+                <TouchableOpacity onPress={() => { showChatModalRef.current = false; setShowChatModal(false); setChatInput(''); }}>
                   <Ionicons name="close-circle" size={28} color={Colors.textMuted} />
                 </TouchableOpacity>
               </View>
@@ -970,48 +1023,22 @@ export default function ActiveTripScreen() {
                         ]}
                       >
                         <Text style={[styles.msgText, isMe && { color: Colors.white }]}>{msg.text}</Text>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
-                          {msg.edited && (
-                            <Text style={{ fontSize: 10, color: isMe ? 'rgba(255,255,255,0.75)' : Colors.textMuted }}>
-                              (editado)
-                            </Text>
-                          )}
-                          {isMe && (
-                            <>
-                              <TouchableOpacity onPress={() => handleEditDriverMessage(msg)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                                <Ionicons name="pencil" size={13} color="rgba(255,255,255,0.9)" />
-                              </TouchableOpacity>
-                              <TouchableOpacity onPress={() => handleDeleteDriverMessage(msg.id)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                                <Ionicons name="trash" size={13} color="rgba(255,255,255,0.9)" />
-                              </TouchableOpacity>
-                            </>
-                          )}
-                        </View>
                       </View>
                     );
                   })
                 )}
               </ScrollView>
 
-              {editingMessageId && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#FEF3C7', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#92400E' }}>✏️ Editando mensaje...</Text>
-                  <TouchableOpacity onPress={() => { setEditingMessageId(null); setChatInput(''); }}>
-                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#B45309' }}>Cancelar</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
                 <TextInput
                   style={styles.chatInputBox}
-                  placeholder={editingMessageId ? 'Editar tu mensaje...' : 'Escribir mensaje al pasajero...'}
+                  placeholder="Escribir mensaje al pasajero..."
                   placeholderTextColor={Colors.textMuted}
                   value={chatInput}
                   onChangeText={setChatInput}
                 />
                 <TouchableOpacity style={styles.chatSendBtn} onPress={() => handleSendDriverMessage()}>
-                  <Ionicons name={editingMessageId ? 'checkmark' : 'send'} size={18} color={Colors.white} />
+                  <Ionicons name="send" size={18} color={Colors.white} />
                 </TouchableOpacity>
               </View>
             </View>

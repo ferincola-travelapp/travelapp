@@ -5,9 +5,10 @@
 // =============================================================================
 
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { serverGetDoc, serverGetDocs, serverAddDoc, serverUpdateDoc } from '@/lib/firestore-server';
 import { Conversation, Message, MessageChannel, ConversationStatus } from '@/types/messaging';
-import { processTravisMessage, detectDetailedBusinessUnit } from '../../travis/chat/route';
+import { processTravisMessage, detectDetailedBusinessUnit } from '@/lib/travis-engine';
 
 // ----- Helpers ----------------------------------------------------------------
 
@@ -91,11 +92,24 @@ async function sendManyChatReply(subscriberId: string, message: string): Promise
 // ----- Main Handler -----------------------------------------------------------
 
 export async function POST(req: NextRequest) {
-  // Verificar el secret del webhook
-  const secret = req.headers.get('x-webhook-secret');
-  const expectedSecret = process.env.WEBHOOK_SECRET;
-  if (expectedSecret && secret !== expectedSecret) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  // Verificar el secret del webhook (fail-closed en producción)
+  const secret = (req.headers.get('x-webhook-secret') || '').trim();
+  const expectedSecret = (
+    process.env.MANYCHAT_INCOMING_WEBHOOK_SECRET ||
+    process.env.WEBHOOK_SECRET ||
+    ''
+  ).trim();
+
+  if (!expectedSecret) {
+    if (process.env.NODE_ENV === 'production') {
+      return NextResponse.json({ error: 'Webhook secret not configured' }, { status: 500 });
+    }
+  } else {
+    const a = Buffer.from(secret, 'utf8');
+    const b = Buffer.from(expectedSecret, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
   }
 
   try {

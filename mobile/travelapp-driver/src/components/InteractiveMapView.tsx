@@ -386,16 +386,30 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
 
         alertMarkers.forEach(function(m) { map.removeLayer(m); });
         alertMarkers = [];
+        function escapeHtml(str) {
+          return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        }
+        function safeColor(c) {
+          return /^#[0-9a-fA-F]{3,8}$/.test(String(c || '')) ? c : '#EF4444';
+        }
         (state.trafficAlerts || []).forEach(function(a) {
           if (a && a.lat && a.lng) {
+            var safeIcon = escapeHtml(a.icon || '⚠️');
+            var safeLabel = escapeHtml(a.label || 'Alerta Vial');
+            var safeReporter = escapeHtml(a.reporterName || 'Flota');
             var alertIcon = L.divIcon({
               className: '',
-              html: '<div class="traffic-alert-pin" style="border-color:' + (a.color || '#EF4444') + ';">' + (a.icon || '⚠️') + '</div>',
+              html: '<div class="traffic-alert-pin" style="border-color:' + safeColor(a.color) + ';">' + safeIcon + '</div>',
               iconSize: [34, 34],
               iconAnchor: [17, 17]
             });
             var am = L.marker([a.lat, a.lng], { icon: alertIcon }).addTo(map);
-            am.bindPopup('<b>' + (a.icon || '⚠️') + ' ' + (a.label || 'Alerta Vial') + '</b><br/><small>Reportado por ' + (a.reporterName || 'Flota') + '</small>');
+            am.bindPopup('<b>' + safeIcon + ' ' + safeLabel + '</b><br/><small>Reportado por ' + safeReporter + '</small>');
             alertMarkers.push(am);
           }
         });
@@ -404,7 +418,7 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
       }
     };
 
-    window.updateMapState(${initialState});
+    window.updateMapState(${initialState.replace(/</g, '\\u003c')});
   </script>
 </body>
 </html>
@@ -413,7 +427,7 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
 
   useEffect(() => {
     if (Platform.OS !== 'web' && webViewRef.current) {
-      const payload = JSON.stringify(buildPayload());
+      const payload = JSON.stringify(buildPayload()).replace(/</g, '\\u003c');
       webViewRef.current.injectJavaScript(
         `if (window.updateMapState) { window.updateMapState(${payload}); } true;`
       );
@@ -444,7 +458,7 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
         startInLoadingState={false}
         scalesPageToFit={true}
         onLoadEnd={() => {
-          const payload = JSON.stringify(buildPayload());
+          const payload = JSON.stringify(buildPayload()).replace(/</g, '\\u003c');
           webViewRef.current?.injectJavaScript(
             `if (window.updateMapState) { window.updateMapState(${payload}); } true;`
           );

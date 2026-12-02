@@ -8,7 +8,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { BroadcastCampaign } from '@/types/messaging';
-import { requireAuth } from '@/lib/api-auth';
+import { requireSupervisorOrAdmin } from '@/lib/api-auth';
 import { adminAwareAddDoc } from '@/lib/firebase-admin';
 import {
   BroadcastInput,
@@ -18,7 +18,7 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
-    const authRes = await requireAuth(req);
+    const authRes = await requireSupervisorOrAdmin(req);
     if (authRes.error) return authRes.error;
 
     const authHeader = req.headers.get('authorization') || req.headers.get('Authorization') || '';

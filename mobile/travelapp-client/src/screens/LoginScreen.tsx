@@ -25,9 +25,9 @@ export default function LoginScreen() {
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [savedUser, setSavedUser] = useState<{ email: string; pass?: string; name?: string } | null>(null);
+  const [savedUser, setSavedUser] = useState<{ email: string; name?: string } | null>(null);
 
-  // Cargar usuario recordado (sin exponer la contraseña en el campo de texto)
+  // Cargar último email recordado (sin guardar contraseñas en texto plano)
   React.useEffect(() => {
     async function loadSavedCredentials() {
       try {
@@ -35,7 +35,7 @@ export default function LoginScreen() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && parsed.email) {
-            setSavedUser(parsed);
+            setSavedUser({ email: parsed.email, name: parsed.name });
             setEmailOrPhone(parsed.email);
           }
         }
@@ -45,122 +45,6 @@ export default function LoginScreen() {
     }
     loadSavedCredentials();
   }, []);
-
-  const handleBiometricQuickLogin = async () => {
-    if (!savedUser || !savedUser.email || !savedUser.pass) {
-      Alert.alert('Acceso Biométrico', 'Iniciá sesión una primera vez con tu contraseña para activar el desbloqueo por huella o Face ID.');
-      return;
-    }
-
-    try {
-      const hasHardware = await LocalAuthentication.hasHardwareAsync();
-      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-
-      if (!hasHardware || !isEnrolled) {
-        Alert.alert(
-          'Biometría no disponible',
-          'Tu dispositivo no tiene huella digital o Face ID configurado. Por favor ingresá tu contraseña manualmente.'
-        );
-        return;
-      }
-
-      const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: `Autenticación Biométrica TravelApp (${savedUser.name || savedUser.email.split('@')[0]})`,
-        cancelLabel: 'Cancelar',
-        disableDeviceFallback: false,
-      });
-
-      if (!result.success) {
-        if (result.error !== 'user_cancel' && result.error !== 'app_cancel') {
-          Alert.alert('Autenticación fallida', 'No se reconoció la huella o rostro. Podés ingresar tu clave manualmente.');
-        }
-        return;
-      }
-    } catch (bioErr) {
-      console.warn('Biometric auth error:', bioErr);
-      Alert.alert('Error Biométrico', 'No se pudo verificar tu identidad biométrica. Ingresá con tu contraseña.');
-      return;
-    }
-
-    handleAuthWithCredentials(savedUser.email, savedUser.pass);
-  };
-
-  const handleGoogleSignIn = () => {
-    if (savedUser?.email && savedUser?.pass) {
-      handleBiometricQuickLogin();
-      return;
-    }
-    Alert.alert(
-      'Ingreso con cuenta Gmail',
-      'Ingresá tu correo @gmail.com y elegí una contraseña para vincular tu cuenta de forma segura.',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Crear / Vincular Cuenta',
-          onPress: () => {
-            setIsForgot(false);
-            setIsLogin(false);
-          },
-        },
-      ]
-    );
-  };
-
-  const handleAuthWithCredentials = async (targetEmail: string, targetPass: string) => {
-    const trimmedEmail = targetEmail.trim().toLowerCase();
-    setLoading(true);
-    try {
-      const userCred = await signInWithEmailAndPassword(auth, trimmedEmail, targetPass);
-
-      if (userCred?.user) {
-        try {
-          await AsyncStorage.setItem(
-            SAVED_USER_KEY,
-            JSON.stringify({
-              email: trimmedEmail,
-              pass: targetPass,
-              name: userCred.user.displayName || 'Pasajero',
-            })
-          );
-        } catch (storageErr) {
-          console.warn('Could not save credentials:', storageErr);
-        }
-
-        const userRef = doc(db, 'users', userCred.user.uid);
-        const snap = await getDoc(userRef);
-
-        if (!snap.exists()) {
-          let welcomeBonus = 0;
-          try {
-            const configSnap = await getDoc(doc(db, 'rewards_config', 'global'));
-            if (configSnap.exists() && typeof configSnap.data().welcomePointsBonus === 'number') {
-              welcomeBonus = Number(configSnap.data().welcomePointsBonus);
-            }
-          } catch (e) {
-            console.warn('Could not read welcome bonus from rewards_config/global:', e);
-          }
-
-          await setDoc(userRef, {
-            customerName: userCred.user.displayName || 'Pasajero TravelCab',
-            email: trimmedEmail,
-            phone: '',
-            customerLevel: 1,
-            customerStatus: 'Cliente',
-            rewardsPoints: welcomeBonus,
-            walletBalance: 0,
-            hasPurchasedOrganizedTrip: false,
-            role: 'passenger',
-            createdAt: Timestamp.now()
-          });
-        }
-      }
-    } catch (err: any) {
-      console.warn('Quick auth error:', err);
-      Alert.alert('Error de Autenticación', 'No se pudo iniciar sesión con las credenciales guardadas.');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleAuth = async () => {
     const inputVal = emailOrPhone.trim();
@@ -193,6 +77,9 @@ export default function LoginScreen() {
 
     let finalEmail = inputVal.toLowerCase();
     if (!finalEmail.includes('@')) {
+      if (!isLogin) {
+        return Alert.alert('Correo inválido', 'Ingresá un correo electrónico válido para crear tu cuenta.');
+      }
       const cleanDigits = inputVal.replace(/\D/g, '');
       finalEmail = `${cleanDigits}@pasajero.travelapp.ar`;
     }
@@ -208,9 +95,10 @@ export default function LoginScreen() {
           setLoading(false);
           return Alert.alert('Campo requerido', 'Ingresá tu nombre completo.');
         }
-        if (!phone.trim() && !inputVal) {
+        const cleanPhone = phone.replace(/\D/g, '');
+        if (cleanPhone.length < 8) {
           setLoading(false);
-          return Alert.alert('Campo requerido', 'Ingresá tu número de teléfono.');
+          return Alert.alert('Teléfono requerido', 'Ingresá un número de teléfono válido (al menos 8 dígitos).');
         }
         userCred = await createUserWithEmailAndPassword(auth, finalEmail, password);
         if (userCred.user) {
@@ -224,39 +112,26 @@ export default function LoginScreen() {
             SAVED_USER_KEY,
             JSON.stringify({
               email: finalEmail,
-              pass: password,
               name: name.trim() || userCred.user.displayName || 'Pasajero',
             })
           );
         } catch (storageErr) {
-          console.warn('Could not save credentials:', storageErr);
+          console.warn('Could not save user email:', storageErr);
         }
 
         const userRef = doc(db, 'users', userCred.user.uid);
         const snap = await getDoc(userRef);
 
         if (!snap.exists()) {
-          let welcomeBonus = 0;
-          try {
-            const configSnap = await getDoc(doc(db, 'rewards_config', 'global'));
-            if (configSnap.exists() && typeof configSnap.data().welcomePointsBonus === 'number') {
-              welcomeBonus = Number(configSnap.data().welcomePointsBonus);
-            }
-          } catch (e) {
-            console.warn('Could not read welcome bonus from rewards_config/global:', e);
-          }
-
           await setDoc(userRef, {
             customerName: name.trim() || userCred.user.displayName || 'Pasajero TravelCab',
             email: finalEmail,
-            phone: phone.trim() || inputVal,
+            phone: phone.trim(),
             customerLevel: 1,
             customerStatus: 'Cliente',
-            rewardsPoints: welcomeBonus,
-            walletBalance: 0,
             hasPurchasedOrganizedTrip: false,
             role: 'passenger',
-            createdAt: Timestamp.now()
+            createdAt: Timestamp.now(),
           });
         }
       }
@@ -387,20 +262,6 @@ export default function LoginScreen() {
                 </TouchableOpacity>
               )}
 
-              {/* Botón Acceso Rápido Biométrico (Huella / Face ID) */}
-              {isLogin && !isForgot && savedUser && savedUser.email ? (
-                <TouchableOpacity
-                  style={[styles.primaryButton, { backgroundColor: '#10B981', marginBottom: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center' }]}
-                  onPress={handleBiometricQuickLogin}
-                  disabled={loading}
-                >
-                  <Ionicons name="finger-print" size={22} color={Colors.white} style={{ marginRight: 8 }} />
-                  <Text style={styles.primaryButtonText}>
-                    Ingresar con Huella / Face ID ({savedUser.email.split('@')[0]})
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-
               {/* Botón Ingresar / Registro */}
               <TouchableOpacity
                 style={styles.primaryButton}
@@ -415,18 +276,6 @@ export default function LoginScreen() {
                   </Text>
                 )}
               </TouchableOpacity>
-
-              {/* Botón Ingresar con Google */}
-              {isLogin && !isForgot && (
-                <TouchableOpacity
-                  style={styles.googleButton}
-                  onPress={handleGoogleSignIn}
-                  disabled={loading}
-                >
-                  <Ionicons name="logo-google" size={20} color="#EA4335" />
-                  <Text style={styles.googleButtonText}>Ingresar con Google</Text>
-                </TouchableOpacity>
-              )}
 
               {/* Alternar Crear Cuenta / Iniciar Sesión */}
               <View style={styles.switchAuthRow}>
@@ -465,9 +314,25 @@ export default function LoginScreen() {
             </View>
           </View>
 
-          {/* Footer de Login Sutil */}
+          {/* Footer de Login Sutil + Legales */}
           <View style={styles.footerSection}>
-            <Text style={styles.copyrightText}>Todos los derechos reservados</Text>
+            <Text style={styles.copyrightText}>
+              Al continuar aceptás nuestros{' '}
+              <Text
+                style={{ textDecorationLine: 'underline', color: Colors.white }}
+                onPress={() => Linking.openURL('https://travelapp.ar/terminos').catch(() => {})}
+              >
+                Términos
+              </Text>
+              {' '}y{' '}
+              <Text
+                style={{ textDecorationLine: 'underline', color: Colors.white }}
+                onPress={() => Linking.openURL('https://travelapp.ar/privacidad').catch(() => {})}
+              >
+                Política de Privacidad
+              </Text>
+            </Text>
+            <Text style={styles.copyrightText}>TravelApp S.A.S. · Todos los derechos reservados</Text>
             <View style={styles.footerLogoRow}>
               <TravelAppLogo size={110} textColor={Colors.white} isAccentColor={true} />
             </View>

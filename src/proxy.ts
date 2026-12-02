@@ -1,49 +1,80 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { findApkBySlug } from "./app/descargas/apkConfig";
+import {
+  SESSION_COOKIE_NAME,
+  STAFF_ROLES,
+  verifySessionCookie,
+} from "./lib/session-cookie";
 
 /**
- * PUBLIC_ROUTES – paths that never require authentication.
- * Everything else in the ecosystem is considered protected.
+ * Rutas públicas exactas (evita fuga de prefijos en /rewards/* o /afiliados/*)
  */
-const PUBLIC_ROUTES = ["/login", "/admin/login", "/registro", "/ingresar", "/mi-perfil", "/mi-reserva", "/landing", "/marketplace", "/canjes", "/rewards", "/afiliados", "/politica-de-cookies", "/privacidad", "/terminos", "/eliminacion-de-datos", "/checkout", "/lunaviajera", "/descargas", "/descargar", "/apk", "/buses", "/pasajes"];
+const EXACT_PUBLIC_ROUTES = new Set([
+  "/rewards",
+  "/afiliados",
+  "/canjes",
+  "/pasajes",
+  "/buses",
+]);
 
 /**
- * SESSION_COOKIE – lightweight presence signal set by AuthContext on login/logout.
- * AuthContext sets/clears this cookie via document.cookie.
+ * Rutas públicas que incluyen sub-rutas
  */
-const SESSION_COOKIE = "ta_session";
+const PREFIX_PUBLIC_ROUTES = [
+  "/login",
+  "/admin/login",
+  "/registro",
+  "/ingresar",
+  "/mi-perfil",
+  "/mi-reserva",
+  "/landing",
+  "/marketplace",
+  "/politica-de-cookies",
+  "/privacidad",
+  "/terminos",
+  "/eliminacion-de-datos",
+  "/checkout",
+  "/lunaviajera",
+  "/descargas",
+  "/descargar",
+  "/apk",
+];
+
+const STATIC_EXT_RE = /\.(?:ico|png|jpg|jpeg|gif|svg|webp|css|js|map|woff2?|ttf|eot|json|xml|txt|mp3|wav)$/i;
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const hostHeader = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
   const hostname = hostHeader.toLowerCase().split(":")[0];
   const cleanPath = pathname.replace(/\/$/, "");
 
-  // Redirigir antiguo telón /landing/preparate a la raíz correspondiente
   if (cleanPath === "/landing/preparate" || cleanPath === "/preparate") {
     return NextResponse.redirect(new URL("/", request.url));
   }
 
-  // ─── 0. DIRECT APK DOWNLOAD SHORTLINKS (WHATSAPP 1-CLICK) ──────────────────
+  // ─── 0. DIRECT APK DOWNLOAD SHORTLINKS (PASARELO Y CONDUCTOR ÚNICAMENTE) ───
   const apkShortMatch = cleanPath.match(/^\/(?:apk|descargar)\/([^/]+)$/i);
   if (apkShortMatch) {
-    const matchedApk = findApkBySlug(apkShortMatch[1]);
+    const slug = apkShortMatch[1].toLowerCase();
+    if (slug === "supervisor" || slug === "flota" || slug === "guardia") {
+      return new NextResponse("Not Found", { status: 404 });
+    }
+    const matchedApk = findApkBySlug(slug);
     if (matchedApk) {
       return NextResponse.redirect(matchedApk.url, 307);
     }
   }
 
   // ─── 1. DOMAIN-SPECIFIC REWRITES (TOP PRIORITY) ────────────────────────────
-
-  // A) afiliados.travelapp.ar ➡️ Landing de Afiliados directamente
-  if (hostname.includes("afiliados")) {
+  if (hostname === "afiliados.travelapp.ar" || hostname.startsWith("afiliados.")) {
     if (cleanPath === "" || cleanPath === "/home") {
       return NextResponse.rewrite(new URL("/landing/afiliados", request.url));
     }
   }
 
-  // B) experience.travelapp.ar ➡️ Landing de Experience & Marketplace Receptivo
-  const isExperienceHost = (hostname.includes("experience") && !hostname.includes("travelapp.ar")) || hostname.startsWith("experience.");
+  const isExperienceHost =
+    hostname === "experience.travelapp.ar" || hostname.startsWith("experience.");
   if (isExperienceHost) {
     if (cleanPath === "" || cleanPath === "/home") {
       return NextResponse.rewrite(new URL("/landing/experience", request.url));
@@ -58,27 +89,24 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  // C) rewards.travelapp.ar ➡️ Landing de Rewards directamente
-  if (hostname.startsWith("rewards.")) {
+  if (hostname === "rewards.travelapp.ar" || hostname.startsWith("rewards.")) {
     if (cleanPath === "" || cleanPath === "/home") {
       return NextResponse.rewrite(new URL("/landing/rewards", request.url));
     }
   }
 
-  // D) travelcab.ar / www.travelcab.ar ➡️ Landing de TravelCab directamente
-  if (hostname.includes("travelcab")) {
+  if (hostname === "travelcab.ar" || hostname === "www.travelcab.ar" || hostname.startsWith("travelcab.")) {
     if (cleanPath === "" || cleanPath === "/home") {
       return NextResponse.rewrite(new URL("/landing/travelcab", request.url));
     }
   }
 
-  // E) lunaviajera.travelapp.ar / lunaviajera.ar ➡️ Landing de Luna Viajera directamente
-  if (hostname.includes("lunaviajera")) {
+  if (hostname === "lunaviajera.travelapp.ar" || hostname === "lunaviajera.ar" || hostname === "www.lunaviajera.ar" || hostname.startsWith("lunaviajera.")) {
     if (cleanPath === "" || cleanPath === "/home") {
       return NextResponse.rewrite(new URL("/landing/lunaviajera", request.url));
     }
     if (cleanPath === "/experiencias" || cleanPath === "/excursiones") {
-      return NextResponse.rewrite(new URL("/landing/lunaviajera#experiencias", request.url));
+      return NextResponse.rewrite(new URL("/landing/lunaviajera", request.url));
     }
     if (cleanPath === "/buses" || cleanPath === "/pasajes") {
       const url = new URL("/buses", request.url);
@@ -88,80 +116,64 @@ export function proxy(request: NextRequest) {
   }
 
   // ─── 2. GLOBAL PUBLIC REWRITES ─────────────────────────────────────────────
-
   if (cleanPath === "/pasajes") {
     return NextResponse.rewrite(new URL("/buses", request.url));
   }
-
-  // La landing pública de Luna Viajera
   if (cleanPath === "/lunaviajera") {
     return NextResponse.rewrite(new URL("/landing/lunaviajera", request.url));
   }
-
-  // El catálogo de canjes de Rewards funciona públicamente en cualquier dominio
   if (cleanPath === "/canjes") {
     return NextResponse.rewrite(new URL("/landing/rewards/canjes", request.url));
   }
-
-  // La landing pública de Rewards
   if (cleanPath === "/rewards") {
     return NextResponse.rewrite(new URL("/landing/rewards", request.url));
   }
-
-  // La landing pública de Afiliados
   if (cleanPath === "/afiliados") {
     return NextResponse.rewrite(new URL("/landing/afiliados", request.url));
   }
 
-  // ─── 3. INSTITUTIONAL ROOT REWRITE ──────────────────────────────────────────
-  if (hostname.includes("travelapp.ar") && !hostname.startsWith("admin.") && !hostname.startsWith("experience.") && !hostname.startsWith("rewards.") && !hostname.startsWith("afiliados.") && !hostname.startsWith("lunaviajera.")) {
-    if (cleanPath === "" || cleanPath === "/home") {
-      // travelapp.ar/ ➡️ landing institucional (ecosistema)
-      return NextResponse.rewrite(new URL("/landing/ecosistema", request.url));
-    }
+  // ─── 3. INSTITUTIONAL ROOT REWRITE ─────────────────────────────────────────
+  if (
+    (hostname === "travelapp.ar" || hostname === "www.travelapp.ar") &&
+    (cleanPath === "" || cleanPath === "/home" || cleanPath === "/experience")
+  ) {
     if (cleanPath === "/experience") {
       return NextResponse.rewrite(new URL("/landing/experience", request.url));
     }
-    if (cleanPath === "/rewards") {
-      return NextResponse.rewrite(new URL("/landing/rewards", request.url));
-    }
-    if (cleanPath === "/afiliados") {
-      return NextResponse.rewrite(new URL("/landing/afiliados", request.url));
-    }
+    return NextResponse.rewrite(new URL("/landing/ecosistema", request.url));
   }
 
-  // ─── 2. ALLOW PUBLIC ROUTES WITHOUT AUTH CHECK ─────────────────────────────
-  const isPublic = PUBLIC_ROUTES.some(
+  // ─── 4. ALLOW PUBLIC ROUTES WITHOUT AUTH CHECK ─────────────────────────────
+  const isExactPublic = EXACT_PUBLIC_ROUTES.has(cleanPath);
+  const isPrefixPublic = PREFIX_PUBLIC_ROUTES.some(
     (route) => pathname === route || pathname.startsWith(`${route}/`)
   );
-  if (isPublic) {
+  if (isExactPublic || isPrefixPublic) {
     return NextResponse.next();
   }
 
-  // ─── 3. ALLOW NEXT.JS INTERNALS AND STATIC FILES ───────────────────────────
+  // ─── 5. ALLOW NEXT.JS INTERNALS, API & STATIC ASSETS ───────────────────────
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api") ||
     pathname.startsWith("/assets") ||
     pathname.startsWith("/public") ||
-    pathname.includes(".")
+    STATIC_EXT_RE.test(pathname)
   ) {
     return NextResponse.next();
   }
 
-  // ─── 4. CHECK SESSION COOKIE ────────────────────────────────────────────────
-  const session = request.cookies.get(SESSION_COOKIE);
-  if (!session || !session.value) {
-    const targetLogin = hostname.startsWith("admin.") ? "/admin/login" : "/login";
-    const loginUrl = new URL(targetLogin, request.url);
-    // Preserve the originally requested URL so we can redirect back after login
+  // ─── 6. VERIFY SIGNED STAFF SESSION COOKIE ─────────────────────────────────
+  const rawSession = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const parsedSession = verifySessionCookie(rawSession);
+  if (!parsedSession || !STAFF_ROLES.has(parsedSession.role)) {
+    const loginUrl = new URL("/admin/login", request.url);
     loginUrl.searchParams.set("redirect", pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  // ─── 5. AUTHENTICATED DOMAIN REWRITES ──────────────────────────────────────
-  // travelapp.ar/admin → dashboard principal (requiere sesión activa)
-  if (hostname.includes("travelapp.ar") && pathname === "/admin") {
+  // ─── 7. AUTHENTICATED DOMAIN REWRITES ──────────────────────────────────────
+  if ((hostname === "travelapp.ar" || hostname === "www.travelapp.ar") && pathname === "/admin") {
     return NextResponse.rewrite(new URL("/", request.url));
   }
 
@@ -169,11 +181,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  /*
-   * Match all routes EXCEPT:
-   *  - _next/static  (static files)
-   *  - _next/image   (image optimization)
-   *  - favicon.ico
-   */
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };

@@ -6,7 +6,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { auth } from '../lib/firebase';
-import { Colors, TRAVIS_WEBHOOK_URL } from '../lib/constants';
+import { Colors, API_BASE_URL } from '../lib/constants';
 
 interface Message {
   id: string;
@@ -40,9 +40,13 @@ export default function ChatScreen() {
     setLoading(true);
 
     try {
-      const res = await fetch(TRAVIS_WEBHOOK_URL, {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      const res = await fetch(`${API_BASE_URL}/api/travis/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           subscriber_id: user?.uid || 'app_user',
           message: text,
@@ -50,8 +54,12 @@ export default function ChatScreen() {
           channel: 'app_client',
         }),
       });
-      const data = await res.json();
-      const reply = data.messages?.[0]?.text || data.reply || 'En este momento no puedo responder. Intentá en unos minutos.';
+      const data = await res.json().catch(() => ({}));
+      const reply =
+        data.reply ||
+        data.message ||
+        data.messages?.[0]?.text ||
+        (res.ok ? 'En este momento no puedo responder. Intentá en unos minutos.' : 'Travis no está disponible en este momento. Intentá más tarde.');
       setMessages(prev => [...prev, {
         id: (Date.now() + 1).toString(),
         role: 'travis', text: reply,
@@ -104,11 +112,11 @@ export default function ChatScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.channelChip, { borderColor: '#BBF7D0', backgroundColor: '#F0FDF4' }]}
-            onPress={() => Linking.openURL('https://wa.me/?text=Hola%20TravelApp%2C%20necesito%20asistencia%20con%20mi%20cuenta.')}
+            style={[styles.channelChip, { borderColor: '#BFDBFE', backgroundColor: '#EFF6FF' }]}
+            onPress={() => Linking.openURL('https://travelapp.ar')}
           >
-            <Ionicons name="logo-whatsapp" size={13} color="#16A34A" />
-            <Text style={[styles.channelChipText, { color: '#16A34A' }]}>WhatsApp</Text>
+            <Ionicons name="globe-outline" size={13} color="#2563EB" />
+            <Text style={[styles.channelChipText, { color: '#2563EB' }]}>Web Oficial</Text>
           </TouchableOpacity>
 
           <TouchableOpacity

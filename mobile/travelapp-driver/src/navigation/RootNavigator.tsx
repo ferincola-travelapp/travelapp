@@ -72,8 +72,17 @@ export default function RootNavigator() {
     );
   }
 
+  const linking = {
+    prefixes: ['travelapp-driver://'],
+    config: {
+      screens: {
+        Wallet: 'mp-linked',
+      },
+    },
+  };
+
   return (
-    <NavigationContainer>
+    <NavigationContainer linking={linking}>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {!user ? (
           <Stack.Screen name="Login" component={LoginScreen} />

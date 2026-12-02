@@ -41,9 +41,13 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
-// ── Credenciales de prueba ───────────────────────────────────────────────────
-const TEST_EMAIL = "admin@travelapp.ar";
-const TEST_PASSWORD = "admin123";
+// ── Credenciales desde variables de entorno (nunca hardcodear en Git) ────────
+const TEST_EMAIL = (process.env.SEED_ADMIN_EMAIL || "").trim();
+const TEST_PASSWORD = (process.env.SEED_ADMIN_PASSWORD || "").trim();
+if (!TEST_EMAIL || !TEST_PASSWORD) {
+  console.error("❌ Definí SEED_ADMIN_EMAIL y SEED_ADMIN_PASSWORD antes de ejecutar este script.");
+  process.exit(1);
+}
 
 async function seedUser() {
   console.log(`\n🔐 TravelApp – Seeding test user: ${TEST_EMAIL}\n`);

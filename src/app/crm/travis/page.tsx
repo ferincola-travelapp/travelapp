@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { doc, getDoc, setDoc, updateDoc, addDoc, collection, onSnapshot, query, orderBy, deleteDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { auth, db } from '@/lib/firebase';
 import {
   TravisConfig, TravisKnowledgeEntry, DEFAULT_TRAVIS_CONFIG,
   MessageChannel, CommentAutomationRule, DEFAULT_COMMENT_RULES, BusinessUnit,
@@ -253,9 +253,13 @@ function KnowledgeBaseTab({ config, onSave }: { config: TravisConfig; onSave: (p
     setImporting(true);
     setImportError(null);
     try {
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
       const res = await fetch('/api/travis/ingest', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ url: importUrl.trim() }),
       });
       const data = await res.json();
@@ -285,8 +289,10 @@ function KnowledgeBaseTab({ config, onSave }: { config: TravisConfig; onSave: (p
     try {
       const fd = new FormData();
       fd.append('file', file);
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
       const res = await fetch('/api/travis/ingest', {
         method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         body: fd,
       });
       const data = await res.json();
@@ -642,7 +648,10 @@ function CommentAutomationTab({
   const handleLoadPostsFromMeta = async () => {
     setLoadingPosts(true);
     try {
-      const res = await fetch('/api/webhooks/meta-social?action=list_posts');
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      const res = await fetch('/api/webhooks/meta-social?action=list_posts', {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
       const data = await res.json();
       if (data.posts) {
         setFetchedPosts(data.posts);

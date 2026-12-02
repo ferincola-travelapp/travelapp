@@ -39,7 +39,24 @@ export default function RootNavigator() {
   }
 
   return (
-    <NavigationContainer>
+    <NavigationContainer
+      linking={{
+        prefixes: ['travelapp-client://', 'https://travelapp.ar'],
+        config: {
+          screens: {
+            Home: {
+              path: 'trip-paid',
+              parse: {
+                mpStatus: (v: string) => v,
+                payment_id: (v: string) => v,
+                collection_status: (v: string) => v,
+                tripId: (v: string) => v,
+              },
+            },
+          },
+        },
+      }}
+    >
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {!user ? (
           <Stack.Screen name="Login" component={LoginScreen} />

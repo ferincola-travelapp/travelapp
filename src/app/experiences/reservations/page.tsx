@@ -236,9 +236,13 @@ export default function ExperiencesReservationsPage() {
     try {
       const appOrigin = typeof window !== 'undefined' ? window.location.origin : '';
       const tokenQuery = res.trackingToken ? `&t=${encodeURIComponent(res.trackingToken)}` : '';
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
       const resp = await fetch('/api/checkout/preference', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           externalPaymentId: res.reservationCode,
           amount,

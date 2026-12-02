@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, FlatList, TouchableOpacity, Alert, Linking, Act
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { auth } from '../lib/firebase';
-import { subscribeToRealFleet, DriverItem } from '../lib/supervisorService';
+import { normalizePhoneForWhatsApp, subscribeToRealFleet } from '../lib/supervisorService';
 
 interface RealAlertItem {
   id: string;
@@ -24,16 +24,23 @@ export default function DocumentAlertsScreen({ navigation }: any) {
     const uid = auth.currentUser?.uid || '';
     const unsub = subscribeToRealFleet(uid, (drivers) => {
       const computedAlerts: RealAlertItem[] = [];
-      const today = new Date();
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
       drivers.forEach((drv) => {
         const checkDoc = (docType: string, dateStr?: string) => {
           if (!dateStr) return;
-          const exp = new Date(dateStr);
+          let exp: Date;
+          if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
+            const [y, m, d] = dateStr.trim().split('-').map(Number);
+            exp = new Date(y, m - 1, d);
+          } else {
+            exp = new Date(dateStr);
+          }
           if (isNaN(exp.getTime())) return;
 
           const diffMs = exp.getTime() - today.getTime();
-          const daysLeft = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+          const daysLeft = Math.round(diffMs / (1000 * 60 * 60 * 24));
 
           let status: 'critical' | 'warning' | 'ok' = 'ok';
           if (daysLeft <= 5) {
@@ -72,14 +79,19 @@ export default function DocumentAlertsScreen({ navigation }: any) {
 
   const handleNotify = (item: RealAlertItem) => {
     if (item.driverPhone) {
-      const cleanPhone = item.driverPhone.replace(/[^0-9]/g, '');
+      const cleanPhone = normalizePhoneForWhatsApp(item.driverPhone);
+      if (!cleanPhone) return;
+      const expiryPhrase =
+        item.daysLeft < 0
+          ? `venció el ${item.expiryDate} (hace ${Math.abs(item.daysLeft)} días)`
+          : `vence el ${item.expiryDate} (en ${item.daysLeft} días)`;
       Linking.openURL(
         `https://wa.me/${cleanPhone}?text=Hola%20${encodeURIComponent(
           item.driverName
         )},%20te%20escribo%20desde%20Supervisión%20TravelApp%20para%20recordarte%20que%20tu%20${encodeURIComponent(
           item.documentType
-        )}%20vence%20el%20${item.expiryDate}%20(en%20${item.daysLeft}%20días).%20Por%20favor%20gestioná%20la%20renovación.`
-      );
+        )}%20${encodeURIComponent(expiryPhrase)}.%20Por%20favor%20gestioná%20la%20renovación.`
+      ).catch(() => {});
     } else {
       Alert.alert(
         'Sin Teléfono',
@@ -135,7 +147,9 @@ export default function DocumentAlertsScreen({ navigation }: any) {
                         ? '🔴 Documento Vencido'
                         : isCritical
                         ? '🔴 Vence Próximamente (Urgente)'
-                        : '🟡 Vence en menos de 20 días'}
+                        : isWarning
+                        ? '🟡 Vence en menos de 20 días'
+                        : '🟢 Vence en menos de 30 días'}
                     </Text>
                   </View>
                   <Text style={styles.daysText}>

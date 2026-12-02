@@ -322,27 +322,43 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
     var markers = {};
     var alertMarkers = [];
     var hasAutoFitted = false;
+    var lastCenteredId = null;
+
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function safeColor(c) {
+      return /^#[0-9a-fA-F]{3,8}$/.test(String(c || '')) ? c : '#EF4444';
+    }
 
     window.notifySelect = function(id) {
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DRIVER_SELECTED', driverId: id }));
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DRIVER_SELECTED', driverId: String(id || '') }));
       }
     };
 
     function buildDriverIcon(d) {
+      var safeFirstName = escapeHtml(String(d.name || 'Chofer').split(' ')[0]);
       var badgeClass = 'activo';
-      var badgeText = '🟢 ' + d.name.split(' ')[0];
+      var badgeText = '🟢 ' + safeFirstName;
       if (d.status === 'En Ruta') {
         badgeClass = 'en-ruta';
-        badgeText = '🟡 ' + d.name.split(' ')[0] + ' (En Ruta)';
+        badgeText = '🟡 ' + safeFirstName + ' (En Ruta)';
       } else if (d.status === 'Inactivo') {
         badgeClass = 'inactivo';
-        badgeText = '⚪ ' + d.name.split(' ')[0];
+        badgeText = '⚪ ' + safeFirstName;
       }
 
+      var headingNum = Number(d.heading) || 0;
       var iconHtml = '<div class="car-marker-container">' +
         '<div class="car-badge ' + badgeClass + '">' + badgeText + '</div>' +
-        '<img src="' + carImg + '" class="car-marker-icon ' + (d.isSelected ? 'car-marker-selected' : '') + '" style="width:40px;height:40px;object-fit:contain;transform:rotate(' + d.heading + 'deg);" />' +
+        '<img src="' + carImg + '" class="car-marker-icon ' + (d.isSelected ? 'car-marker-selected' : '') + '" style="width:40px;height:40px;object-fit:contain;transform:rotate(' + headingNum + 'deg);" />' +
       '</div>';
 
       return L.divIcon({
@@ -355,20 +371,27 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
     }
 
     function buildPopupHtml(d) {
+      var safeName = escapeHtml(d.name || 'Conductor');
+      var safeVehicle = escapeHtml(d.vehicle || '');
+      var safeStatus = escapeHtml(d.status || '');
+      var speedNum = Number(d.speed) || 0;
+      var safeId = String(d.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
       return '<div>' +
-        '<p class="popup-title">' + d.name + '</p>' +
-        '<p class="popup-sub">' + d.vehicle + '</p>' +
-        '<span class="popup-tag" style="background:' + (d.status === 'En Ruta' ? 'rgba(245,158,11,0.2);color:#F59E0B' : 'rgba(16,185,129,0.2);color:#10B981') + ';">' + d.status + ' • ' + d.speed + ' km/h</span>' +
-        '<div class="btn-select-driver" onclick="notifySelect(\\'' + d.id + '\\')">Ver Ficha & Acciones</div>' +
+        '<p class="popup-title">' + safeName + '</p>' +
+        '<p class="popup-sub">' + safeVehicle + '</p>' +
+        '<span class="popup-tag" style="background:' + (d.status === 'En Ruta' ? 'rgba(245,158,11,0.2);color:#F59E0B' : 'rgba(16,185,129,0.2);color:#10B981') + ';">' + safeStatus + ' • ' + speedNum + ' km/h</span>' +
+        '<div class="btn-select-driver" onclick="notifySelect(\\'' + safeId + '\\')">Ver Ficha &amp; Acciones</div>' +
       '</div>';
     }
 
     window.updateFleetState = function(state) {
       var nextDrivers = state.drivers || [];
       var activeIds = {};
+      var currentSelectedId = null;
 
       nextDrivers.forEach(function(d) {
         activeIds[d.id] = true;
+        if (d.isSelected) currentSelectedId = d.id;
         var icon = buildDriverIcon(d);
         var popupHtml = buildPopupHtml(d);
 
@@ -384,10 +407,6 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
           });
           markers[d.id] = marker;
         }
-
-        if (d.isSelected) {
-          markers[d.id].openPopup();
-        }
       });
 
       Object.keys(markers).forEach(function(id) {
@@ -401,28 +420,40 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
       alertMarkers = [];
       (state.trafficAlerts || []).forEach(function(a) {
         if (a && a.lat && a.lng) {
+          var alertIconHtml = escapeHtml(a.icon || '⚠️');
+          var alertLabel = escapeHtml(a.label || 'Alerta Vial');
+          var alertReporter = escapeHtml(a.reporterName || 'Flota');
           var alertIcon = L.divIcon({
             className: '',
-            html: '<div class="traffic-alert-pin" style="border-color:' + (a.color || '#EF4444') + ';">' + (a.icon || '⚠️') + '</div>',
+            html: '<div class="traffic-alert-pin" style="border-color:' + safeColor(a.color) + ';">' + alertIconHtml + '</div>',
             iconSize: [34, 34],
             iconAnchor: [17, 17]
           });
           var am = L.marker([a.lat, a.lng], { icon: alertIcon }).addTo(map);
-          am.bindPopup('<div><p class="popup-title">' + (a.icon || '⚠️') + ' ' + (a.label || 'Alerta Vial') + '</p><p class="popup-sub">Reportado por ' + (a.reporterName || 'Flota') + '</p></div>');
+          am.bindPopup('<div><p class="popup-title">' + alertIconHtml + ' ' + alertLabel + '</p><p class="popup-sub">Reportado por ' + alertReporter + '</p></div>');
           alertMarkers.push(am);
         }
       });
 
-      if (state.centerCoords && state.centerCoords.latitude && state.centerCoords.longitude) {
-        map.panTo([state.centerCoords.latitude, state.centerCoords.longitude]);
-      } else if (!hasAutoFitted && Object.keys(markers).length > 1) {
-        var group = L.featureGroup(Object.values(markers));
-        map.fitBounds(group.getBounds(), { padding: [50, 50], maxZoom: 16 });
-        hasAutoFitted = true;
+      if (currentSelectedId && currentSelectedId !== lastCenteredId) {
+        lastCenteredId = currentSelectedId;
+        if (markers[currentSelectedId]) {
+          markers[currentSelectedId].openPopup();
+        }
+        if (state.centerCoords && state.centerCoords.latitude && state.centerCoords.longitude) {
+          map.panTo([state.centerCoords.latitude, state.centerCoords.longitude]);
+        }
+      } else if (!currentSelectedId) {
+        lastCenteredId = null;
+        if (!hasAutoFitted && Object.keys(markers).length > 1) {
+          var group = L.featureGroup(Object.values(markers));
+          map.fitBounds(group.getBounds(), { padding: [50, 50], maxZoom: 16 });
+          hasAutoFitted = true;
+        }
       }
     };
 
-    window.updateFleetState({ drivers: ${driversJson}, trafficAlerts: [] });
+    window.updateFleetState({ drivers: ${driversJson.replace(/</g, '\\u003c')}, trafficAlerts: [] });
   </script>
 </body>
 </html>
@@ -470,7 +501,7 @@ export const FleetMapView: React.FC<FleetMapViewProps> = ({
             drivers: serializeDrivers(drivers, selectedDriverId),
             centerCoords: centerCoords || null,
             trafficAlerts,
-          });
+          }).replace(/</g, '\\u003c');
           webViewRef.current?.injectJavaScript(
             `if (window.updateFleetState) { window.updateFleetState(${payload}); } true;`
           );

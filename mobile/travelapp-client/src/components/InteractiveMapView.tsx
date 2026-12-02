@@ -247,6 +247,12 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
       iconAnchor: [11, 11]
     });
 
+    function escapeHtml(str) {
+      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function safeColor(c) {
+      return /^#[0-9A-Fa-f]{3,8}$/.test(String(c || '')) ? String(c) : '#EF4444';
+    }
     var originMarker = null;
     var destMarker = null;
     var routePolyline = null;
@@ -299,9 +305,10 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
       driverMarkers = [];
       (state.driversData || []).forEach(function(d) {
         if (d && d.lat && d.lng) {
+          var headingDeg = Number(d.heading) || 0;
           var driverIcon = L.divIcon({
             className: '',
-            html: '<img src="' + carImg + '" class="car-marker-icon" style="width:42px;height:42px;object-fit:contain;transform:rotate(' + d.heading + 'deg);" />',
+            html: '<img src="' + carImg + '" class="car-marker-icon" style="width:42px;height:42px;object-fit:contain;transform:rotate(' + headingDeg + 'deg);" />',
             iconSize: [42, 42],
             iconAnchor: [21, 21]
           });
@@ -313,20 +320,23 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
       alertMarkers = [];
       (state.trafficAlerts || []).forEach(function(a) {
         if (a && a.lat && a.lng) {
+          var iconText = escapeHtml(a.icon || '⚠️');
+          var labelText = escapeHtml(a.label || 'Alerta Vial');
+          var borderCol = safeColor(a.color);
           var alertIcon = L.divIcon({
             className: '',
-            html: '<div class="traffic-alert-pin" style="border-color:' + (a.color || '#EF4444') + ';">' + (a.icon || '⚠️') + '</div>',
+            html: '<div class="traffic-alert-pin" style="border-color:' + borderCol + ';">' + iconText + '</div>',
             iconSize: [32, 32],
             iconAnchor: [16, 16]
           });
           var am = L.marker([a.lat, a.lng], { icon: alertIcon }).addTo(map);
-          am.bindPopup('<b>' + (a.icon || '⚠️') + ' ' + (a.label || 'Alerta Vial') + '</b>');
+          am.bindPopup('<b>' + iconText + ' ' + labelText + '</b>');
           alertMarkers.push(am);
         }
       });
     };
 
-    window.updateMapState(${JSON.stringify(initial)});
+    window.updateMapState(${JSON.stringify(initial).replace(/</g, '\\u003c')});
   </script>
 </body>
 </html>
@@ -357,7 +367,7 @@ export const InteractiveMapView: React.FC<InteractiveMapViewProps> = ({
         startInLoadingState={false}
         scalesPageToFit={true}
         onLoadEnd={() => {
-          const payload = JSON.stringify(buildMapPayload());
+          const payload = JSON.stringify(buildMapPayload()).replace(/</g, '\\u003c');
           webViewRef.current?.injectJavaScript(
             `if (window.updateMapState) { window.updateMapState(${payload}); } true;`
           );

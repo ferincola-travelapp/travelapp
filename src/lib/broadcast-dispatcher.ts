@@ -213,10 +213,10 @@ export async function sendExpoPushNotifications({
       data: { ...data, category, soundAlert },
       priority: 'high',
       channelId:
-        soundAlert === 'driver_alert'
-          ? 'driver_alerts'
-          : category === 'safety'
+        category === 'safety'
           ? 'safety_alerts'
+          : soundAlert === 'driver_alert'
+          ? 'driver_alerts'
           : category === 'promo'
           ? 'promos'
           : 'trip_updates',

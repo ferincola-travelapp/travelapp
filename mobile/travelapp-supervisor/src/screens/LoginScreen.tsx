@@ -3,9 +3,8 @@ import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   ActivityIndicator, KeyboardAvoidingView, Platform, Alert, ScrollView,
 } from 'react-native';
-import { signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
+import { signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../lib/firebase';
-import { getOrInitSupervisorProfile } from '../lib/supervisorService';
 import { Colors } from '../lib/constants';
 import { TravelAppLogo } from '../components/BrandLogos';
 import { Ionicons } from '@expo/vector-icons';
@@ -46,17 +45,8 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       await signInWithEmailAndPassword(auth, trimmedEmail, password);
-      await getOrInitSupervisorProfile();
     } catch (err: any) {
       console.warn('Supervisor Login error:', err);
-      if (err?.message === 'UNAUTHORIZED_ROLE') {
-        await signOut(auth).catch(() => {});
-        Alert.alert(
-          'Acceso Restringido',
-          'Esta aplicación es exclusiva para Supervisores y Auditores autorizados por Concorde 360.'
-        );
-        return;
-      }
       let msg = 'Email o contraseña incorrectos.';
       if (err.code === 'auth/user-not-found') {
         msg = 'El usuario de supervisión no está registrado.';

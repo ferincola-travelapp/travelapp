@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,15 +11,25 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { auth } from '../lib/firebase';
-import { subscribeToRealFleet, DriverItem } from '../lib/supervisorService';
+import { subscribeToRealFleet, DriverItem, normalizePhoneForWhatsApp } from '../lib/supervisorService';
 import { FleetMapView, FleetVehicle } from '../components/FleetMapView';
+
+function formatLastUpdate(isOnline: boolean, updatedAtMs?: number): string {
+  if (!updatedAtMs) return isOnline ? 'En vivo' : 'Desconectado';
+  const diffMin = Math.max(0, Math.round((Date.now() - updatedAtMs) / 60000));
+  if (isOnline && diffMin < 2) return 'En vivo';
+  if (diffMin < 60) return `Hace ${diffMin}m`;
+  const diffHr = Math.round(diffMin / 60);
+  return isOnline ? `Hace ${diffHr}h` : 'Desconectado';
+}
 
 export default function FleetMapScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const initialSelectedId = route.params?.driverId || null;
+  const appliedInitialRef = useRef(false);
   const [fleet, setFleet] = useState<FleetVehicle[]>([]);
   const [rawDrivers, setRawDrivers] = useState<DriverItem[]>([]);
-  const [selectedDriver, setSelectedDriver] = useState<FleetVehicle | null>(null);
+  const [selectedDriverId, setSelectedDriverId] = useState<string | null>(initialSelectedId);
   const [filter, setFilter] = useState<'all' | 'Activo' | 'En Ruta' | 'Inactivo'>('all');
 
   // Escuchar conductores reales asignados al supervisor (o todos si es Master Admin)
@@ -43,7 +53,7 @@ export default function FleetMapScreen({ route, navigation }: any) {
               longitude: d.longitude,
             },
             heading: d.heading ?? 0,
-            lastUpdate: 'En vivo',
+            lastUpdate: formatLastUpdate(d.isOnline, d.updatedAtMs),
             vehiclePhotoUrl: d.vehiclePhotoUrl,
             profilePhotoUrl: d.profilePhotoUrl,
             registrationType: d.registrationType,
@@ -56,13 +66,18 @@ export default function FleetMapScreen({ route, navigation }: any) {
     return () => unsub();
   }, []);
 
-  // Si se pasó un driver específico por parámetros al abrir el mapa
+  // Aplicar selección inicial solo una vez para no bloquear cierre o selección manual
   useEffect(() => {
-    if (initialSelectedId) {
+    if (initialSelectedId && !appliedInitialRef.current && fleet.length > 0) {
+      appliedInitialRef.current = true;
       const found = fleet.find((d) => d.id === initialSelectedId);
-      if (found) setSelectedDriver(found);
+      if (found) setSelectedDriverId(found.id);
     }
   }, [initialSelectedId, fleet]);
+
+  const selectedDriver = selectedDriverId
+    ? fleet.find((d) => d.id === selectedDriverId) || null
+    : null;
 
   const filteredDrivers = fleet.filter((d) => {
     if (filter === 'all') return true;
@@ -75,14 +90,15 @@ export default function FleetMapScreen({ route, navigation }: any) {
 
   const handleWhatsApp = (driver: FleetVehicle) => {
     if (!driver.phone) return;
-    const cleanPhone = driver.phone.replace(/[^0-9]/g, '');
+    const cleanPhone = normalizePhoneForWhatsApp(driver.phone);
+    if (!cleanPhone) return;
     Linking.openURL(
       `https://wa.me/${cleanPhone}?text=Hola%20${encodeURIComponent(
         driver.name
       )},%20te%20contacto%20desde%20Supervisión%20TravelApp%20sobre%20tu%20móvil%20(${encodeURIComponent(
         driver.vehicle
       )}).`
-    );
+    ).catch(() => {});
   };
 
   return (
@@ -109,7 +125,7 @@ export default function FleetMapScreen({ route, navigation }: any) {
 
         <TouchableOpacity
           style={styles.refreshBtn}
-          onPress={() => setSelectedDriver(null)}
+          onPress={() => setSelectedDriverId(null)}
           activeOpacity={0.7}
         >
           <Ionicons name="scan-outline" size={20} color="#38BDF8" />
@@ -162,7 +178,7 @@ export default function FleetMapScreen({ route, navigation }: any) {
         <FleetMapView
           drivers={filteredDrivers}
           selectedDriverId={selectedDriver?.id}
-          onSelectDriver={(d) => setSelectedDriver(d)}
+          onSelectDriver={(d) => setSelectedDriverId(d.id)}
           centerCoords={selectedDriver ? selectedDriver.location : null}
         />
         {fleet.length === 0 && (
@@ -195,7 +211,7 @@ export default function FleetMapScreen({ route, navigation }: any) {
               <Text style={styles.driverVehicle}>{selectedDriver.vehicle}</Text>
             </View>
             <TouchableOpacity
-              onPress={() => setSelectedDriver(null)}
+              onPress={() => setSelectedDriverId(null)}
               style={styles.closeCardBtn}
             >
               <Ionicons name="close" size={20} color="#94A3B8" />

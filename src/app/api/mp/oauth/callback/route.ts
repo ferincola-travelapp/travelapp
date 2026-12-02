@@ -1,20 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   adminAwareGetDoc,
-  adminAwareGetDocs,
   adminAwareSetDoc,
   adminAwareUpdateDoc,
 } from '@/lib/firebase-admin';
-import { getMpMarketplaceConfig } from '@/lib/mp-oauth';
+import { getMpMarketplaceConfig, verifyOAuthState } from '@/lib/mp-oauth';
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function renderHtml(title: string, bodyHtml: string, status = 200) {
+  const safeTitle = escapeHtml(title);
   return new NextResponse(
     `<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title} — TravelApp Ecosistema</title>
+  <title>${safeTitle} — TravelApp Ecosistema</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #0A2A5B; color: #fff; margin: 0; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; box-sizing: border-box; }
     .card { background: #ffffff; color: #1e293b; border-radius: 24px; padding: 32px 24px; max-width: 420px; width: 100%; text-align: center; box-shadow: 0 20px 35px rgba(0,0,0,0.28); }
@@ -38,12 +47,12 @@ function renderHtml(title: string, bodyHtml: string, status = 200) {
 }
 
 // GET /api/mp/oauth/callback
-// Procesa el callback OAuth 2.0 de Mercado Pago Marketplace para Conductores y Afiliados.
+// Procesa el callback OAuth 2.0 firmado con HMAC state y guarda tokens en colección privada.
 export async function GET(req: NextRequest) {
   try {
     const url = new URL(req.url);
     const code = url.searchParams.get('code');
-    const state = url.searchParams.get('state') || ''; // Formato: "driver_UID" o "affiliate_UID"
+    const rawState = url.searchParams.get('state') || '';
     const errorParam = url.searchParams.get('error');
     const errorDesc = url.searchParams.get('error_description');
 
@@ -53,7 +62,7 @@ export async function GET(req: NextRequest) {
         'Vinculación Cancelada',
         `<div class="icon-badge err">✕</div>
          <h1>Vinculación no completada</h1>
-         <p>${errorDesc || errorParam}</p>
+         <p>${escapeHtml(errorDesc || errorParam)}</p>
          <a class="btn" href="travelapp-driver://mp-linked?status=error">Volver a la aplicación</a>`,
         400
       );
@@ -70,6 +79,19 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const verifiedState = verifyOAuthState(rawState);
+    if (!verifiedState) {
+      return renderHtml(
+        'Sesión OAuth expirada o inválida',
+        `<div class="icon-badge err">!</div>
+         <h1>Enlace de autorización inválido o vencido</h1>
+         <p>Por seguridad, iniciá nuevamente la vinculación desde tu Billetera en la app.</p>
+         <a class="btn" href="travelapp-driver://mp-linked?status=invalid_state">Volver a la aplicación</a>`,
+        400
+      );
+    }
+
+    const { role, uid: targetUserId } = verifiedState;
     const cfg = getMpMarketplaceConfig(url.origin);
 
     if (!cfg.hasOAuthCredentials) {
@@ -83,7 +105,6 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 1. Intercambiar 'code' por 'access_token' + 'refresh_token' en la API oficial OAuth de Mercado Pago
     const tokenRes = await fetch('https://api.mercadopago.com/oauth/token', {
       method: 'POST',
       headers: {
@@ -108,8 +129,8 @@ export async function GET(req: NextRequest) {
          <h1>Mercado Pago rechazó la autorización</h1>
          <p>Verificá que la Redirect URI configurada en Mercado Pago Developers coincida exactamente con el servidor y volvé a intentarlo.</p>
          <div class="details">
-           <div><strong>Redirect URI usada:</strong> ${cfg.redirectUri}</div>
-           <div><strong>HTTP:</strong> ${tokenRes.status}</div>
+           <div><strong>Redirect URI usada:</strong> ${escapeHtml(cfg.redirectUri)}</div>
+           <div><strong>HTTP:</strong> ${escapeHtml(tokenRes.status)}</div>
          </div>
          <a class="btn" href="travelapp-driver://mp-linked?status=error">Volver a la aplicación</a>`,
         502
@@ -119,7 +140,6 @@ export async function GET(req: NextRequest) {
     const mpTokenData = await tokenRes.json();
     console.log('[MP OAuth Callback] Token otorgado con éxito. Collector ID:', mpTokenData.user_id);
 
-    // 2. Consultar datos de la cuenta vinculada (/users/me) para mostrar el email real en la app
     let mpAccountEmail = '';
     let mpNickname = '';
     try {
@@ -135,105 +155,75 @@ export async function GET(req: NextRequest) {
       // No bloqueante
     }
 
-    // 3. Parsear rol y targetUserId desde state
-    let role: 'driver' | 'affiliate' | 'passenger' = 'driver';
-    let targetUserId = state.trim();
-
-    if (state.startsWith('driver_')) {
-      role = 'driver';
-      targetUserId = state.slice('driver_'.length);
-    } else if (state.startsWith('affiliate_') || state.startsWith('partner_')) {
-      role = 'affiliate';
-      targetUserId = state.replace(/^(affiliate_|partner_)/, '');
-    } else if (state.startsWith('passenger_')) {
-      role = 'passenger';
-      targetUserId = state.slice('passenger_'.length);
-    }
-
-    if (!targetUserId) {
-      return renderHtml(
-        'Usuario no identificado',
-        `<div class="icon-badge err">!</div>
-         <h1>No pudimos identificar tu cuenta</h1>
-         <p>Regresá a la app e iniciá la vinculación nuevamente desde tu Billetera.</p>`,
-        400
-      );
-    }
-
-    // Compatibilidad si llegó un email en vez de UID (flujo viejo)
-    if (role === 'driver' && targetUserId.includes('@')) {
-      try {
-        const byEmail = await adminAwareGetDocs('drivers', {
-          where: [['email', '==', decodeURIComponent(targetUserId).toLowerCase()]],
-          limit: 1,
-        });
-        if (!byEmail.empty) {
-          targetUserId = byEmail.docs[0].id;
-        }
-      } catch {
-        // Continuar
-      }
-    }
-
-    // 4. Guardar credenciales unificadas en Firestore usando Firebase Admin / Server helper
     const timestamp = Date.now();
     const expiresAt = timestamp + Number(mpTokenData.expires_in || 15552000) * 1000;
+    const collectorIdStr = String(mpTokenData.user_id || '');
 
     try {
+      // 1. Guardar los secretos EXCLUSIVAMENTE en colección privada del servidor
+      await adminAwareSetDoc(
+        'mp_oauth_tokens',
+        targetUserId,
+        {
+          uid: targetUserId,
+          role,
+          mpCollectorId: collectorIdStr,
+          accessToken: mpTokenData.access_token,
+          refreshToken: mpTokenData.refresh_token || '',
+          publicKey: mpTokenData.public_key || '',
+          scope: mpTokenData.scope || '',
+          email: mpAccountEmail || '',
+          nickname: mpNickname || '',
+          expiresAt,
+          linkedAt: timestamp,
+          updatedAt: timestamp,
+          status: 'active',
+        },
+        true
+      );
+
+      // 2. Guardar solo metadata pública no sensible en drivers / users / partners / affiliates
       if (role === 'driver') {
-        const mpDriverPayload: Record<string, any> = {
+        const publicDriverMeta: Record<string, any> = {
           mpLinked: true,
           mercadoPagoLinked: true,
-          mpDriverUserId: String(mpTokenData.user_id),
-          mpDriverAccessToken: mpTokenData.access_token,
-          mpDriverRefreshToken: mpTokenData.refresh_token || '',
+          mpDriverUserId: collectorIdStr,
           mpPublicKey: mpTokenData.public_key || '',
           mpScope: mpTokenData.scope || '',
           mpExpiresAt: expiresAt,
           mpLinkedAt: timestamp,
           mpStatus: 'active',
-          mpCredentials: {
-            accessToken: mpTokenData.access_token,
-            refreshToken: mpTokenData.refresh_token || '',
-            userId: String(mpTokenData.user_id),
-            publicKey: mpTokenData.public_key || '',
-            expiresAt,
-          },
+          mpDriverAccessToken: null,
+          mpDriverRefreshToken: null,
+          mpCredentials: null,
           ...(mpAccountEmail ? { mpDriverEmail: mpAccountEmail, mercadoPagoEmail: mpAccountEmail } : {}),
           ...(mpNickname ? { mpNickname } : {}),
         };
 
-        await adminAwareSetDoc('drivers', targetUserId, mpDriverPayload, true);
+        await adminAwareSetDoc('drivers', targetUserId, publicDriverMeta, true);
 
         const userSnap = await adminAwareGetDoc('users', targetUserId).catch(() => null);
         if (userSnap?.exists) {
-          await adminAwareUpdateDoc('users', targetUserId, mpDriverPayload).catch(() => {});
+          await adminAwareUpdateDoc('users', targetUserId, publicDriverMeta).catch(() => {});
         }
       } else if (role === 'affiliate') {
-        const mpPartnerPayload: Record<string, any> = {
+        const publicPartnerMeta: Record<string, any> = {
           mpLinked: true,
-          mpUserId: String(mpTokenData.user_id),
+          mpUserId: collectorIdStr,
           mpLinkedAt: timestamp,
           mpStatus: 'active',
+          mpCredentials: null,
           ...(mpAccountEmail ? { mpEmail: mpAccountEmail } : {}),
-          mpCredentials: {
-            accessToken: mpTokenData.access_token,
-            refreshToken: mpTokenData.refresh_token || '',
-            userId: String(mpTokenData.user_id),
-            publicKey: mpTokenData.public_key || '',
-            expiresAt,
-          },
         };
-
-        await adminAwareSetDoc('partners', targetUserId, mpPartnerPayload, true).catch(() => {});
-        await adminAwareSetDoc('affiliates', targetUserId, mpPartnerPayload, true).catch(() => {});
+        await adminAwareSetDoc('partners', targetUserId, publicPartnerMeta, true).catch(() => {});
+        await adminAwareSetDoc('affiliates', targetUserId, publicPartnerMeta, true).catch(() => {});
       } else {
         await adminAwareSetDoc(
           'users',
           targetUserId,
           {
             mpLinked: true,
-            mpUserId: String(mpTokenData.user_id),
+            mpUserId: collectorIdStr,
             ...(mpAccountEmail ? { mpUserEmail: mpAccountEmail } : {}),
             mpLinkedAt: timestamp,
             mpStatus: 'active',
@@ -247,8 +237,8 @@ export async function GET(req: NextRequest) {
         'Error al guardar vinculación',
         `<div class="icon-badge err">!</div>
          <h1>Mercado Pago autorizó, pero no se pudo guardar en tu cuenta</h1>
-         <p>Verificá que FIREBASE_BACKEND_EMAIL / FIREBASE_BACKEND_PASSWORD (o FIREBASE_SERVICE_ACCOUNT_JSON) estén configurados en Vercel para permitir escribir tokens OAuth en Firestore.</p>
-         <div class="details"><div><strong>Detalle técnico:</strong> ${String(dbErr?.message || 'Permission denied')}</div></div>
+         <p>Verificá las credenciales administrativas de Firebase en el servidor para completar la vinculación.</p>
+         <div class="details"><div><strong>Detalle técnico:</strong> ${escapeHtml(dbErr?.message || 'Permission denied')}</div></div>
          <a class="btn" href="travelapp-driver://mp-linked?status=db_error">Volver a la aplicación</a>`,
         500
       );
@@ -256,8 +246,17 @@ export async function GET(req: NextRequest) {
 
     const appDeepLink =
       role === 'driver'
-        ? `travelapp-driver://mp-linked?status=success&collector_id=${encodeURIComponent(String(mpTokenData.user_id))}`
+        ? `travelapp-driver://mp-linked?status=success&collector_id=${encodeURIComponent(collectorIdStr)}`
+        : role === 'affiliate'
+        ? `https://travelapp.ar/afiliados/portal?mp=linked`
         : `travelapp-client://mp-linked?status=success`;
+
+    const backButtonLabel =
+      role === 'driver'
+        ? 'Volver a TravelApp Conductor'
+        : role === 'affiliate'
+        ? 'Volver al Portal de Embajadores'
+        : 'Volver a TravelApp';
 
     return renderHtml(
       'Mercado Pago Conectado',
@@ -266,11 +265,11 @@ export async function GET(req: NextRequest) {
        <p>Tu cuenta de Mercado Pago quedó vinculada a <strong>TravelApp Ecosistema</strong> para recibir cobros digitales con Split automático.</p>
        <div class="details">
          <div><strong>Rol:</strong> ${role === 'driver' ? 'Socio Conductor (Split TravelCab)' : role === 'affiliate' ? 'Afiliado / Partner (Split)' : 'Usuario'}</div>
-         ${mpAccountEmail ? `<div><strong>Cuenta MP:</strong> ${mpAccountEmail}</div>` : ''}
-         <div><strong>Collector ID MP:</strong> ${mpTokenData.user_id}</div>
+         ${mpAccountEmail ? `<div><strong>Cuenta MP:</strong> ${escapeHtml(mpAccountEmail)}</div>` : ''}
+         <div><strong>Collector ID MP:</strong> ${escapeHtml(collectorIdStr)}</div>
          <div><strong>Estado:</strong> Vinculación Activa 🟢</div>
        </div>
-       <a class="btn" href="${appDeepLink}">Volver a TravelApp Conductor</a>
+       <a class="btn" href="${escapeHtml(appDeepLink)}">${escapeHtml(backButtonLabel)}</a>
        <p style="font-size:12px;color:#94a3b8;margin:14px 0 0 0;">También podés cerrar esta pestaña y regresar a la app: el estado se actualiza al instante.</p>
        <script>setTimeout(function(){ window.location.href = ${JSON.stringify(appDeepLink)}; }, 1200);</script>`,
       200

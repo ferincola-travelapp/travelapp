@@ -5,9 +5,9 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
-import { collection, doc, setDoc, addDoc, Timestamp } from 'firebase/firestore';
-import { auth, db } from '../lib/firebase';
+import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile } from 'firebase/auth';
+import { collection, doc, getDoc, setDoc, addDoc, Timestamp } from 'firebase/firestore';
+import { auth, db, uploadDriverImageToStorage } from '../lib/firebase';
 import { Colors } from '../lib/constants';
 import { TravelCabLogo, TravelAppLogo } from '../components/BrandLogos';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,9 +21,9 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [savedDriver, setSavedDriver] = useState<{ email: string; pass: string; name?: string } | null>(null);
+  const [savedDriver, setSavedDriver] = useState<{ email: string; name?: string } | null>(null);
 
-  // Cargar credenciales guardadas del conductor
+  // Cargar correo recordado del conductor (sin almacenar contraseñas en AsyncStorage)
   React.useEffect(() => {
     async function loadSavedDriver() {
       try {
@@ -31,7 +31,7 @@ export default function LoginScreen() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && parsed.email) {
-            setSavedDriver(parsed);
+            setSavedDriver({ email: parsed.email, name: parsed.name });
             setEmail(parsed.email);
           }
         }
@@ -43,8 +43,8 @@ export default function LoginScreen() {
   }, []);
 
   const handleBiometricLogin = async () => {
-    if (!savedDriver || !savedDriver.email || !savedDriver.pass) {
-      Alert.alert('Acceso Biométrico', 'Iniciá sesión una primera vez con tu contraseña para activar el desbloqueo por huella o Face ID.');
+    if (!savedDriver || !savedDriver.email) {
+      Alert.alert('Acceso Biométrico', 'Iniciá sesión una primera vez con tu contraseña para recordar tu cuenta en este dispositivo.');
       return;
     }
 
@@ -61,14 +61,14 @@ export default function LoginScreen() {
       }
 
       const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: `Autenticación Biométrica Conductor (${savedDriver.name || savedDriver.email.split('@')[0]})`,
+        promptMessage: `Identidad Conductor (${savedDriver.name || savedDriver.email.split('@')[0]})`,
         cancelLabel: 'Cancelar',
         disableDeviceFallback: false,
       });
 
       if (!result.success) {
         if (result.error !== 'user_cancel' && result.error !== 'app_cancel') {
-          Alert.alert('Autenticación fallida', 'No se reconoció la huella o rostro. Podés ingresar tu clave manualmente.');
+          Alert.alert('Autenticación fallida', 'No se reconoció la huella o rostro. Ingresá tu clave manualmente.');
         }
         return;
       }
@@ -79,7 +79,11 @@ export default function LoginScreen() {
     }
 
     setEmail(savedDriver.email);
-    handleLoginDirect(savedDriver.email, savedDriver.pass);
+    if (password.trim()) {
+      handleLoginDirect(savedDriver.email, password);
+    } else {
+      Alert.alert('Identidad Verificada', `Ingresá tu contraseña para ${savedDriver.email} y tocá "Ingresar".`);
+    }
   };
 
   // Registro del Conductor - Asistente Onboarding de 4 Pasos
@@ -130,7 +134,7 @@ export default function LoginScreen() {
 
   const [submittingReg, setSubmittingReg] = useState(false);
 
-  // --- Handlers de Cámara y Galería para Imagenes ---
+  // --- Handlers de Cámara y Galería para Imágenes ---
   const handlePickImage = async (onSelected: (uri: string) => void) => {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -140,13 +144,10 @@ export default function LoginScreen() {
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.5,
-        base64: true,
+        quality: 0.6,
       });
-      if (!res.canceled && res.assets && res.assets.length > 0) {
-        const asset = res.assets[0];
-        const dataUrl = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
-        onSelected(dataUrl);
+      if (!res.canceled && res.assets && res.assets.length > 0 && res.assets[0].uri) {
+        onSelected(res.assets[0].uri);
       }
     } catch (e) {
       console.warn('Error picking image:', e);
@@ -162,13 +163,10 @@ export default function LoginScreen() {
       }
       const res = await ImagePicker.launchCameraAsync({
         allowsEditing: true,
-        quality: 0.5,
-        base64: true,
+        quality: 0.6,
       });
-      if (!res.canceled && res.assets && res.assets.length > 0) {
-        const asset = res.assets[0];
-        const dataUrl = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
-        onSelected(dataUrl);
+      if (!res.canceled && res.assets && res.assets.length > 0 && res.assets[0].uri) {
+        onSelected(res.assets[0].uri);
       }
     } catch (e) {
       console.warn('Error taking photo:', e);
@@ -184,13 +182,11 @@ export default function LoginScreen() {
       const userCred = await signInWithEmailAndPassword(auth, trimmedEmail, targetPass);
 
       if (userCred?.user) {
-        // Guardar credenciales en AsyncStorage para sesión permanente
         try {
           await AsyncStorage.setItem(
             SAVED_DRIVER_KEY,
             JSON.stringify({
               email: trimmedEmail,
-              pass: targetPass,
               name: userCred.user.displayName || 'Conductor',
             })
           );
@@ -198,7 +194,6 @@ export default function LoginScreen() {
           console.warn('Could not save driver credentials:', storageErr);
         }
 
-        const { getDoc } = await import('firebase/firestore');
         const driverRef = doc(db, 'drivers', userCred.user.uid);
         const snap = await getDoc(driverRef);
         if (!snap.exists()) {
@@ -214,11 +209,6 @@ export default function LoginScreen() {
             phone: userCred.user.phoneNumber || '',
             status: 'Pendiente',
             registrationType: 'direct',
-            allowedServiceModes: ['mu', 'aci', 'transfers'],
-            maxNegativeBalance: -10000,
-            currentCommissionBalance: 0,
-            rating: 5.0,
-            totalTrips: 0,
             createdAt: Date.now(),
           });
         }
@@ -227,7 +217,7 @@ export default function LoginScreen() {
       console.warn('Driver login error:', err);
       let detail = 'Email o contraseña incorrectos. Verificá tu clave.';
       if (err.code === 'auth/user-not-found') {
-        detail = 'El correo ingresado no está registrado. Si sos nuevo conductor, tocá "Solicitar Alta de Conductor" abajo.';
+        detail = 'El correo ingresado no está registrado. Si sos nuevo conductor, tocá "Registrate acá" abajo.';
       } else if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
         detail = 'Contraseña incorrecta. Si no la recordás, tocá "¿Olvidaste tu contraseña?" abajo.';
       } else if (err.code === 'auth/too-many-requests') {
@@ -256,7 +246,7 @@ export default function LoginScreen() {
     } catch (err: any) {
       console.warn('Password reset error:', err);
       const msg = err.code === 'auth/user-not-found'
-        ? `El correo ${trimmedEmail} no está registrado como conductor. Podés postularte tocando "Solicitar Alta de Conductor".`
+        ? `El correo ${trimmedEmail} no está registrado como conductor. Podés postularte tocando "Registrate acá".`
         : (err.message || 'No pudimos enviar el correo de recuperación.');
       Alert.alert('Aviso de Autenticación', msg);
     }
@@ -309,18 +299,21 @@ export default function LoginScreen() {
     setSubmittingReg(true);
     try {
       const cleanEmail = regEmail.trim().toLowerCase();
+      const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
       let userUid = '';
+      let authedUser: any = null;
 
       try {
         const userCred = await createUserWithEmailAndPassword(auth, cleanEmail, regPassword);
         userUid = userCred.user.uid;
+        authedUser = userCred.user;
       } catch (authErr: any) {
         if (authErr.code === 'auth/email-already-in-use') {
-          // Intentar iniciar sesión para recuperar el UID legítimo
           try {
             const loggedCred = await signInWithEmailAndPassword(auth, cleanEmail, regPassword);
             userUid = loggedCred.user.uid;
-          } catch (loginErr: any) {
+            authedUser = loggedCred.user;
+          } catch {
             throw new Error('Este correo ya está registrado con otra contraseña. Por favor iniciá sesión o restablecé tu clave.');
           }
         } else {
@@ -328,31 +321,66 @@ export default function LoginScreen() {
         }
       }
 
-      if (!userUid) {
+      if (!userUid || !authedUser) {
         throw new Error('No se pudo verificar la sesión de conductor.');
       }
 
-      const driverStatus = 'En Revisión';
+      if (fullName) {
+        await updateProfile(authedUser, { displayName: fullName }).catch(() => {});
+      }
+
+      const uploadOptional = async (uri: string | null, label: string): Promise<string | null> => {
+        if (!uri) return null;
+        try {
+          return await uploadDriverImageToStorage(
+            uri,
+            `drivers/${userUid}/onboarding/${label}_${Date.now()}.jpg`
+          );
+        } catch (upErr) {
+          console.warn(`Upload failed for ${label}:`, upErr);
+          return null;
+        }
+      };
+
+      const [
+        uploadedProfilePhoto,
+        uploadedVehiclePhoto,
+        uploadedDriverLicense,
+        uploadedCriminalRecord,
+        uploadedConductCert,
+        uploadedHealthCert,
+        uploadedCedula,
+        uploadedRto,
+        uploadedSeguro,
+      ] = await Promise.all([
+        uploadOptional(profilePhotoUri, 'profile'),
+        uploadOptional(vehiclePhotoUri, 'vehicle'),
+        uploadOptional(driverLicenseUri, 'license'),
+        uploadOptional(criminalRecordUri, 'criminal'),
+        uploadOptional(conductCertUri, 'conduct'),
+        uploadOptional(healthCertUri, 'health'),
+        uploadOptional(cedulaUri, 'cedula'),
+        uploadOptional(rtoUri, 'rto'),
+        uploadOptional(seguroUri, 'seguro'),
+      ]);
+
+      const driverDocRef = doc(db, 'drivers', userUid);
+      const existingSnap = await getDoc(driverDocRef).catch(() => null);
+      const hasExistingDriver = Boolean(existingSnap?.exists());
+
       const cleanSupervisorCode = supervisorReferralCode.trim().toUpperCase();
       const registrationType = cleanSupervisorCode ? 'supervisor' : 'direct';
 
-      // 1. Guardar en `drivers` colección de Firestore (soporta Alta Directa y Alta por Supervisor)
-      await setDoc(doc(db, 'drivers', userUid), {
+      const driverPayload: Record<string, any> = {
         id: userUid,
         firstName: firstName.trim(),
         lastName: lastName.trim(),
-        name: `${firstName.trim()} ${lastName.trim()}`.trim(),
+        name: fullName,
         email: cleanEmail,
         phone: regPhone.trim(),
-        photoUrl: profilePhotoUri || undefined,
-        vehiclePhotoUrl: vehiclePhotoUri || undefined,
-        status: driverStatus,
+        photoUrl: uploadedProfilePhoto,
+        vehiclePhotoUrl: uploadedVehiclePhoto,
         registrationType,
-        allowedServiceModes: ['mu', 'aci', 'transfers'],
-        maxNegativeBalance: -10000,
-        currentCommissionBalance: 0,
-        rating: 5.0,
-        totalTrips: 0,
         taxIdNumber,
         cbuCvu,
         address: { street, streetNumber, floorApp, city, province, postalCode },
@@ -362,24 +390,30 @@ export default function LoginScreen() {
           plate: vehiclePlate.trim().toUpperCase(),
           color: vehicleColor,
           year: Number(vehicleYear) || 2024,
-          photoUrl: vehiclePhotoUri || undefined,
+          photoUrl: uploadedVehiclePhoto,
         },
         documents: {
-          vehiclePhoto: vehiclePhotoUri || undefined,
-          driverLicense: driverLicenseUri || undefined,
-          criminalRecord: criminalRecordUri || undefined,
-          conductCert: conductCertUri || undefined,
-          healthCert: healthCertUri || undefined,
-          cedula: cedulaUri || undefined,
-          rto: rtoUri || undefined,
-          seguro: seguroUri || undefined,
+          vehiclePhoto: uploadedVehiclePhoto,
+          driverLicense: uploadedDriverLicense,
+          criminalRecord: uploadedCriminalRecord,
+          conductCert: uploadedConductCert,
+          healthCert: uploadedHealthCert,
+          cedula: uploadedCedula,
+          rto: uploadedRto,
+          seguro: uploadedSeguro,
         },
-        mercadoPagoEmail: mpEmail || undefined,
-        mercadoPagoLinked: false,
-        mpLinked: false,
+        mercadoPagoEmail: mpEmail.trim() || null,
         supervisorCode: cleanSupervisorCode || null,
-        createdAt: Date.now(),
-      });
+        updatedAt: Date.now(),
+      };
+
+      if (!hasExistingDriver) {
+        driverPayload.status = 'En Revisión';
+        driverPayload.createdAt = Date.now();
+      }
+
+      // 1. Guardar en `drivers` (merge si ya existe para no pisar saldos/rating ni campos protegidos)
+      await setDoc(driverDocRef, driverPayload, { merge: true });
 
       // 2. Guardar en `partner_applications` para expediente en Concorde 360
       try {
@@ -387,12 +421,12 @@ export default function LoginScreen() {
           userId: userUid,
           firstName: firstName.trim(),
           lastName: lastName.trim(),
-          name: `${firstName.trim()} ${lastName.trim()}`.trim(),
+          name: fullName,
           dob,
           email: cleanEmail,
           phone: regPhone.trim(),
-          photoUrl: profilePhotoUri || undefined,
-          vehiclePhotoUrl: vehiclePhotoUri || undefined,
+          photoUrl: uploadedProfilePhoto,
+          vehiclePhotoUrl: uploadedVehiclePhoto,
           registrationType,
           supervisorCode: cleanSupervisorCode || null,
           address: { street, streetNumber, floorApp, city, province, postalCode },
@@ -403,32 +437,33 @@ export default function LoginScreen() {
             year: vehicleYear,
             color: vehicleColor,
             plate: vehiclePlate.trim().toUpperCase(),
-            photoUrl: vehiclePhotoUri || undefined,
+            photoUrl: uploadedVehiclePhoto,
           },
           documents: {
-            vehiclePhoto: vehiclePhotoUri || undefined,
-            driverLicense: driverLicenseUri || undefined,
-            cedula: cedulaUri || undefined,
-            rto: rtoUri || undefined,
-            seguro: seguroUri || undefined,
+            vehiclePhoto: uploadedVehiclePhoto,
+            driverLicense: uploadedDriverLicense,
+            criminalRecord: uploadedCriminalRecord,
+            conductCert: uploadedConductCert,
+            healthCert: uploadedHealthCert,
+            cedula: uploadedCedula,
+            rto: uploadedRto,
+            seguro: uploadedSeguro,
           },
-          mercadoPagoEmail: mpEmail || undefined,
+          mercadoPagoEmail: mpEmail.trim() || null,
           mercadoPagoLinked: mpLinked,
           status: 'pending',
-          createdAt: Timestamp.now()
+          createdAt: Timestamp.now(),
         });
       } catch (appErr) {
         console.warn('partner_applications notice:', appErr);
       }
 
-      // Guardar credenciales para acceso permanente
       try {
         await AsyncStorage.setItem(
           SAVED_DRIVER_KEY,
           JSON.stringify({
             email: cleanEmail,
-            pass: regPassword,
-            name: `${firstName.trim()} ${lastName.trim()}`.trim(),
+            name: fullName,
           })
         );
       } catch (storageErr) {

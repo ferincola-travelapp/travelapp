@@ -1,12 +1,12 @@
 // =============================================================================
 // META WHATSAPP WEBHOOK — TravelApp Ecosystem
-// Omnichannel Gateway & Travis AI Multimodal Engine
 // =============================================================================
 
 import { NextRequest, NextResponse } from 'next/server';
-import { serverGetDocs, serverAddDoc, serverUpdateDoc, serverSetDoc } from '@/lib/firestore-server';
-import { Conversation, Message, MessageChannel, ConversationStatus } from '@/types/messaging';
-import { processTravisMessage, detectDetailedBusinessUnit } from '@/app/api/travis/chat/route';
+import crypto from 'crypto';
+import { serverGetDocs, serverAddDoc, serverSetDoc } from '@/lib/firestore-server';
+import { MessageChannel } from '@/types/messaging';
+import { processTravisMessage, detectDetailedBusinessUnit } from '@/lib/travis-engine';
 import {
   getMetaWhatsAppConfig,
   sendWhatsAppTextMessage,
@@ -14,13 +14,28 @@ import {
   markWhatsAppMessageAsRead,
   fetchMetaMediaAsBase64,
 } from '@/lib/meta-whatsapp';
-import { handleMetaSocialWebhookPayload } from '@/app/api/webhooks/meta-social/route';
+import { handleMetaSocialWebhookPayload } from '@/lib/meta-social-webhook';
 
-export const maxDuration = 60; // Máxima duración permitida en Vercel Serverless
+export const maxDuration = 60;
 
-// -----------------------------------------------------------------------------
-// GET: Verificación del Webhook de Meta (Handshake inicial)
-// -----------------------------------------------------------------------------
+function verifyMetaHubSignature(rawBody: string, signatureHeader: string | null): boolean {
+  const appSecret = (process.env.META_APP_SECRET || '').trim();
+  if (!appSecret) {
+    if (process.env.NODE_ENV === 'production') {
+      console.warn('[Meta Webhook] META_APP_SECRET no configurado en producción.');
+      return false;
+    }
+    return true;
+  }
+  if (!signatureHeader || !signatureHeader.startsWith('sha256=')) return false;
+  const receivedHex = signatureHeader.slice(7).trim().toLowerCase();
+  if (!/^[a-f0-9]+$/.test(receivedHex)) return false;
+  const expectedHex = crypto.createHmac('sha256', appSecret).update(rawBody, 'utf8').digest('hex');
+  const a = Buffer.from(expectedHex, 'hex');
+  const b = Buffer.from(receivedHex, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const mode = searchParams.get('hub.mode');
@@ -29,33 +44,32 @@ export async function GET(req: NextRequest) {
 
   const { verifyToken } = getMetaWhatsAppConfig();
 
-  if (mode === 'subscribe' && token === verifyToken) {
+  if (verifyToken && mode === 'subscribe' && token === verifyToken) {
     console.log('[Meta Webhook] Verificado con éxito por Meta.');
     return new NextResponse(challenge, { status: 200 });
-  } else {
-    console.warn(`[Meta Webhook] Token de verificación inválido. Recibido: "${token}", Esperado: "${verifyToken}"`);
-    return new NextResponse('Forbidden', { status: 403 });
   }
+  console.warn('[Meta Webhook] Token de verificación inválido.');
+  return new NextResponse('Forbidden', { status: 403 });
 }
 
-// -----------------------------------------------------------------------------
-// POST: Recepción de Eventos y Mensajes de WhatsApp
-// -----------------------------------------------------------------------------
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const rawBody = await req.text();
+    const sig = req.headers.get('x-hub-signature-256');
+    if (!verifyMetaHubSignature(rawBody, sig)) {
+      return NextResponse.json({ error: 'Invalid Meta signature' }, { status: 401 });
+    }
 
-    // Si Meta envía eventos de Instagram o Página de Facebook a este mismo webhook, delegar al motor social
+    const body = JSON.parse(rawBody || '{}');
+
     if (body.object === 'instagram' || body.object === 'page') {
       return await handleMetaSocialWebhookPayload(body);
     }
-    
-    // 1. Extraer objeto de cambio de Meta
+
     const entry = body.entry?.[0];
     const change = entry?.changes?.[0];
     const val = change?.value;
-    
-    // Ignorar eventos de estado (sent, delivered, read) si no traen mensajes
+
     if (val?.statuses && !val?.messages) {
       return NextResponse.json({ status: 'status_ack' });
     }
@@ -66,21 +80,15 @@ export async function POST(req: NextRequest) {
     }
 
     const phone_number_id = val.metadata?.phone_number_id;
-    const from = msg.from; // Número de teléfono del usuario (ej: 549381...)
+    const from = msg.from;
     const senderName = val.contacts?.[0]?.profile?.name || `Usuario (${from})`;
     const channel: MessageChannel = 'whatsapp';
     const messageId = msg.id;
 
-    console.log(`[Meta Webhook] 📩 Mensaje entrante de ${senderName} (${from}) - Tipo: ${msg.type}`);
-
-    // 2. Marcar inmediatamente el mensaje como leído en WhatsApp (doble tilde azul)
     if (messageId) {
-      markWhatsAppMessageAsRead(messageId, { phoneNumberId: phone_number_id })
-        .then(() => console.log(`[Meta Webhook] ✔ Doble tilde azul enviado para mensaje ${messageId}`))
-        .catch(err => console.warn('[Meta Webhook] No se pudo marcar leído:', err));
+      markWhatsAppMessageAsRead(messageId, { phoneNumberId: phone_number_id }).catch(() => {});
     }
 
-    // 3. Procesar distintos tipos de mensajes entrantes
     let userMessage = '';
     let audioInput: { base64: string; mimeType: string } | undefined = undefined;
 
@@ -97,8 +105,7 @@ export async function POST(req: NextRequest) {
           } else {
             userMessage = 'Te envié un mensaje de voz pero no se pudo reproducir.';
           }
-        } catch (mediaErr) {
-          console.warn('[Meta Webhook] Error obteniendo audio de Meta:', mediaErr);
+        } catch {
           userMessage = 'Te envié un mensaje de voz.';
         }
       }
@@ -122,11 +129,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ status: 'no_supported_content' });
     }
 
-    // 4. Detectar unidad de negocio sugerida (6 unidades oficiales)
     const businessUnit = detectDetailedBusinessUnit(userMessage);
     const conversationId = `wa_${from}`;
 
-    // 5. Cargar historial previo de forma segura con firestore-server
     let history: { role: 'user' | 'assistant'; content: string }[] = [];
     try {
       const historySnap = await serverGetDocs(`conversations/${conversationId}/messages`, {
@@ -143,12 +148,10 @@ export async function POST(req: NextRequest) {
           };
         });
       }
-    } catch (histErr) {
-      console.warn('[Meta Webhook] Historial no disponible (usando contexto vacío):', histErr);
+    } catch {
+      // ignore
     }
 
-    // 6. PROCESAR RESPUESTA CON TRAVIS IA (GEMINI 2.5 FLASH)
-    console.log(`[Meta Webhook] 🧠 Consultando a Travis para ${from} [${businessUnit}]...`);
     const travisResult = await processTravisMessage(
       userMessage,
       history,
@@ -158,36 +161,19 @@ export async function POST(req: NextRequest) {
     );
 
     const travisReply = travisResult.response;
-    console.log(`[Meta Webhook] 🤖 Travis respondió: "${travisReply?.substring(0, 80)}..."`);
 
-    // 7. ENVIAR RESPUESTA INMEDIATAMENTE AL WHATSAPP DEL USUARIO
     if (travisReply) {
-      let sendRes: { success: boolean; data?: any; error?: string };
-
       if (travisResult.buttons && travisResult.buttons.length > 0) {
-        console.log(`[Meta Webhook] 🔘 Enviando ${travisResult.buttons.length} botones interactivos a ${from}`);
-        sendRes = await sendWhatsAppInteractiveButtons(
-          from,
-          travisReply,
-          travisResult.buttons,
-          { phoneNumberId: phone_number_id }
-        );
+        await sendWhatsAppInteractiveButtons(from, travisReply, travisResult.buttons, {
+          phoneNumberId: phone_number_id,
+        });
       } else {
-        console.log(`[Meta Webhook] 💬 Enviando texto simple a ${from}`);
-        sendRes = await sendWhatsAppTextMessage(
-          from,
-          travisReply,
-          { phoneNumberId: phone_number_id }
-        );
+        await sendWhatsAppTextMessage(from, travisReply, { phoneNumberId: phone_number_id });
       }
-
-      console.log(`[Meta Webhook] 📤 Resultado envío WhatsApp:`, sendRes.success ? 'EXITOSO' : sendRes.error);
     }
 
-    // 8. Persistir en Firestore de manera asíncrona / segura (no bloqueante)
     try {
       const now = Date.now();
-      // Guardar mensaje del usuario
       await serverAddDoc(`conversations/${conversationId}/messages`, {
         conversationId,
         sender: { id: from, name: senderName, role: 'customer' },
@@ -198,7 +184,6 @@ export async function POST(req: NextRequest) {
         isRead: true,
       });
 
-      // Guardar respuesta de Travis
       if (travisReply) {
         await serverAddDoc(`conversations/${conversationId}/messages`, {
           conversationId,
@@ -211,7 +196,6 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // Sincronizar estado de la conversación
       await serverSetDoc('conversations', conversationId, {
         channel,
         status: 'bot',
@@ -231,7 +215,6 @@ export async function POST(req: NextRequest) {
         updatedAt: now,
       });
 
-      // Sincronizar Lead en CRM si es necesario
       await serverAddDoc('leads', {
         customerName: senderName,
         phone: from,

@@ -9,6 +9,7 @@ import {
   Linking,
   Vibration,
   AppState,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Speech from 'expo-speech';
@@ -23,7 +24,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
-import { MASTER_ADMIN_EMAILS } from '../lib/supervisorService';
+import { normalizePhoneForWhatsApp } from '../lib/supervisorService';
 import {
   presentSupervisorSafetyNotification,
   registerSupervisorForPushNotificationsAsync,
@@ -50,6 +51,7 @@ interface DriverPanicAlert {
 export function SupervisorPanicOverlay() {
   const [user, setUser] = useState<User | null>(auth.currentUser);
   const [supervisorCode, setSupervisorCode] = useState('');
+  const [isAdminUser, setIsAdminUser] = useState(false);
   const [alerts, setAlerts] = useState<DriverPanicAlert[]>([]);
   const [muted, setMuted] = useState(false);
 
@@ -66,16 +68,28 @@ export function SupervisorPanicOverlay() {
             getDoc(doc(db, 'users', u.uid)),
             getDoc(doc(db, 'supervisors', u.uid)),
           ]);
+          const uData = uSnap.data() || {};
+          const adminFlag = Boolean(
+            uData.isAdmin === true ||
+              ['admin', 'super_admin'].includes(String(uData.role || '')) ||
+              uData.rol === 'admin_global' ||
+              uData.is_owner === true
+          );
+          setIsAdminUser(adminFlag);
           const code =
-            uSnap.data()?.supervisorCode ||
-            uSnap.data()?.referralCode ||
+            uData.supervisorCode ||
+            uData.referralCode ||
             sSnap.data()?.supervisorCode ||
             '';
           setSupervisorCode(String(code).toUpperCase().trim());
-        } catch {}
+        } catch {
+          setIsAdminUser(false);
+        }
       } else {
         setAlerts([]);
         setSupervisorCode('');
+        setIsAdminUser(false);
+        alertedIdsRef.current.clear();
       }
     });
     return () => unsubAuth();
@@ -84,14 +98,17 @@ export function SupervisorPanicOverlay() {
   useEffect(() => {
     if (!user?.uid) return;
 
-    const email = (user.email || '').toLowerCase().trim();
-    const isMaster = MASTER_ADMIN_EMAILS.includes(email);
     const supUid = user.uid;
-
-    const q = query(
-      collection(db, 'safety_alerts'),
-      where('status', '==', 'driver_panic_active')
-    );
+    const q = isAdminUser
+      ? query(
+          collection(db, 'safety_alerts'),
+          where('status', 'in', ['driver_panic_active', 'active'])
+        )
+      : query(
+          collection(db, 'safety_alerts'),
+          where('supervisorId', '==', supUid),
+          where('status', 'in', ['driver_panic_active', 'active'])
+        );
 
     const unsub = onSnapshot(
       q,
@@ -99,7 +116,7 @@ export function SupervisorPanicOverlay() {
         const list: DriverPanicAlert[] = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<DriverPanicAlert, 'id'>) }))
           .filter((a) => {
-            if (isMaster) return true;
+            if (isAdminUser) return true;
             const alertSupId = String(a.supervisorId || '').trim();
             const alertSupCode = String(a.supervisorCode || '').toUpperCase().trim();
             return (
@@ -127,11 +144,13 @@ export function SupervisorPanicOverlay() {
           }
         }
       },
-      () => {}
+      (err) => {
+        console.warn('[SupervisorPanicOverlay] Snapshot error:', err);
+      }
     );
 
     return () => unsub();
-  }, [user?.uid, user?.email, supervisorCode]);
+  }, [user?.uid, isAdminUser, supervisorCode]);
 
   // Alarma sonora por voz + vibración mientras exista alerta activa sin silenciar
   useEffect(() => {
@@ -175,7 +194,7 @@ export function SupervisorPanicOverlay() {
   const mapsUrl = currentAlert.driverLocation?.latitude
     ? `https://maps.google.com/?q=${currentAlert.driverLocation.latitude},${currentAlert.driverLocation.longitude}`
     : null;
-  const waPhone = String(currentAlert.driverPhone || '').replace(/\D/g, '');
+  const waPhone = normalizePhoneForWhatsApp(currentAlert.driverPhone || '');
 
   const handleResolve = async (alertId: string) => {
     Vibration.cancel();
@@ -188,16 +207,23 @@ export function SupervisorPanicOverlay() {
         resolvedAt: Date.now(),
         updatedAt: Date.now(),
       });
-    } catch {}
+    } catch (err: any) {
+      Alert.alert(
+        'No se pudo cerrar la alerta',
+        'Verificá tu conexión o permisos e intentá nuevamente.'
+      );
+    }
   };
 
   return (
-    <Modal visible transparent animationType="fade">
+    <Modal visible transparent animationType="fade" onRequestClose={() => setMuted(true)}>
       <View style={styles.overlay}>
         <View style={styles.card}>
           <View style={styles.badge}>
             <Ionicons name="warning" size={16} color="#7F1D1D" />
-            <Text style={styles.badgeText}>ALERTA CRÍTICA · CONDUCTOR SOS</Text>
+            <Text style={styles.badgeText}>
+              ALERTA CRÍTICA · CONDUCTOR SOS{alerts.length > 1 ? ` (+${alerts.length - 1} más)` : ''}
+            </Text>
           </View>
 
           <Text style={styles.title}>🚨 Botón de Pánico Activado</Text>
@@ -250,7 +276,7 @@ export function SupervisorPanicOverlay() {
             {currentAlert.driverPhone ? (
               <TouchableOpacity
                 style={styles.callBtn}
-                onPress={() => Linking.openURL(`tel:${currentAlert.driverPhone}`)}
+                onPress={() => Linking.openURL(`tel:${currentAlert.driverPhone}`).catch(() => {})}
               >
                 <Ionicons name="call" size={18} color="#FFFFFF" />
                 <Text style={styles.btnText}>Llamar Chofer</Text>
@@ -260,7 +286,7 @@ export function SupervisorPanicOverlay() {
             {waPhone ? (
               <TouchableOpacity
                 style={styles.waBtn}
-                onPress={() => Linking.openURL(`https://wa.me/${waPhone}`)}
+                onPress={() => Linking.openURL(`https://wa.me/${waPhone}`).catch(() => {})}
               >
                 <Ionicons name="logo-whatsapp" size={18} color="#FFFFFF" />
                 <Text style={styles.btnText}>WhatsApp</Text>
@@ -271,7 +297,7 @@ export function SupervisorPanicOverlay() {
           {mapsUrl ? (
             <TouchableOpacity
               style={styles.mapBtn}
-              onPress={() => Linking.openURL(mapsUrl)}
+              onPress={() => Linking.openURL(mapsUrl).catch(() => {})}
             >
               <Ionicons name="location" size={18} color="#0F172A" />
               <Text style={[styles.btnText, { color: '#0F172A' }]}>

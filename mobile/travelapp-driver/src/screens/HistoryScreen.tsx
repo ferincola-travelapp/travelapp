@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, getDoc, limit } from 'firebase/firestore';
 import { useNavigation } from '@react-navigation/native';
 import { db, auth } from '../lib/firebase';
 import { Colors } from '../lib/constants';
@@ -11,25 +11,29 @@ export default function HistoryScreen() {
   const [trips, setTrips] = useState<any[]>([]);
   const [driverRating, setDriverRating] = useState<number>(5.0);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<'all' | 'today' | 'week'>('today');
 
   useEffect(() => {
     const fetchTrips = async () => {
       setLoading(true);
       try {
-        const user = auth.currentUser!;
+        const user = auth.currentUser;
+        if (!user) {
+          setTrips([]);
+          return;
+        }
         const driverDoc = await getDoc(doc(db, 'drivers', user.uid));
         if (driverDoc.exists() && typeof driverDoc.data().rating === 'number') {
           setDriverRating(driverDoc.data().rating);
         }
         const q = query(
           collection(db, 'trips'),
-          where('driverId', '==', user.uid)
+          where('driverId', '==', user.uid),
+          where('status', '==', 'completed'),
+          limit(50)
         );
         const snap = await getDocs(q);
         const list = snap.docs
           .map(d => ({ id: d.id, ...d.data() }))
-          .filter((t: any) => t.status === 'completed')
           .sort((a: any, b: any) => {
             const timeA = a.createdAt?.toDate ? a.createdAt.toDate().getTime() : (typeof a.createdAt === 'number' ? a.createdAt : 0);
             const timeB = b.createdAt?.toDate ? b.createdAt.toDate().getTime() : (typeof b.createdAt === 'number' ? b.createdAt : 0);
@@ -71,7 +75,7 @@ export default function HistoryScreen() {
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
-          <Text style={styles.summaryValue}>${totalEarnings}</Text>
+          <Text style={styles.summaryValue}>${totalEarnings.toLocaleString('es-AR')}</Text>
           <Text style={styles.summaryLabel}>Total ganado</Text>
         </View>
         <View style={styles.summaryDivider} />
@@ -102,13 +106,13 @@ export default function HistoryScreen() {
                   <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
                 </View>
                 <Text style={styles.cardDate}>{formatDate(item.createdAt)}</Text>
-                <Text style={styles.cardPrice}>${item.finalPrice || item.estimatedPrice} ARS</Text>
+                <Text style={styles.cardPrice}>${Number(item.finalPrice || item.estimatedPrice || 0).toLocaleString('es-AR')} ARS</Text>
               </View>
               <View style={styles.cardRoute}>
                 <Text style={styles.cardOrigin} numberOfLines={1}>🟢 {item.origin || 'Origen'}</Text>
                 <Text style={styles.cardDest} numberOfLines={1}>🔴 {item.destination}</Text>
               </View>
-              <Text style={styles.cardPassenger}>Pasajero: {item.userName || 'Usuario'}</Text>
+              <Text style={styles.cardPassenger}>Pasajero: {item.passengerName || item.userName || 'Usuario'}</Text>
             </View>
           )}
         />

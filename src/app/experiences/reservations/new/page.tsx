@@ -11,7 +11,7 @@ import {
   Briefcase, Percent, Award, ShoppingBag, X, Copy, Check, Smartphone
 } from 'lucide-react';
 import { collection, onSnapshot, setDoc, doc, getDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { auth, db } from '@/lib/firebase';
 import {
   Tour, OrganizedTripQuote, RoomCategory, calculateTimeToPayDeadline,
   IndependentSupplierService, CommercialAllocation, ServiceCategory,
@@ -192,9 +192,13 @@ function NewReservationForm() {
     setNaveIntentLoading(true);
     setCopiedSuccessLink(false);
     try {
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
       const resp = await fetch('/api/checkout/preference', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           externalPaymentId: fileCode,
           amount: amount || 1,

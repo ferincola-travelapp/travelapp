@@ -1,11 +1,66 @@
 // =============================================================================
-// TRAVIS KNOWLEDGE INGESTION API — PDF, Archivos de Texto y URLs
+// TRAVIS KNOWLEDGE INGESTION API — PDF, Archivos de Texto y URLs (Solo Admin + Anti-SSRF)
 // POST /api/travis/ingest
 // =============================================================================
 
 import { NextRequest, NextResponse } from 'next/server';
+import dns from 'dns/promises';
+import net from 'net';
+import { requireAdmin } from '@/lib/api-auth';
 
 export const maxDuration = 60;
+
+function isPrivateOrBlockedIp(ip: string): boolean {
+  const clean = ip.toLowerCase().trim();
+  if (clean === '::1' || clean === '::') return true;
+  if (clean.startsWith('fe80:') || clean.startsWith('fc') || clean.startsWith('fd')) return true;
+  if (clean.startsWith('::ffff:')) {
+    return isPrivateOrBlockedIp(clean.slice(7));
+  }
+  if (net.isIPv4(clean)) {
+    const parts = clean.split('.').map(Number);
+    if (parts[0] === 10) return true;
+    if (parts[0] === 127) return true;
+    if (parts[0] === 0) return true;
+    if (parts[0] === 169 && parts[1] === 254) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
+  }
+  return false;
+}
+
+async function assertPublicSafeUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Protocolo no permitido.');
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (
+    hostname === 'localhost' ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal') ||
+    hostname === 'metadata.google.internal'
+  ) {
+    throw new Error('Destino de red interna bloqueado.');
+  }
+  if (net.isIP(hostname)) {
+    if (isPrivateOrBlockedIp(hostname)) {
+      throw new Error('IP privada o reservada bloqueada.');
+    }
+    return parsed;
+  }
+  const records = await dns.lookup(hostname, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error('No se pudo resolver el host.');
+  }
+  for (const r of records) {
+    if (isPrivateOrBlockedIp(r.address)) {
+      throw new Error('El host resuelve a una IP privada o de metadatos.');
+    }
+  }
+  return parsed;
+}
 
 function htmlToCleanText(html: string): { title: string; text: string } {
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -84,10 +139,12 @@ async function extractPdfWithGemini(base64Data: string, fileName: string): Promi
 }
 
 export async function POST(req: NextRequest) {
+  const authRes = await requireAdmin(req);
+  if (authRes.error) return authRes.error;
+
   try {
     const contentType = req.headers.get('content-type') || '';
 
-    // 1. Ingesta desde URL
     if (contentType.includes('application/json')) {
       const body = await req.json();
       const rawUrl = String(body.url || '').trim();
@@ -98,10 +155,13 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const safeUrl = await assertPublicSafeUrl(rawUrl);
+
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 15000);
-      const res = await fetch(rawUrl, {
+      const res = await fetch(safeUrl.toString(), {
         signal: controller.signal,
+        redirect: 'error',
         headers: {
           'User-Agent': 'Mozilla/5.0 (compatible; TravelAppTravisBot/1.0)',
           Accept: 'text/html,application/xhtml+xml,text/plain',
@@ -127,14 +187,13 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({
         success: true,
-        title: title || rawUrl,
+        title: title || safeUrl.toString(),
         content: text,
         sourceType: 'url',
-        sourceUrl: rawUrl,
+        sourceUrl: safeUrl.toString(),
       });
     }
 
-    // 2. Ingesta desde Archivo (PDF / TXT / MD / CSV)
     if (contentType.includes('multipart/form-data')) {
       const formData = await req.formData();
       const file = formData.get('file') as File | null;
@@ -167,7 +226,6 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // Archivos de texto plano (.txt, .md, .csv)
       const textContent = (await file.text()).trim().slice(0, 35000);
       if (!textContent) {
         return NextResponse.json(
@@ -190,7 +248,7 @@ export async function POST(req: NextRequest) {
     console.error('[Travis Ingest] Error:', error);
     return NextResponse.json(
       { error: error?.message || 'Error procesando el documento o URL.' },
-      { status: 500 }
+      { status: 400 }
     );
   }
 }

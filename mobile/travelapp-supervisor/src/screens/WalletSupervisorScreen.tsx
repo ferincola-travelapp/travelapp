@@ -2,12 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, TextInput } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, query, where, doc, getDoc, setDoc, addDoc, serverTimestamp, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, orderBy, doc, getDoc, setDoc, addDoc, serverTimestamp, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
 import { subscribeToRealFleet, FleetMetrics } from '../lib/supervisorService';
 
 interface PayoutItem {
   id: string;
+  shortId: string;
   amount: number;
   status: string;
   date: string;
@@ -61,7 +62,8 @@ export default function WalletSupervisorScreen({ route, navigation }: any) {
     try {
       const q = query(
         collection(db, 'payout_requests'),
-        where('supervisorId', '==', uid)
+        where('supervisorId', '==', uid),
+        orderBy('createdAt', 'desc')
       );
 
       const unsub = onSnapshot(
@@ -78,7 +80,8 @@ export default function WalletSupervisorScreen({ route, navigation }: any) {
             });
 
             list.push({
-              id: docSnap.id.slice(0, 8).toUpperCase(),
+              id: docSnap.id,
+              shortId: docSnap.id.slice(0, 8).toUpperCase(),
               amount: Number(data.amount || 0),
               status: data.status === 'approved' ? 'Pagado' : data.status === 'rejected' ? 'Rechazado' : 'En Proceso',
               date: dateStr,
@@ -145,7 +148,13 @@ export default function WalletSupervisorScreen({ route, navigation }: any) {
       );
     } catch (err: any) {
       console.warn('Error al solicitar retiro:', err);
-      Alert.alert('Error', 'No se pudo registrar la solicitud. Verificá tu conexión.');
+      const isPermErr = String(err?.code || '').includes('permission-denied');
+      Alert.alert(
+        isPermErr ? 'CBU Guardado · Solicitud por Administración' : 'Error',
+        isPermErr
+          ? `Tu CBU/Alias (${cbuAlias.trim()}) quedó guardado en tu perfil. Para seguridad financiera, las liquidaciones las emite Administración Central (soporte@travelapp.ar).`
+          : 'No se pudo registrar la solicitud. Verificá tu conexión.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -199,10 +208,10 @@ export default function WalletSupervisorScreen({ route, navigation }: any) {
         />
 
         <TouchableOpacity
-          disabled={submitting}
+          disabled={loadingPayouts || submitting}
           style={[
             styles.payoutBtn,
-            { backgroundColor: availableCommission > 0 ? '#10B981' : '#94A3B8' },
+            { backgroundColor: availableCommission > 0 && !loadingPayouts ? '#10B981' : '#94A3B8' },
           ]}
           onPress={handleRequestPayout}
           activeOpacity={0.85}
@@ -239,7 +248,7 @@ export default function WalletSupervisorScreen({ route, navigation }: any) {
         payouts.map((item) => (
           <View key={item.id} style={styles.historyCard}>
             <View>
-              <Text style={styles.itemTitle}>Liquidación #{item.id}</Text>
+              <Text style={styles.itemTitle}>Liquidación #{item.shortId}</Text>
               <Text style={styles.itemId}>Fecha: {item.date}</Text>
             </View>
 

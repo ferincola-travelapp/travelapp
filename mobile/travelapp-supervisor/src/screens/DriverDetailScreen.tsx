@@ -13,7 +13,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { DriverItem, updateDriverComplianceAndDocs } from '../lib/supervisorService';
+import {
+  DriverItem,
+  normalizePhoneForWhatsApp,
+  updateDriverComplianceAndDocs,
+} from '../lib/supervisorService';
 
 export default function DriverDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -41,17 +45,18 @@ export default function DriverDetailScreen({ route, navigation }: any) {
 
   const handleWhatsApp = () => {
     if (!driver.phone) return;
-    const cleanPhone = driver.phone.replace(/[^0-9]/g, '');
+    const cleanPhone = normalizePhoneForWhatsApp(driver.phone);
+    if (!cleanPhone) return;
     Linking.openURL(
       `https://wa.me/${cleanPhone}?text=Hola%20${encodeURIComponent(
         driver.name
       )},%20te%20contacto%20desde%20Supervisión%20TravelApp.`
-    );
+    ).catch(() => {});
   };
 
   const handleCall = () => {
     if (!driver.phone) return;
-    Linking.openURL(`tel:${driver.phone}`);
+    Linking.openURL(`tel:${driver.phone}`).catch(() => {});
   };
 
   const handleSaveDocs = async () => {
@@ -63,8 +68,13 @@ export default function DriverDetailScreen({ route, navigation }: any) {
     const isValidDateString = (val: string) => {
       if (!val) return true;
       if (!dateRegex.test(val)) return false;
-      const d = new Date(`${val}T00:00:00`);
-      return !isNaN(d.getTime());
+      const [y, m, dNum] = val.split('-').map(Number);
+      const d = new Date(y, m - 1, dNum);
+      return (
+        d.getFullYear() === y &&
+        d.getMonth() === m - 1 &&
+        d.getDate() === dNum
+      );
     };
 
     if (!isValidDateString(cleanIns) || !isValidDateString(cleanLic) || !isValidDateString(cleanRto)) {
@@ -95,6 +105,29 @@ export default function DriverDetailScreen({ route, navigation }: any) {
       Alert.alert('Error', 'No se pudieron actualizar los vencimientos.');
     } finally {
       setSavingDocs(false);
+    }
+  };
+
+  const handleApproveDriver = async () => {
+    setTogglingStatus(true);
+    try {
+      await updateDriverComplianceAndDocs(driver.id, {
+        isApproved: true,
+        isSuspended: false,
+      });
+      setDriver({
+        ...driver,
+        isApproved: true,
+        isSuspended: false,
+      });
+      Alert.alert(
+        'Conductor Habilitado',
+        `${driver.name} quedó aprobado para conectarse y recibir viajes en TravelCab.`
+      );
+    } catch (e) {
+      Alert.alert('Error', 'No se pudo aprobar el conductor.');
+    } finally {
+      setTogglingStatus(false);
     }
   };
 
@@ -243,7 +276,7 @@ export default function DriverDetailScreen({ route, navigation }: any) {
           style={styles.mapBtn}
           onPress={() => navigation.navigate('FleetMap', { driverId: driver.id })}
         >
-          <Ionicons name="map-outline" size={18} color="#0F172A" />
+          <Ionicons name="map-outline" size={18} color="#FFFFFF" />
           <Text style={styles.mapBtnText}>Ver en Mapa</Text>
         </TouchableOpacity>
       </View>
@@ -304,6 +337,33 @@ export default function DriverDetailScreen({ route, navigation }: any) {
         </View>
       </View>
 
+      {/* Documentación Adjunta por el Chofer */}
+      {driver.documents && Object.values(driver.documents).some((v) => typeof v === 'string' && v.length > 0) ? (
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Documentación Adjunta</Text>
+          {[
+            { key: 'driverLicense', label: 'Licencia de Conducir' },
+            { key: 'criminalRecord', label: 'Antecedentes / Reincidencia' },
+            { key: 'cedula', label: 'Cédula del Vehículo' },
+            { key: 'rto', label: 'RTO / VTV' },
+            { key: 'seguro', label: 'Póliza de Seguro' },
+          ].map((docItem) => {
+            const uri = driver.documents?.[docItem.key];
+            if (!uri || typeof uri !== 'string') return null;
+            return (
+              <View key={docItem.key} style={{ marginBottom: 12 }}>
+                <Text style={styles.inputLabel}>{docItem.label}</Text>
+                <Image
+                  source={{ uri }}
+                  style={{ width: '100%', height: 150, borderRadius: 10, backgroundColor: '#0F172A' }}
+                  resizeMode="cover"
+                />
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+
       {/* Semáforo Documental: Gestión de Vencimientos */}
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>Vencimientos Documentales (Formato AAAA-MM-DD)</Text>
@@ -351,6 +411,30 @@ export default function DriverDetailScreen({ route, navigation }: any) {
           )}
         </TouchableOpacity>
       </View>
+
+      {/* Aprobar Alta Pendiente */}
+      {!driver.isApproved && !driver.isSuspended ? (
+        <TouchableOpacity
+          style={[
+            styles.suspendBtn,
+            { backgroundColor: '#10B981', borderColor: '#10B981', marginBottom: 12 },
+          ]}
+          onPress={handleApproveDriver}
+          disabled={togglingStatus}
+          activeOpacity={0.85}
+        >
+          {togglingStatus ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <>
+              <Ionicons name="checkmark-done-circle-outline" size={18} color="#FFFFFF" />
+              <Text style={[styles.suspendBtnText, { color: '#FFFFFF' }]}>
+                Aprobar Conductor para Operar
+              </Text>
+            </>
+          )}
+        </TouchableOpacity>
+      ) : null}
 
       {/* Control Operativo de Guardia */}
       <TouchableOpacity

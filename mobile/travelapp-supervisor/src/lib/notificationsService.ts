@@ -29,6 +29,8 @@ export async function registerSupervisorForPushNotificationsAsync(uid: string): 
       await Notifications.setNotificationChannelAsync('safety_alerts', {
         name: 'Emergencias y Pánico SOS',
         importance: Notifications.AndroidImportance.MAX,
+        sound: 'default',
+        enableVibrate: true,
         vibrationPattern: [0, 600, 200, 600, 200, 600],
         lightColor: '#EF4444',
       });
@@ -73,6 +75,22 @@ export async function registerSupervisorForPushNotificationsAsync(uid: string): 
     console.warn('[Supervisor Notifications] Error registering push token:', err);
     return null;
   }
+}
+
+export async function clearSupervisorPushToken(uid: string): Promise<void> {
+  if (!uid) return;
+  await Promise.all([
+    setDoc(
+      doc(db, 'supervisors', uid),
+      { expoPushToken: null, pushToken: null, pushUpdatedAt: Date.now() },
+      { merge: true }
+    ).catch(() => {}),
+    setDoc(
+      doc(db, 'users', uid),
+      { expoPushToken: null, pushToken: null, pushUpdatedAt: Date.now() },
+      { merge: true }
+    ).catch(() => {}),
+  ]);
 }
 
 export async function presentSupervisorSafetyNotification({

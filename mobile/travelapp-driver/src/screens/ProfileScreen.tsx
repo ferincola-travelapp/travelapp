@@ -3,10 +3,12 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Lin
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
-import { auth, db } from '../lib/firebase';
-import { doc, updateDoc, onSnapshot, collection, query, where, deleteDoc } from 'firebase/firestore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { auth, db, uploadDriverImageToStorage } from '../lib/firebase';
+import { doc, updateDoc, setDoc, onSnapshot, collection, query, where, limit } from 'firebase/firestore';
 import { signOut, deleteUser } from 'firebase/auth';
 import { Colors } from '../lib/constants';
+import { clearDriverPushToken } from '../lib/notificationsService';
 
 export default function ProfileScreen() {
   const navigation = useNavigation<any>();
@@ -22,7 +24,10 @@ export default function ProfileScreen() {
   const [registrationType, setRegistrationType] = useState<'direct' | 'supervisor'>('direct');
   const [supervisorCode, setSupervisorCode] = useState<string>('');
   const [driverPhotoUrl, setDriverPhotoUrl] = useState<string>('');
-  const [driverStatus, setDriverStatus] = useState<string>('active');
+  const [driverStatus, setDriverStatus] = useState<string>('Pendiente');
+  const [driverApproved, setDriverApproved] = useState<boolean>(false);
+  const [driverSuspended, setDriverSuspended] = useState<boolean>(false);
+  const [driverDocs, setDriverDocs] = useState<Record<string, any>>({});
   const [mpLinked, setMpLinked] = useState<boolean>(false);
 
   // Vehicle State (100% Real from Firestore)
@@ -43,14 +48,19 @@ export default function ProfileScreen() {
         const data = snap.data();
         if (typeof data.rating === 'number') setDriverRating(data.rating);
         if (typeof data.totalTrips === 'number') setTotalTrips(data.totalTrips);
-        setRegistrationType(data.registrationType === 'supervisor' || data.referredBySupervisorCode ? 'supervisor' : 'direct');
-        setSupervisorCode(data.referredBySupervisorCode || '');
-        if (data.photoUrl) setDriverPhotoUrl(data.photoUrl);
+        const resolvedSupCode = String(data.supervisorCode || data.referredBySupervisorCode || '').trim();
+        setRegistrationType(data.registrationType === 'supervisor' || Boolean(resolvedSupCode) ? 'supervisor' : 'direct');
+        setSupervisorCode(resolvedSupCode);
+        if (data.photoUrl || data.photoURL) setDriverPhotoUrl(data.photoUrl || data.photoURL);
         if (data.status) setDriverStatus(data.status);
-        const hasMpToken = Boolean(
-          data.mpDriverAccessToken || data.mpCredentials?.accessToken || data.mpAccessToken
+        setDriverSuspended(Boolean(data.isSuspended));
+        setDriverApproved(
+          !data.isSuspended &&
+            (data.isApproved === true ||
+              ['Activo', 'active', 'approved'].includes(String(data.status || '')))
         );
-        setMpLinked(Boolean(data.mpLinked && (hasMpToken || data.mpStatus === 'active')));
+        setDriverDocs(data.documents || {});
+        setMpLinked(Boolean(data.mpLinked || data.mercadoPagoLinked || data.mpStatus === 'active'));
         if (data.activeVehicle) {
           setVehicleData({
             brand: data.activeVehicle.brand || '',
@@ -67,10 +77,11 @@ export default function ProfileScreen() {
     const qTrips = query(
       collection(db, 'trips'),
       where('driverId', '==', user.uid),
-      where('status', '==', 'completed')
+      where('status', '==', 'completed'),
+      limit(100)
     );
     const unsubTrips = onSnapshot(qTrips, (snap) => {
-      setTotalTrips(snap.size);
+      setTotalTrips((prev) => Math.max(prev, snap.size));
     });
 
     return () => {
@@ -86,16 +97,13 @@ export default function ProfileScreen() {
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [16, 9],
-      quality: 0.4,
-      base64: true,
+      quality: 0.6,
     });
-    if (!result.canceled && result.assets[0]) {
-      const asset = result.assets[0];
-      const uri = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
-      setVehicleData((prev) => ({ ...prev, photoUrl: uri }));
+    if (!result.canceled && result.assets[0]?.uri) {
+      setVehicleData((prev) => ({ ...prev, photoUrl: result.assets[0].uri }));
     }
   };
 
@@ -106,16 +114,24 @@ export default function ProfileScreen() {
     }
     setSavingVehicle(true);
     try {
+      let uploadedPhotoUrl = vehicleData.photoUrl || '';
+      if (user?.uid && uploadedPhotoUrl && !/^https?:\/\//i.test(uploadedPhotoUrl)) {
+        uploadedPhotoUrl = await uploadDriverImageToStorage(
+          uploadedPhotoUrl,
+          `drivers/${user.uid}/vehicle_${Date.now()}.jpg`
+        );
+      }
       const normalizedVehicle = {
         ...vehicleData,
         brand: vehicleData.brand.trim(),
         plate: vehicleData.plate.trim().toUpperCase(),
         color: vehicleData.color.trim(),
+        photoUrl: uploadedPhotoUrl,
       };
       if (user) {
         await updateDoc(doc(db, 'drivers', user.uid), {
           activeVehicle: normalizedVehicle,
-          vehiclePhotoUrl: normalizedVehicle.photoUrl || null,
+          vehiclePhotoUrl: uploadedPhotoUrl || null,
           updatedAt: Date.now(),
         });
       }
@@ -133,7 +149,22 @@ export default function ProfileScreen() {
   const handleLogout = () => {
     Alert.alert('Cerrar sesión', '¿Seguro que querés salir?', [
       { text: 'Cancelar', style: 'cancel' },
-      { text: 'Salir', style: 'destructive', onPress: () => signOut(auth) },
+      {
+        text: 'Salir',
+        style: 'destructive',
+        onPress: async () => {
+          const uid = auth.currentUser?.uid;
+          if (uid) {
+            await Promise.all([
+              updateDoc(doc(db, 'drivers', uid), { isOnline: false, updatedAt: Date.now() }).catch(() => {}),
+              setDoc(doc(db, 'drivers_public', uid), { isOnline: false, updatedAt: Date.now() }, { merge: true }).catch(() => {}),
+              clearDriverPushToken(uid),
+              AsyncStorage.removeItem('travelapp_driver_saved_credentials').catch(() => {}),
+            ]);
+          }
+          await signOut(auth).catch(() => {});
+        },
+      },
     ]);
   };
 
@@ -148,10 +179,20 @@ export default function ProfileScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              if (auth.currentUser) {
-                const uid = auth.currentUser.uid;
-                await deleteDoc(doc(db, 'drivers', uid)).catch(() => {});
-                await deleteUser(auth.currentUser);
+              const current = auth.currentUser;
+              if (current) {
+                const uid = current.uid;
+                await Promise.all([
+                  updateDoc(doc(db, 'drivers', uid), {
+                    isOnline: false,
+                    deletionRequested: true,
+                    updatedAt: Date.now(),
+                  }).catch(() => {}),
+                  setDoc(doc(db, 'drivers_public', uid), { isOnline: false, updatedAt: Date.now() }, { merge: true }).catch(() => {}),
+                  clearDriverPushToken(uid),
+                  AsyncStorage.removeItem('travelapp_driver_saved_credentials').catch(() => {}),
+                ]);
+                await deleteUser(current);
               }
             } catch (e: any) {
               Alert.alert(
@@ -168,15 +209,15 @@ export default function ProfileScreen() {
   const handleSupportOption = (type: 'emergency' | 'whatsapp' | 'travis' | 'phone' | 'email') => {
     setSupportModalVisible(false);
     if (type === 'emergency') {
-      Linking.openURL('tel:911');
+      Linking.openURL('tel:911').catch(() => {});
     } else if (type === 'phone') {
-      Linking.openURL('tel:08102200018');
+      Linking.openURL('tel:08102200018').catch(() => {});
     } else if (type === 'email') {
-      Linking.openURL('mailto:soporte@travelapp.ar?subject=Soporte%20Conductor%20TravelApp');
+      Linking.openURL('mailto:soporte@travelapp.ar?subject=Soporte%20Conductor%20TravelApp').catch(() => {});
     } else if (type === 'whatsapp') {
-      Linking.openURL('https://wa.me/?text=Hola%2C%20necesito%20soporte%20como%20conductor%20en%20TravelApp.');
+      Linking.openURL('mailto:soporte@travelapp.ar?subject=Consulta%20Conductor%20TravelCab').catch(() => {});
     } else if (type === 'travis') {
-      Linking.openURL('https://travelapp.ar/support');
+      Linking.openURL('https://travelapp.ar').catch(() => {});
     }
   };
 
@@ -218,9 +259,17 @@ export default function ProfileScreen() {
           <Text style={styles.email}>{user?.email}</Text>
           <View style={styles.badgeRow}>
             <View style={styles.badge}>
-              <Ionicons name="shield-checkmark" size={14} color={Colors.success} />
+              <Ionicons
+                name={driverSuspended ? 'ban' : driverApproved ? 'shield-checkmark' : 'time-outline'}
+                size={14}
+                color={driverSuspended ? Colors.danger : driverApproved ? Colors.success : '#D97706'}
+              />
               <Text style={styles.badgeText}>
-                {driverStatus === 'active' || driverStatus === 'approved' ? 'Socio Habilitado 🟢' : 'En Verificación 🟡'}
+                {driverSuspended
+                  ? 'Cuenta Suspendida 🔴'
+                  : driverApproved
+                    ? 'Socio Habilitado 🟢'
+                    : `En Verificación (${driverStatus}) 🟡`}
               </Text>
             </View>
             <View style={styles.badge}>
@@ -342,12 +391,15 @@ export default function ProfileScreen() {
             </View>
 
             <View style={styles.formGroup}>
-              <Text style={styles.label}>Categoría Habilitada</Text>
+              <Text style={styles.label}>Categoría Habilitada (Solo Lectura)</Text>
               <TextInput
-                style={styles.input}
+                style={[styles.input, { backgroundColor: '#F1F5F9', color: Colors.textSecondary }]}
                 value={vehicleData.category}
-                onChangeText={(text) => setVehicleData({ ...vehicleData, category: text })}
+                editable={false}
               />
+              <Text style={{ fontSize: 11, color: Colors.textMuted, marginTop: 4 }}>
+                La categoría habilitada solo puede ser modificada por soporte o tu supervisor.
+              </Text>
             </View>
 
             <View style={styles.formGroup}>
@@ -394,26 +446,51 @@ export default function ProfileScreen() {
             <Text style={styles.modalSubtitle}>Estado de tus documentos verificados en Concorde 360 ({registrationType === 'supervisor' ? 'Vía Supervisor' : 'Alta Directa'}).</Text>
 
             <View style={styles.docItem}>
-              <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+              <Ionicons
+                name={driverDocs.driverLicense ? 'checkmark-circle' : 'time-outline'}
+                size={20}
+                color={driverDocs.driverLicense ? Colors.success : Colors.accent}
+              />
               <View style={{ flex: 1 }}>
                 <Text style={styles.docName}>Licencia de Conducir Profesional</Text>
-                <Text style={styles.docStatus}>Presentada en legajo digital · Vigente 🟢</Text>
+                <Text style={styles.docStatus}>
+                  {driverDocs.driverLicense
+                    ? 'Cargada en legajo digital · En validación'
+                    : 'Pendiente de carga o validación administrativa'}
+                </Text>
               </View>
             </View>
 
             <View style={styles.docItem}>
-              <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+              <Ionicons
+                name={driverDocs.cedula || driverDocs.seguro ? 'checkmark-circle' : 'time-outline'}
+                size={20}
+                color={driverDocs.cedula || driverDocs.seguro ? Colors.success : Colors.accent}
+              />
               <View style={{ flex: 1 }}>
                 <Text style={styles.docName}>Cédula y Seguro Automotor</Text>
-                <Text style={styles.docStatus}>Dominio {vehicleData.plate || 'Registrado'} · Vigente 🟢</Text>
+                <Text style={styles.docStatus}>
+                  Dominio {vehicleData.plate || 'Sin patente'} ·{' '}
+                  {driverDocs.cedula && driverDocs.seguro
+                    ? 'Adjuntados en legajo'
+                    : 'Revisá tu legajo con soporte'}
+                </Text>
               </View>
             </View>
 
             <View style={styles.docItem}>
-              <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+              <Ionicons
+                name={driverDocs.criminalRecord ? 'checkmark-circle' : 'time-outline'}
+                size={20}
+                color={driverDocs.criminalRecord ? Colors.success : Colors.accent}
+              />
               <View style={{ flex: 1 }}>
                 <Text style={styles.docName}>Certificado de Antecedentes</Text>
-                <Text style={styles.docStatus}>Verificado por Compliance · Vigente 🟢</Text>
+                <Text style={styles.docStatus}>
+                  {driverDocs.criminalRecord
+                    ? 'Cargado en legajo digital · Sujeto a revisión'
+                    : 'Pendiente de carga o revisión'}
+                </Text>
               </View>
             </View>
 

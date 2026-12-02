@@ -1,8 +1,6 @@
 // =============================================================================
 // DRIVER ASSIGNED PUSH TO PASSENGER
 // POST /api/trips/driver-assigned-push
-// Disparado automáticamente por la app Conductor al aceptar un viaje para
-// enviar el Push Pop en segundo plano con foto de perfil + auto + datos.
 // =============================================================================
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -22,9 +20,7 @@ export async function POST(req: NextRequest) {
     const authRes = await requireAuth(req);
     if (authRes.error) return authRes.error;
 
-    const authHeader = req.headers.get('authorization') || req.headers.get('Authorization') || '';
-    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
-
+    const bearerToken = authRes.idToken;
     const body = await req.json();
     const {
       tripId,
@@ -53,7 +49,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    const userSnap = await adminAwareGetDoc('users', passengerId, bearerToken);
+    const tripSnap = await adminAwareGetDoc('trips', String(tripId), bearerToken).catch(() => null);
+    if (!tripSnap?.exists || !tripSnap.data()) {
+      return NextResponse.json({ error: 'Viaje no encontrado.' }, { status: 404 });
+    }
+    const tripData = tripSnap.data();
+    if (tripData.driverId !== authRes.user.uid && !authRes.user.isAdmin) {
+      return NextResponse.json(
+        { error: 'Solo el conductor asignado al viaje puede emitir esta notificación.' },
+        { status: 403 }
+      );
+    }
+
+    const targetPassengerId = String(tripData.passengerId || tripData.userId || passengerId);
+    const userSnap = await adminAwareGetDoc('users', targetPassengerId);
     if (!userSnap.exists) {
       return NextResponse.json({ success: true, sent: 0, reason: 'passenger_not_found' });
     }

@@ -40,10 +40,10 @@ interface CompanyVoucherConfig {
 }
 
 const DEFAULT_COMPANY_CONFIG: CompanyVoucherConfig = {
-  companyName: 'TravelApp Argentina S.A.',
-  cuit: '30-71882390-4',
-  address: 'Av. Del Libertador 2440, CABA',
-  phone: '+54 11 5234-8000',
+  companyName: 'TravelApp S.A.S.',
+  cuit: '30-71922034-3',
+  address: 'Perú 1961, Yerba Buena, Tucumán (CP 4107)',
+  phone: '+54 9 381 200-0712',
   email: 'soporte@travelapp.ar',
   logoUrl: '',
   footerText: 'Documento oficial de trazabilidad logística y comprobante de recibo de servicio.',
@@ -323,7 +323,10 @@ function normalizeStatus(status: any): ExtendedTrip['status'] {
       };
     }
 
-    const totalRev = filteredTrips.reduce((acc, t) => acc + (t.price || 0), 0);
+    const completedTrips = filteredTrips.filter(
+      (t) => t.status === 'Completado' || (t.status as string) === 'completed'
+    );
+    const totalRev = completedTrips.reduce((acc, t) => acc + (t.price || 0), 0);
     const totalDist = filteredTrips.reduce((acc, t) => acc + (t.distanceKm || 0), 0);
     const totalDur = filteredTrips.reduce((acc, t) => acc + (t.durationMinutes || 0), 0);
 

@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   doc,
   getDoc,
+  setDoc,
   updateDoc,
   runTransaction,
   Timestamp,
@@ -71,7 +72,13 @@ export default function TripRequestScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
-  const { trip } = route.params;
+  const trip = route.params?.trip;
+
+  useEffect(() => {
+    if (!trip?.id) {
+      navigation.goBack();
+    }
+  }, [trip?.id]);
 
   const [loading, setLoading] = useState(false);
   const [incomingCfg, setIncomingCfg] =
@@ -90,6 +97,7 @@ export default function TripRequestScreen() {
 
   const slideAnim = useRef(new Animated.Value(0)).current;
   const alertedTripRef = useRef<string | null>(null);
+  const handledRef = useRef(false);
 
   // Coordenadas Origen (Pasajero) y Destino
   const originCoords = trip?.originCoords || {
@@ -205,7 +213,9 @@ export default function TripRequestScreen() {
     let unsubTrip: (() => void) | undefined;
     if (trip?.id) {
       unsubTrip = onSnapshot(doc(db, 'trips', trip.id), (snap) => {
+        if (handledRef.current) return;
         if (!snap.exists()) {
+          handledRef.current = true;
           stopTripRequestAlertSound();
           Vibration.cancel();
           navigation.goBack();
@@ -213,7 +223,16 @@ export default function TripRequestScreen() {
         }
         const data = snap.data();
         const currentUid = auth.currentUser?.uid;
+        if (data.status === 'cancelled') {
+          handledRef.current = true;
+          stopTripRequestAlertSound();
+          Vibration.cancel();
+          Alert.alert('Viaje cancelado', 'El pasajero canceló la solicitud.');
+          navigation.goBack();
+          return;
+        }
         if (data.status !== 'searching' && data.driverId !== currentUid) {
+          handledRef.current = true;
           stopTripRequestAlertSound();
           Vibration.cancel();
           Alert.alert('Viaje ya asignado', 'Este viaje ya fue tomado por otro conductor.');
@@ -230,11 +249,12 @@ export default function TripRequestScreen() {
     };
   }, [trip?.id]);
 
-  // Cuenta regresiva editable
+  // Cuenta regresiva editable (al vencer rechaza para no repetir loop)
   useEffect(() => {
     if (secondsLeft <= 0) {
-      stopAlerts();
-      navigation.goBack();
+      if (!handledRef.current) {
+        handleReject();
+      }
       return;
     }
     const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
@@ -253,6 +273,7 @@ export default function TripRequestScreen() {
     : Math.max(0, Math.round(totalToCollect * (1 - commissionPct / 100)));
 
   const handleAccept = async () => {
+    if (!trip?.id || handledRef.current) return;
     stopAlerts();
     setLoading(true);
     try {
@@ -262,6 +283,20 @@ export default function TripRequestScreen() {
       const driverRef = doc(db, 'drivers', user.uid);
       const driverSnap = await getDoc(driverRef);
       const driverData: any = driverSnap.data() || {};
+
+      const isDriverApproved =
+        !driverData?.isSuspended &&
+        (driverData?.isApproved === true ||
+          ['Activo', 'active', 'approved'].includes(String(driverData?.status || '')));
+      if (!isDriverApproved) {
+        Alert.alert(
+          'Cuenta no habilitada',
+          driverData?.isSuspended
+            ? 'Tu cuenta está suspendida.'
+            : 'Tu cuenta está pendiente de aprobación por Concorde 360.'
+        );
+        return;
+      }
 
       const rawName =
         driverData?.firstName ||
@@ -300,18 +335,19 @@ export default function TripRequestScreen() {
       const isMercadoPago = trip?.paymentMethod === 'Mercado Pago';
       const isRewards = trip?.paymentMethod === 'Rewards';
       const driverHasMpOAuth = Boolean(
-        driverData?.mpLinked &&
-          (driverData?.mpDriverAccessToken ||
-            driverData?.mpCredentials?.accessToken ||
-            driverData?.mpAccessToken)
+        driverData?.mpLinked || driverData?.mercadoPagoLinked || driverData?.mpStatus === 'active'
       );
 
       const tripDocRef = doc(db, 'trips', trip.id);
 
-      // Asignación atómica mediante transacción para envío automático inmediato a Fase 1
+      // Asignación atómica mediante transacción (sin tocar paymentMethod para cumplir firestore.rules)
       await runTransaction(db, async (tx) => {
         const latestTripSnap = await tx.get(tripDocRef);
-        if (!latestTripSnap.exists() || latestTripSnap.data()?.status !== 'searching') {
+        if (!latestTripSnap.exists()) {
+          throw new Error('TRIP_ALREADY_TAKEN');
+        }
+        const latestData = latestTripSnap.data();
+        if (latestData?.status !== 'searching' || latestData?.driverId) {
           throw new Error('TRIP_ALREADY_TAKEN');
         }
 
@@ -333,7 +369,6 @@ export default function TripRequestScreen() {
           driverMpLinked: driverHasMpOAuth,
           acceptedAt: Timestamp.now(),
           updatedAt: Timestamp.now(),
-          paymentMethod: trip?.paymentMethod || 'Efectivo',
           paymentStatus: isRewards || isMercadoPago ? 'awaiting_payment' : 'pending',
         };
         if (trip?.pin) updatePayload.pin = trip.pin;
@@ -341,7 +376,14 @@ export default function TripRequestScreen() {
         tx.update(tripDocRef, updatePayload);
       });
 
-      // Enviar Push automático al celular del pasajero (con foto de perfil + auto + patente enmascarada)
+      handledRef.current = true;
+
+      await Promise.all([
+        setDoc(doc(db, 'drivers', user.uid), { currentTripId: trip.id, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {}),
+        setDoc(doc(db, 'drivers_public', user.uid), { currentTripId: trip.id, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {}),
+      ]);
+
+      // Enviar Push automático al celular del pasajero
       if (trip?.passengerId) {
         const idToken = await user.getIdToken().catch(() => null);
         if (idToken) {
@@ -372,16 +414,17 @@ export default function TripRequestScreen() {
         }
       }
 
-      // En viajes con Mercado Pago el pasajero abona por Checkout Pro (con Split al conductor)
-      // ANTES de iniciar el viaje; ActiveTripScreen bloquea "Iniciar viaje" hasta ver paymentStatus === 'paid'.
-      navigation.navigate('ActiveTrip', { tripId: trip.id });
+      navigation.replace('ActiveTrip', { tripId: trip.id });
     } catch (err: any) {
       if (err?.message === 'TRIP_ALREADY_TAKEN') {
-        Alert.alert(
-          'Viaje no disponible',
-          'Lo sentimos, este viaje ya fue tomado por otro conductor o fue cancelado.'
-        );
-        navigation.goBack();
+        if (!handledRef.current) {
+          handledRef.current = true;
+          Alert.alert(
+            'Viaje no disponible',
+            'Lo sentimos, este viaje ya fue tomado por otro conductor o fue cancelado.'
+          );
+          navigation.goBack();
+        }
         return;
       }
       console.error('Error accepting trip:', err);
@@ -395,6 +438,8 @@ export default function TripRequestScreen() {
   };
 
   const handleReject = async () => {
+    if (handledRef.current) return;
+    handledRef.current = true;
     stopAlerts();
     try {
       const user = auth.currentUser;

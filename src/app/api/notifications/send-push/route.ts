@@ -1,15 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
-import { requireAuth } from '@/lib/api-auth';
+import { requireSupervisorOrAdmin } from '@/lib/api-auth';
+import { adminAwareGetDoc } from '@/lib/firebase-admin';
+import { sendExpoPushNotifications } from '@/lib/broadcast-dispatcher';
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAuth(req);
+  const auth = await requireSupervisorOrAdmin(req);
   if (auth.error) return auth.error;
 
   try {
     const body = await req.json();
-    const { title, body: messageBody, tokens = [], userIds = [], data = {}, sound = 'default' } = body;
+    const {
+      title,
+      body: messageBody,
+      tokens = [],
+      userIds = [],
+      data = {},
+      sound = 'default',
+      category = 'general',
+    } = body;
 
     if (!title || !messageBody) {
       return NextResponse.json(
@@ -18,20 +26,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const pushTokensToSend = new Set<string>(tokens);
+    const pushTokensToSend = new Set<string>(Array.isArray(tokens) ? tokens : []);
 
-    // Si se enviaron userIds, consultar los pushTokens en Firestore
-    if (userIds && userIds.length > 0) {
+    if (Array.isArray(userIds) && userIds.length > 0) {
       for (const uid of userIds) {
         try {
-          const userSnap = await getDoc(doc(db, 'users', uid));
-          if (userSnap.exists()) {
-            const userData = userSnap.data();
-            if (userData.pushToken && typeof userData.pushToken === 'string') {
-              pushTokensToSend.add(userData.pushToken);
-            }
-            if (userData.expoPushToken && typeof userData.expoPushToken === 'string') {
-              pushTokensToSend.add(userData.expoPushToken);
+          const [userSnap, driverSnap] = await Promise.all([
+            adminAwareGetDoc('users', String(uid), auth.idToken).catch(() => null),
+            adminAwareGetDoc('drivers', String(uid), auth.idToken).catch(() => null),
+          ]);
+          for (const snap of [userSnap, driverSnap]) {
+            if (snap?.exists && snap.data()) {
+              const d = snap.data();
+              if (d.pushToken && typeof d.pushToken === 'string') pushTokensToSend.add(d.pushToken);
+              if (d.expoPushToken && typeof d.expoPushToken === 'string') pushTokensToSend.add(d.expoPushToken);
             }
           }
         } catch (err) {
@@ -41,7 +49,9 @@ export async function POST(req: NextRequest) {
     }
 
     const validTokens = Array.from(pushTokensToSend).filter(
-      (token) => typeof token === 'string' && (token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken['))
+      (token) =>
+        typeof token === 'string' &&
+        (token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken['))
     );
 
     if (validTokens.length === 0) {
@@ -52,36 +62,19 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Construir mensajes para la API de Expo
-    const messages = validTokens.map((to) => ({
-      to,
-      sound,
+    const pushRes = await sendExpoPushNotifications({
+      tokens: validTokens,
       title,
-      body: messageBody,
+      message: messageBody,
+      soundAlert: sound === 'none' ? 'none' : 'default',
+      category,
       data,
-      priority: 'high',
-      channelId: 'trip_updates',
-      _displayInForeground: true,
-    }));
-
-    // Enviar en batches de 100 a la API oficial de Expo
-    const expoPushUrl = 'https://exp.host/--/api/v2/push/send';
-    const response = await fetch(expoPushUrl, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Accept-encoding': 'gzip, deflate',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(messages),
     });
-
-    const result = await response.json();
 
     return NextResponse.json({
       success: true,
-      sentCount: validTokens.length,
-      expoResult: result,
+      sentCount: pushRes.sent,
+      failedCount: pushRes.failed,
     });
   } catch (error: any) {
     console.error('[Push API Error]:', error);

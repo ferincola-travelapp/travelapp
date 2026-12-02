@@ -2,13 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
-import { collection, query, orderBy, getDocs, Timestamp } from 'firebase/firestore';
+import { collection, query, orderBy, getDocs, where, limit, doc, getDoc } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
 import { Colors } from '../lib/constants';
 
 export default function NotificationsScreen() {
   const navigation = useNavigation<any>();
-  const user = auth.currentUser!;
+  const user = auth.currentUser;
 
   const [loading, setLoading] = useState(true);
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -18,26 +18,90 @@ export default function NotificationsScreen() {
 
   useEffect(() => {
     const fetchNotifications = async () => {
+      if (!user?.uid) {
+        setLoading(false);
+        return;
+      }
       try {
-        const q = query(
-          collection(db, 'drivers', user.uid, 'notifications'),
-          orderBy('createdAt', 'desc')
-        );
-        const snap = await getDocs(q);
-        if (!snap.empty) {
-          setNotifications(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        } else {
-          setNotifications([]);
+        const driverSnap = await getDoc(doc(db, 'drivers', user.uid)).catch(() => null);
+        const dData: any = driverSnap?.exists() ? driverSnap.data() : {};
+        const supCode = String(dData.supervisorCode || '').toUpperCase().trim();
+        const supId = String(dData.supervisorId || '').trim();
+
+        const [privateSnap, broadcastSnap, announcementsSnap] = await Promise.all([
+          getDocs(
+            query(
+              collection(db, 'drivers', user.uid, 'notifications'),
+              orderBy('createdAt', 'desc'),
+              limit(25)
+            )
+          ).catch(() => null),
+          getDocs(
+            query(
+              collection(db, 'notifications'),
+              where('target', 'in', ['all', 'drivers']),
+              limit(25)
+            )
+          ).catch(() => null),
+          getDocs(
+            query(
+              collection(db, 'fleet_announcements'),
+              orderBy('createdAt', 'desc'),
+              limit(25)
+            )
+          ).catch(() => null),
+        ]);
+
+        const merged: any[] = [];
+        if (privateSnap && !privateSnap.empty) {
+          privateSnap.docs.forEach((d) => merged.push({ id: `priv_${d.id}`, ...d.data() }));
         }
+        if (broadcastSnap && !broadcastSnap.empty) {
+          broadcastSnap.docs.forEach((d) => {
+            const data = d.data();
+            merged.push({
+              id: `notif_${d.id}`,
+              title: data.title || 'Aviso TravelCab',
+              body: data.message || data.body || '',
+              type: data.soundAlert === 'driver_alert' ? 'promo' : 'system',
+              createdAt: data.createdAt || data.timestamp,
+              read: true,
+            });
+          });
+        }
+        if (announcementsSnap && !announcementsSnap.empty) {
+          announcementsSnap.docs.forEach((d) => {
+            const data = d.data();
+            const targetFleet = String(data.targetFleet || 'all').toUpperCase().trim();
+            const matchesSup =
+              targetFleet === 'ALL' ||
+              (supCode && (targetFleet === supCode || String(data.supervisorCode || '').toUpperCase().trim() === supCode)) ||
+              (supId && data.supervisorId === supId);
+            if (matchesSup) {
+              merged.push({
+                id: `ann_${d.id}`,
+                title: `Comunicado · ${data.supervisorName || 'Supervisión'}`,
+                body: data.text || '',
+                type: 'system',
+                createdAt: data.createdAt,
+                read: true,
+              });
+            }
+          });
+        }
+
+        const toMs = (ts: any) => (ts?.toMillis ? ts.toMillis() : ts?.toDate ? ts.toDate().getTime() : Number(ts || 0));
+        merged.sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+        setNotifications(merged);
       } catch (e) {
-        console.log("Error fetching notifications", e);
+        console.log('Error fetching notifications', e);
       } finally {
         setLoading(false);
       }
     };
 
     fetchNotifications();
-  }, [user.uid]);
+  }, [user?.uid]);
 
   const formatDate = (ts: any) => {
     if (!ts) return '';

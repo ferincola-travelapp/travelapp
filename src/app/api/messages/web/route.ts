@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { serverAddDoc, serverGetDoc, serverSetDoc, serverGetDocs, serverUpdateDoc } from '@/lib/firestore-server';
-import { processTravisMessage, detectDetailedBusinessUnit, detectSectorForUnit } from '@/app/api/travis/chat/route';
+import { processTravisMessage, detectDetailedBusinessUnit, detectSectorForUnit } from '@/lib/travis-engine';
 
 export async function POST(req: NextRequest) {
   try {

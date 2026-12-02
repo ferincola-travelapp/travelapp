@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import { Vault, Building2, Wallet, PiggyBank, Plus, X, RefreshCw, EyeOff, DollarSign, TrendingUp, ChevronDown, CheckCircle2, Copy, Check, Radio } from 'lucide-react';
+import { auth } from '@/lib/firebase';
 import { BankAccount, AuditAdjustment, BizUnit, Currency, AccountType, BIZ_COLOR, CUR_SYM, fmt } from './types';
 
 const ic = "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-tech-blue outline-none focus:border-tech-blue focus:ring-2 focus:ring-tech-blue/10";
@@ -211,7 +212,10 @@ export function FlowTab({ accounts, adjustments, setAccounts, setAdjustments }: 
   const syncMpBalance = async (isManualCall = false) => {
     setMpSyncing(true);
     try {
-      const res = await fetch('/api/mercadopago/balance');
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      const res = await fetch('/api/mercadopago/balance', {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
       if (res.ok) {
         const data = await res.json();
         // Solo sobrescribir automáticamente si la API es real o si el usuario hizo clic manual en Actualizar

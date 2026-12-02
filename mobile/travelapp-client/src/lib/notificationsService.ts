@@ -33,6 +33,8 @@ export async function setupNotificationChannelsAndCategories() {
     await Notifications.setNotificationChannelAsync('trip_updates', {
       name: 'Actualizaciones de Viaje',
       importance: Notifications.AndroidImportance.HIGH,
+      sound: 'default',
+      enableVibrate: true,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#0A2A5B',
     });
@@ -40,12 +42,16 @@ export async function setupNotificationChannelsAndCategories() {
     await Notifications.setNotificationChannelAsync('promos', {
       name: 'Promociones y Beneficios',
       importance: Notifications.AndroidImportance.DEFAULT,
+      sound: 'default',
+      enableVibrate: true,
       lightColor: '#FF6B00',
     });
 
     await Notifications.setNotificationChannelAsync('safety_alerts', {
       name: 'Alertas de Seguridad en Ruta',
       importance: Notifications.AndroidImportance.MAX,
+      sound: 'default',
+      enableVibrate: true,
       vibrationPattern: [0, 500, 250, 500],
       lightColor: '#EF4444',
     });
@@ -111,6 +117,23 @@ export async function registerForPushNotificationsAsync(uid: string): Promise<st
   }
 }
 
+export async function clearClientPushToken(uid: string): Promise<void> {
+  try {
+    if (!uid) return;
+    await setDoc(
+      doc(db, 'users', uid),
+      {
+        expoPushToken: null,
+        pushToken: null,
+        pushUpdatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('[Notifications] Error clearing client push token:', err);
+  }
+}
+
 export async function presentLocalNotification({
   title,
   body,
@@ -141,19 +164,6 @@ export async function presentLocalNotification({
         },
         ...(categoryIdentifier ? { categoryIdentifier } : {}),
         ...(Platform.OS === 'android' ? { channelId } : {}),
-        ...(Platform.OS === 'ios' && validHttpsImage
-          ? {
-              attachments: [
-                {
-                  identifier: 'notification-photo',
-                  url: validHttpsImage,
-                  type: 'public.jpeg',
-                  typeHint: 'public.jpeg',
-                  thumbnailHidden: false,
-                } as any,
-              ],
-            }
-          : {}),
       } as Notifications.NotificationContentInput,
       trigger: null,
     });

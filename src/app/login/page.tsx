@@ -4,14 +4,13 @@ import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { 
-  Eye, EyeOff, Plane, Lock, Mail, AlertCircle, Fingerprint, 
+  Eye, EyeOff, Plane, Lock, Mail, AlertCircle, 
   Sparkles, ShieldCheck, CheckCircle2, ArrowRight, User, Users,
   Phone, ArrowLeft
 } from "lucide-react";
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
-import { isBiometricsAvailable, registerBiometric, verifyBiometric, getSavedBiometricEmail } from "@/lib/biometrics";
 
 function LoginContent() {
   const router = useRouter();
@@ -26,17 +25,13 @@ function LoginContent() {
   const [success, setSuccess] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
-  const [biometricsAvailable, setBiometricsAvailable] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const savedEmail = getSavedBiometricEmail() || localStorage.getItem("travelapp_last_email");
+      const savedEmail = localStorage.getItem("travelapp_last_email");
       if (savedEmail) {
         setEmailOrPhone(savedEmail);
       }
-      isBiometricsAvailable().then((supported) => {
-        setBiometricsAvailable(supported);
-      });
     }
   }, []);
 
@@ -61,85 +56,39 @@ function LoginContent() {
     setIsSubmitting(true);
 
     try {
-      if (activeTab === "afiliado") {
-        // Validación de Afiliado / Embajador
-        // Se conecta y valida acceso al portal de creadores
-        document.cookie = "ta_session=1; path=/; max-age=31536000; SameSite=Lax";
+      const userCred = await signInWithEmailAndPassword(auth, finalEmail, password);
+      if (userCred.user) {
         if (typeof window !== "undefined") {
           localStorage.setItem("travelapp_last_email", finalEmail);
         }
-        setSuccess("¡Bienvenido al Portal de Creadores y Afiliados!");
-        setTimeout(() => {
-          router.replace("/afiliados/portal");
-        }, 400);
-        return;
-      }
+        const idToken = await userCred.user.getIdToken();
+        await fetch("/api/auth/session", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${idToken}` },
+        }).catch(() => {});
 
-      // Tab: Viajero / Cliente
-      try {
-        const userCred = await signInWithEmailAndPassword(auth, finalEmail, password);
-        if (userCred.user) {
-          // Registrar cookie ligera de sesión
-          document.cookie = "ta_session=1; path=/; max-age=31536000; SameSite=Lax";
-          if (typeof window !== "undefined") {
-            localStorage.setItem("travelapp_last_email", finalEmail);
-            if (window.PublicKeyCredential) {
-              registerBiometric(finalEmail).catch(() => {});
-            }
-          }
-          setSuccess("¡Inicio de sesión exitoso! Redirigiendo a travelmarket...");
-          // ⚠️ BAJO NINGÚN CONCEPTO REDIRIGE AL DASHBOARD CONCORDE 360
+        if (activeTab === "afiliado") {
+          setSuccess("¡Bienvenido al Portal de Creadores y Afiliados!");
           setTimeout(() => {
-            router.replace("/marketplace");
-          }, 400);
-        }
-      } catch (authErr: any) {
-        if (authErr.code === "auth/user-not-found" || authErr.code === "auth/invalid-credential") {
-          setError("Credenciales incorrectas o usuario no registrado. Podés crear tu cuenta tocando 'Crear Cuenta'.");
-        } else if (authErr.code === "auth/wrong-password") {
-          setError("Contraseña incorrecta. Verificá tu clave o solicitala nuevamente.");
-        } else {
-          setError("No pudimos iniciar sesión. Verificá tus datos o tu conexión a internet.");
-        }
-      }
-    } catch (err: any) {
-      setError("Ocurrió un inconveniente al procesar tu solicitud.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleBiometricLogin = async () => {
-    setError(null);
-    setSuccess(null);
-    setIsSubmitting(true);
-
-    try {
-      const result = await verifyBiometric();
-      if (result.success && result.email) {
-        document.cookie = "ta_session=1; path=/; max-age=31536000; SameSite=Lax";
-        setSuccess("¡Identidad biométrica confirmada! Ingresando a tu cuenta...");
-        setTimeout(() => {
-          if (activeTab === "afiliado") {
             router.replace("/afiliados/portal");
-          } else {
-            router.replace("/marketplace");
-          }
-        }, 300);
-      } else {
-        if (emailOrPhone.trim()) {
-          const registered = await registerBiometric(emailOrPhone.trim());
-          if (registered) {
-            setSuccess("¡Huella / Face ID registrado con éxito para este dispositivo!");
-          } else {
-            setError("No se pudo validar la biometría. Por favor ingresá tu contraseña.");
-          }
-        } else {
-          setError("Ingresá tu correo electrónico para registrar o validar tu huella / Face ID.");
+          }, 400);
+          return;
         }
+
+        setSuccess("¡Inicio de sesión exitoso! Redirigiendo a travelmarket...");
+        // ⚠️ BAJO NINGÚN CONCEPTO REDIRIGE AL DASHBOARD CONCORDE 360
+        setTimeout(() => {
+          router.replace("/marketplace");
+        }, 400);
       }
-    } catch {
-      setError("Error al procesar la biometría en este dispositivo.");
+    } catch (authErr: any) {
+      if (authErr?.code === "auth/user-not-found" || authErr?.code === "auth/invalid-credential") {
+        setError("Credenciales incorrectas o usuario no registrado. Podés crear tu cuenta tocando 'Crear Cuenta'.");
+      } else if (authErr?.code === "auth/wrong-password") {
+        setError("Contraseña incorrecta. Verificá tu clave o solicitala nuevamente.");
+      } else {
+        setError("No pudimos iniciar sesión. Verificá tus datos o tu conexión a internet.");
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -355,19 +304,6 @@ function LoginContent() {
               ? "Ingresar a mi Cuenta"
               : "Ingresar al Portal de Creadores"}
           </button>
-
-          {/* Acceso Biométrico */}
-          {biometricsAvailable && (
-            <button
-              type="button"
-              onClick={handleBiometricLogin}
-              disabled={isSubmitting}
-              className="w-full py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
-            >
-              <Fingerprint className="w-4 h-4 text-[#FF5A19]" />
-              <span>Desbloquear con Huella o Face ID</span>
-            </button>
-          )}
         </form>
 
         {/* Separador */}

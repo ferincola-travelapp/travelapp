@@ -12,10 +12,15 @@
       "supportsTablet": false,
       "bundleIdentifier": "ar.travelapp.supervisor",
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "TravelApp Supervisor utiliza tu ubicación para centrar el mapa de monitoreo satelital de tu flota."
-      },
-      "config": {
-        "googleMapsApiKey": "AIzaSyD4XIT5MNfECRy6wQe8BNgBb9pWC6lsr9U"
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": [
+          "remote-notification"
+        ],
+        "LSApplicationQueriesSchemes": [
+          "whatsapp",
+          "tel",
+          "mailto"
+        ]
       }
     },
     "android": {
@@ -25,17 +30,10 @@
         "backgroundColor": "#0F172A"
       },
       "package": "ar.travelapp.supervisor",
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyD4XIT5MNfECRy6wQe8BNgBb9pWC6lsr9U"
-        }
-      },
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "INTERNET",
-        "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION",
         "VIBRATE",
-        "POST_NOTIFICATIONS",
         "android.permission.POST_NOTIFICATIONS"
       ]
     },

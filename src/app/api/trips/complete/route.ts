@@ -1,0 +1,216 @@
+// =============================================================================
+// COMPLETE TRIP & SETTLE DRIVER COMMISSION SERVER-SIDE
+// POST /api/trips/complete
+// Finaliza el viaje de forma idempotente, valida pago digital y calcula
+// comisiones/ganancias reales del conductor en el servidor.
+// =============================================================================
+
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
+import {
+  getAdminDb,
+  adminAwareGetDoc,
+  adminAwareSetDoc,
+  adminAwareUpdateDoc,
+} from '@/lib/firebase-admin';
+
+export async function POST(req: NextRequest) {
+  const authRes = await requireAuth(req);
+  if (authRes.error) return authRes.error;
+
+  try {
+    const body = await req.json().catch(() => ({}));
+    const tripId = String(body?.tripId || '').trim();
+    if (!tripId) {
+      return NextResponse.json({ error: 'tripId es requerido' }, { status: 400 });
+    }
+
+    const tripSnap = await adminAwareGetDoc('trips', tripId, authRes.idToken);
+    if (!tripSnap.exists || !tripSnap.data()) {
+      return NextResponse.json({ error: 'Viaje no encontrado' }, { status: 404 });
+    }
+
+    const trip = tripSnap.data();
+    const isAssignedDriver = trip.driverId === authRes.user.uid;
+    if (!isAssignedDriver && !authRes.user.isAdmin) {
+      return NextResponse.json(
+        { error: 'Solo el conductor asignado o un administrador puede finalizar este viaje.' },
+        { status: 403 }
+      );
+    }
+
+    if (trip.status === 'completed') {
+      return NextResponse.json({
+        success: true,
+        alreadyCompleted: true,
+        tripId,
+        finalPrice: Number(trip.finalPrice || trip.estimatedPrice || trip.price || 0),
+      });
+    }
+
+    const paymentMethodRaw = String(trip.paymentMethod || 'Efectivo');
+    const paymentLower = paymentMethodRaw.toLowerCase();
+    const isMercadoPago = paymentLower.includes('mercado');
+    const isDirectDriverCollection =
+      !trip.paymentMethod ||
+      paymentLower === 'efectivo' ||
+      paymentLower.includes('transfer');
+
+    if (isMercadoPago && trip.paymentStatus !== 'paid') {
+      return NextResponse.json(
+        {
+          error:
+            'El viaje con Mercado Pago todavía no figura acreditado. Verificá el pago antes de finalizar.',
+        },
+        { status: 409 }
+      );
+    }
+
+    const driverId = String(trip.driverId || '');
+    const driverSnap = driverId
+      ? await adminAwareGetDoc('drivers', driverId, authRes.idToken).catch(() => null)
+      : null;
+    const driverData = driverSnap?.exists ? driverSnap.data() || {} : {};
+
+    const finalPrice = Number(trip.finalPrice || trip.estimatedPrice || trip.price || 0);
+    const commissionPct = Number(
+      trip.driverCommissionPct ?? driverData.commissionPct ?? 15
+    );
+    const commissionFee = Math.round(finalPrice * (commissionPct / 100));
+    const driverNet = Math.max(0, finalPrice - commissionFee);
+    const now = Date.now();
+
+    let balanceDelta = 0;
+    let txConcept = '';
+    if (isDirectDriverCollection) {
+      balanceDelta = -commissionFee;
+      txConcept = paymentLower.includes('transfer')
+        ? `Comisión Transferencia ${commissionPct}% · Viaje ${tripId.slice(0, 6)}`
+        : `Comisión Efectivo ${commissionPct}% · Viaje ${tripId.slice(0, 6)}`;
+    } else if (isMercadoPago && trip.mpSplitApplied) {
+      balanceDelta = 0;
+      txConcept = `Viaje MP Split liquidado al instante · Viaje ${tripId.slice(0, 6)}`;
+    } else {
+      balanceDelta = driverNet;
+      txConcept = `Crédito Viaje Digital (${commissionPct}% desc.) · Viaje ${tripId.slice(0, 6)}`;
+    }
+
+    const adminDb = getAdminDb();
+    if (adminDb && driverId) {
+      await adminDb.runTransaction(async (tx) => {
+        const tripRef = adminDb.collection('trips').doc(tripId);
+        const latestTrip = await tx.get(tripRef);
+        if (!latestTrip.exists || latestTrip.data()?.status === 'completed') {
+          return;
+        }
+
+        const driverRef = adminDb.collection('drivers').doc(driverId);
+        const latestDriver = await tx.get(driverRef);
+        const d = latestDriver.exists ? latestDriver.data() || {} : {};
+
+        tx.update(tripRef, {
+          status: 'completed',
+          finalPrice,
+          commissionFee,
+          commissionPct,
+          driverNetAmount: driverNet,
+          completedAt: now,
+          updatedAt: now,
+          ...(isDirectDriverCollection ? { paymentStatus: 'paid', paidAt: now } : {}),
+        });
+
+        if (latestDriver.exists) {
+          tx.update(driverRef, {
+            totalTrips: Number(d.totalTrips || 0) + 1,
+            currentCommissionBalance: Number(d.currentCommissionBalance || 0) + balanceDelta,
+            monthlyEarnings: Number(d.monthlyEarnings || 0) + finalPrice,
+            totalEarnings: Number(d.totalEarnings || 0) + finalPrice,
+            currentTripId: null,
+            updatedAt: now,
+          });
+        }
+
+        const txRef = driverRef.collection('transactions').doc(`trip_${tripId}`);
+        tx.set(txRef, {
+          type: balanceDelta >= 0 ? 'credit' : 'commission_debit',
+          amount: balanceDelta,
+          grossFare: finalPrice,
+          commissionFee,
+          commissionPct,
+          paymentMethod: paymentMethodRaw,
+          concept: txConcept,
+          tripId,
+          createdAt: now,
+        });
+      });
+    } else {
+      await adminAwareUpdateDoc(
+        'trips',
+        tripId,
+        {
+          status: 'completed',
+          finalPrice,
+          commissionFee,
+          commissionPct,
+          driverNetAmount: driverNet,
+          completedAt: now,
+          updatedAt: now,
+          ...(isDirectDriverCollection ? { paymentStatus: 'paid', paidAt: now } : {}),
+        }
+      );
+
+      if (driverId && driverSnap?.exists) {
+        await adminAwareUpdateDoc(
+          'drivers',
+          driverId,
+          {
+            totalTrips: Number(driverData.totalTrips || 0) + 1,
+            currentCommissionBalance:
+              Number(driverData.currentCommissionBalance || 0) + balanceDelta,
+            monthlyEarnings: Number(driverData.monthlyEarnings || 0) + finalPrice,
+            totalEarnings: Number(driverData.totalEarnings || 0) + finalPrice,
+            currentTripId: null,
+            updatedAt: now,
+          }
+        );
+
+        await adminAwareSetDoc(
+          `drivers/${driverId}/transactions`,
+          `trip_${tripId}`,
+          {
+            type: balanceDelta >= 0 ? 'credit' : 'commission_debit',
+            amount: balanceDelta,
+            grossFare: finalPrice,
+            commissionFee,
+            commissionPct,
+            paymentMethod: paymentMethodRaw,
+            concept: txConcept,
+            tripId,
+            createdAt: now,
+          },
+          true
+        ).catch(() => {});
+      }
+    }
+
+    if (driverId) {
+      await adminAwareUpdateDoc('drivers_public', driverId, {
+        currentTripId: null,
+        updatedAt: now,
+      }).catch(() => {});
+    }
+
+    return NextResponse.json({
+      success: true,
+      tripId,
+      finalPrice,
+      commissionFee,
+      commissionPct,
+      driverNet,
+      balanceDelta,
+    });
+  } catch (error: any) {
+    console.error('[trips/complete] Error:', error);
+    return NextResponse.json({ error: error.message || 'Internal error' }, { status: 500 });
+  }
+}

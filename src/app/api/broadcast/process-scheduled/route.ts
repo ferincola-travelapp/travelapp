@@ -9,8 +9,9 @@
 // =============================================================================
 
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { BroadcastCampaign } from '@/types/messaging';
-import { requireAuth } from '@/lib/api-auth';
+import { requireAdmin } from '@/lib/api-auth';
 import {
   getAdminDb,
   adminAwareGetDocs,
@@ -18,24 +19,34 @@ import {
 } from '@/lib/firebase-admin';
 import { executeBroadcastDelivery } from '@/lib/broadcast-dispatcher';
 
+function safeSecretEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
+
 async function authorizeRequest(
   req: NextRequest
 ): Promise<{ ok: true; bearerToken?: string } | { ok: false; response: NextResponse }> {
   const cronSecret = process.env.CRON_SECRET;
-  const headerSecret = req.headers.get('x-cron-secret');
+  const headerSecret = req.headers.get('x-cron-secret') || '';
   const authHeader = req.headers.get('authorization') || req.headers.get('Authorization') || '';
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
-  if (cronSecret && (headerSecret === cronSecret || (bearerToken && bearerToken === cronSecret))) {
+  if (
+    cronSecret &&
+    ((headerSecret && safeSecretEqual(headerSecret, cronSecret)) ||
+      (bearerToken && safeSecretEqual(bearerToken, cronSecret)))
+  ) {
     return { ok: true };
   }
 
-  const authRes = await requireAuth(req);
+  const authRes = await requireAdmin(req);
   if (authRes.error) {
     return { ok: false, response: authRes.error };
   }
 
-  return { ok: true, bearerToken: bearerToken || undefined };
+  return { ok: true, bearerToken: authRes.idToken || undefined };
 }
 
 async function runScheduledProcessor(bearerToken?: string) {

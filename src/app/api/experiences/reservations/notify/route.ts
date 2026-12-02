@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/api-auth';
+import { requireSupervisorOrAdmin } from '@/lib/api-auth';
 import { sendWhatsAppTextMessage } from '@/lib/meta-whatsapp';
 
 // POST /api/experiences/reservations/notify
 // Envía avisos operativos (Voucher QR, Pick-up, Orden de Servicio a Guía, Aviso a Hotel)
 // vía Meta WhatsApp Cloud API si está configurado; caso contrario devuelve fallbackUrl wa.me.
 export async function POST(req: NextRequest) {
-  const auth = await requireAuth(req);
+  const auth = await requireSupervisorOrAdmin(req);
   if (auth.error) return auth.error;
 
   try {

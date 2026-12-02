@@ -5,7 +5,6 @@ import { ActivityIndicator, View, StyleSheet, Text, Animated } from 'react-nativ
 import { useFonts, Quicksand_400Regular, Quicksand_500Medium, Quicksand_600SemiBold, Quicksand_700Bold } from '@expo-google-fonts/quicksand';
 import * as Updates from 'expo-updates';
 import RootNavigator from './src/navigation/RootNavigator';
-import { SupervisorPanicOverlay } from './src/components/SupervisorPanicOverlay';
 import { Colors } from './src/lib/constants';
 import { TravelAppLogo } from './src/components/BrandLogos';
 
@@ -20,7 +19,7 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const splashOpacity = useRef(new Animated.Value(1)).current;
 
-  // Comprobar y aplicar actualizaciones OTA automáticamente
+  // Descargar actualizaciones OTA en segundo plano para el próximo reinicio (sin recargar en medio de una alerta SOS)
   useEffect(() => {
     async function checkOTAUpdates() {
       if (__DEV__) return;
@@ -28,7 +27,6 @@ export default function App() {
         const update = await Updates.checkForUpdateAsync();
         if (update.isAvailable) {
           await Updates.fetchUpdateAsync();
-          await Updates.reloadAsync();
         }
       } catch (err) {
         console.log('OTA update check error:', err);
@@ -39,16 +37,15 @@ export default function App() {
 
   useEffect(() => {
     if (fontsLoaded || fontError) {
-      // Mostrar splash durante 3 segundos, luego desvanecer en 500ms
       const timer = setTimeout(() => {
         Animated.timing(splashOpacity, {
           toValue: 0,
-          duration: 500,
+          duration: 300,
           useNativeDriver: true,
         }).start(() => {
           setShowSplash(false);
         });
-      }, 3000);
+      }, 400);
       return () => clearTimeout(timer);
     }
   }, [fontsLoaded, fontError]);
@@ -63,10 +60,9 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="light" />
+      <StatusBar style="auto" />
       <View style={{ flex: 1 }}>
         <RootNavigator />
-        <SupervisorPanicOverlay />
 
         {showSplash && (
           <Animated.View style={[styles.splashContainer, { opacity: splashOpacity }]}>
@@ -80,7 +76,7 @@ export default function App() {
             <View style={styles.footerContainer}>
               <Text style={styles.footerTextMuted}>Centro de Control Operativo</Text>
               <Text style={styles.copyrightText}>
-                Todos los derechos reservados TravelApp s.a.s. - versión 1.1
+                Todos los derechos reservados TravelApp S.A.S. - versión 1.0.0
               </Text>
             </View>
           </Animated.View>

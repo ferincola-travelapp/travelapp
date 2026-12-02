@@ -1,35 +1,75 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 import {
   adminAwareGetDoc,
+  adminAwareSetDoc,
   adminAwareUpdateDoc,
 } from '@/lib/firebase-admin';
 import {
   getMpTokenForBusinessUnit,
   getValidDriverMpToken,
+  verifyTripCheckoutSig,
 } from '@/lib/mp-oauth';
 
-// GET /api/checkout/verify-trip-payment?tripId=...&payment_id=...
-// Verifica el pago real contra la API de Mercado Pago al volver desde Checkout Pro
-// (respaldo inmediato al webhook para desbloquear el inicio del viaje al instante).
+// GET /api/checkout/verify-trip-payment?tripId=...&payment_id=...&sig=...
+// Requiere Bearer token del participante/admin O firma HMAC ?sig= generada al crear la preferencia.
 export async function GET(req: NextRequest) {
   try {
     const url = new URL(req.url);
-    const tripId = url.searchParams.get('tripId') || '';
-    const paymentId =
+    const tripId = (url.searchParams.get('tripId') || '').trim();
+    const paymentId = (
       url.searchParams.get('payment_id') ||
       url.searchParams.get('collection_id') ||
-      '';
+      ''
+    ).trim();
+    const sig = url.searchParams.get('sig');
 
     if (!tripId) {
       return NextResponse.json({ ok: false, error: 'tripId requerido' }, { status: 400 });
     }
 
-    const tripSnap = await adminAwareGetDoc('trips', tripId).catch(() => null);
+    const hasValidSig = verifyTripCheckoutSig(tripId, sig);
+    let callerUid: string | null = null;
+    let callerIsAdmin = false;
+    let bearerToken: string | undefined;
+
+    if (!hasValidSig) {
+      const authRes = await requireAuth(req);
+      if (authRes.error) return authRes.error;
+      callerUid = authRes.user.uid;
+      callerIsAdmin = authRes.user.isAdmin;
+      bearerToken = authRes.idToken;
+    }
+
+    const tripSnap = await adminAwareGetDoc('trips', tripId, bearerToken).catch(() => null);
     if (!tripSnap?.exists || !tripSnap.data()) {
       return NextResponse.json({ ok: false, error: 'Viaje no encontrado' }, { status: 404 });
     }
 
     const trip = tripSnap.data();
+
+    if (!hasValidSig && !callerIsAdmin) {
+      const isParticipant =
+        trip.passengerId === callerUid ||
+        trip.userId === callerUid ||
+        trip.driverId === callerUid;
+      if (!isParticipant) {
+        return NextResponse.json(
+          { ok: false, error: 'No autorizado para consultar este viaje.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    const expectedFare = Number(trip.finalPrice || trip.estimatedPrice || trip.price || 0);
+    const publicTripPayload = {
+      origin: trip.origin,
+      destination: trip.destination,
+      passengerName: trip.passengerName || trip.userName,
+      estimatedPrice: expectedFare,
+      price: expectedFare,
+      mpSplitApplied: Boolean(trip.mpSplitApplied),
+    };
 
     if (trip.paymentStatus === 'paid') {
       return NextResponse.json({
@@ -37,13 +77,7 @@ export async function GET(req: NextRequest) {
         paid: true,
         paymentStatus: 'paid',
         paymentId: trip.mpPaymentId || trip.paymentId || paymentId,
-        trip: {
-          origin: trip.origin,
-          destination: trip.destination,
-          passengerName: trip.passengerName || trip.userName,
-          estimatedPrice: trip.estimatedPrice || trip.price,
-          mpSplitApplied: Boolean(trip.mpSplitApplied),
-        },
+        trip: publicTripPayload,
       });
     }
 
@@ -52,17 +86,10 @@ export async function GET(req: NextRequest) {
         ok: true,
         paid: false,
         paymentStatus: trip.paymentStatus || 'awaiting_payment',
-        trip: {
-          origin: trip.origin,
-          destination: trip.destination,
-          passengerName: trip.passengerName || trip.userName,
-          estimatedPrice: trip.estimatedPrice || trip.price,
-          mpSplitApplied: Boolean(trip.mpSplitApplied),
-        },
+        trip: publicTripPayload,
       });
     }
 
-    // Construir lista de tokens a intentar: primero el del conductor si fue Split, luego el de la plataforma
     const candidateTokens: string[] = [];
     if (trip.driverId) {
       const driverMp = await getValidDriverMpToken(String(trip.driverId)).catch(() => null);
@@ -94,22 +121,45 @@ export async function GET(req: NextRequest) {
         ok: true,
         paid: false,
         paymentStatus: trip.paymentStatus || 'awaiting_payment',
+        trip: publicTripPayload,
       });
     }
 
+    const mpIdStr = String(mpPayment.id || paymentId);
     const mpStatus = String(mpPayment.status || '').toLowerCase();
+    const mpExtRef = String(mpPayment.external_reference || '').trim();
     const expectedRefs = [tripId, `TCAB-${tripId}`, trip.externalReference].filter(Boolean);
-    const matchesTrip = !mpPayment.external_reference || expectedRefs.includes(String(mpPayment.external_reference));
+    const matchesTrip = Boolean(mpExtRef) && expectedRefs.includes(mpExtRef);
+    const paidAmount = Number(mpPayment.transaction_amount || 0);
+    const amountOk = expectedFare <= 0 || paidAmount >= expectedFare * 0.99;
 
-    if (mpStatus === 'approved' && matchesTrip) {
+    const usedSnap = await adminAwareGetDoc('used_mp_payments', mpIdStr).catch(() => null);
+    const reusedElsewhere = Boolean(
+      usedSnap?.exists && usedSnap.data()?.tripId && usedSnap.data()?.tripId !== tripId
+    );
+
+    if (mpStatus === 'approved' && matchesTrip && amountOk && !reusedElsewhere) {
       const paymentMethodDetail =
         [mpPayment.payment_type_id, mpPayment.payment_method_id].filter(Boolean).join(' · ') ||
         'Mercado Pago';
 
+      await adminAwareSetDoc(
+        'used_mp_payments',
+        mpIdStr,
+        {
+          paymentId: mpIdStr,
+          kind: 'travelcab_trip',
+          tripId,
+          amount: paidAmount,
+          recordedAt: Date.now(),
+        },
+        true
+      ).catch(() => {});
+
       await adminAwareUpdateDoc('trips', tripId, {
         paymentStatus: 'paid',
-        mpPaymentId: String(mpPayment.id || paymentId),
-        paymentId: String(mpPayment.id || paymentId),
+        mpPaymentId: mpIdStr,
+        paymentId: mpIdStr,
         mpPaymentMethodDetail: paymentMethodDetail,
         mpSplitConfirmed: Boolean(trip.mpSplitApplied),
         paidAt: Date.now(),
@@ -121,15 +171,9 @@ export async function GET(req: NextRequest) {
         ok: true,
         paid: true,
         paymentStatus: 'paid',
-        paymentId: String(mpPayment.id || paymentId),
+        paymentId: mpIdStr,
         paymentMethodDetail,
-        trip: {
-          origin: trip.origin,
-          destination: trip.destination,
-          passengerName: trip.passengerName || trip.userName,
-          estimatedPrice: trip.estimatedPrice || trip.price,
-          mpSplitApplied: Boolean(trip.mpSplitApplied),
-        },
+        trip: publicTripPayload,
       });
     }
 
@@ -137,6 +181,7 @@ export async function GET(req: NextRequest) {
       ok: true,
       paid: false,
       paymentStatus: mpStatus || trip.paymentStatus || 'awaiting_payment',
+      trip: publicTripPayload,
     });
   } catch (err: any) {
     console.error('[verify-trip-payment] Exception:', err);

@@ -4,10 +4,27 @@
 // =============================================================================
 
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { serverGetDoc, serverAddDoc, serverSetDoc } from '@/lib/firestore-server';
 import { TravisConfig, DEFAULT_TRAVIS_CONFIG, CallAttentionStatus, BusinessUnit } from '@/types/messaging';
 import { sendWhatsAppInteractiveButtons } from '@/lib/meta-whatsapp';
 import { normalizeBusinessUnit } from '@/lib/permissions';
+
+function isAnuraAuthorized(req: NextRequest): boolean {
+  const expected = (process.env.ANURA_WEBHOOK_SECRET || '').trim();
+  if (!expected) {
+    return process.env.NODE_ENV !== 'production';
+  }
+  const url = new URL(req.url);
+  const candidate =
+    req.headers.get('x-webhook-secret') ||
+    url.searchParams.get('secret') ||
+    '';
+  if (!candidate) return false;
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 /**
  * Normaliza un número telefónico argentino recibido desde Anura (ANI) al formato internacional WhatsApp (549...)
@@ -280,6 +297,9 @@ async function processAnuraCallEvent(params: Record<string, any>) {
 
 // Soporta tanto GET (query params de Webhooks simples de Anura) como POST (JSON o form-urlencoded)
 export async function GET(req: NextRequest) {
+  if (!isAnuraAuthorized(req)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
   const { searchParams } = new URL(req.url);
   const params: Record<string, string> = {};
   searchParams.forEach((v, k) => {
@@ -289,6 +309,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!isAnuraAuthorized(req)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
   try {
     const contentType = req.headers.get('content-type') || '';
     let body: Record<string, any> = {};

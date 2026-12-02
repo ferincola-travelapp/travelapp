@@ -1,4 +1,6 @@
+import crypto from 'crypto';
 import {
+  adminAwareDeleteDoc,
   adminAwareGetDoc,
   adminAwareGetDocs,
   adminAwareSetDoc,
@@ -13,9 +15,93 @@ export interface MpOAuthConfig {
   hasOAuthCredentials: boolean;
 }
 
+function getSigningSecret(): Buffer {
+  const raw =
+    process.env.SESSION_SECRET ||
+    process.env.MP_MARKETPLACE_CLIENT_SECRET ||
+    process.env.MP_CLIENT_SECRET ||
+    process.env.MP_WEBHOOK_SECRET ||
+    process.env.FIREBASE_BACKEND_PASSWORD ||
+    'travelapp-dev-only-mp-secret';
+  return crypto.createHash('sha256').update(raw).digest();
+}
+
+export function signOAuthState(
+  role: 'driver' | 'affiliate' | 'passenger',
+  uid: string
+): string {
+  const payload = {
+    r: role,
+    u: uid,
+    n: crypto.randomBytes(8).toString('hex'),
+    exp: Date.now() + 15 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(`mp_oauth:${encoded}`)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyOAuthState(
+  state: string
+): { role: 'driver' | 'affiliate' | 'passenger'; uid: string } | null {
+  if (!state || typeof state !== 'string') return null;
+  const dotIdx = state.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const encoded = state.slice(0, dotIdx);
+  const sig = state.slice(dotIdx + 1);
+  if (!encoded || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(`mp_oauth:${encoded}`)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      r?: string;
+      u?: string;
+      exp?: number;
+    };
+    if (!parsed?.u || !parsed?.r || typeof parsed.exp !== 'number') return null;
+    if (parsed.exp <= Date.now()) return null;
+    const role =
+      parsed.r === 'affiliate'
+        ? 'affiliate'
+        : parsed.r === 'passenger'
+        ? 'passenger'
+        : 'driver';
+    return { role, uid: parsed.u };
+  } catch {
+    return null;
+  }
+}
+
+export function signTripCheckoutSig(tripId: string): string {
+  return crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(`trip_verify:${tripId}`)
+    .digest('base64url');
+}
+
+export function verifyTripCheckoutSig(tripId: string, sig: string | null): boolean {
+  if (!tripId || !sig) return false;
+  const expected = signTripCheckoutSig(tripId);
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 /**
  * Resuelve credenciales de Mercado Pago Marketplace (OAuth + Split).
- * Prioriza variables dedicadas de Marketplace si existen y hace fallback a MP_*.
  */
 export function getMpMarketplaceConfig(requestOrigin?: string): MpOAuthConfig {
   const platformAccessToken = (
@@ -72,7 +158,6 @@ export function getMpMarketplaceConfig(requestOrigin?: string): MpOAuthConfig {
 
 /**
  * Resuelve el Access Token de Mercado Pago según la unidad de negocio.
- * Permite separar reportes por aplicación (TravelCab Marketplace vs TravelMarket vs Experience vs Luna Viajera).
  */
 export function getMpTokenForBusinessUnit(businessUnit?: string): string {
   const unit = (businessUnit || '').toLowerCase().trim();
@@ -123,8 +208,8 @@ export interface DriverMpTokenResult {
 }
 
 /**
- * Obtiene un access_token válido del conductor (refrescándolo automáticamente si está por vencer).
- * Compatible con todos los nombres de campos históricos en Firestore.
+ * Obtiene un access_token válido del conductor/partner desde la colección privada `mp_oauth_tokens`.
+ * Renueva automáticamente si está por vencer, manteniendo los secretos fuera de colecciones legibles por clientes.
  */
 export async function getValidDriverMpToken(
   driverId: string
@@ -133,68 +218,70 @@ export async function getValidDriverMpToken(
     return { accessToken: null, collectorId: null, email: null, linked: false, refreshed: false };
   }
 
-  let driverData: any = null;
-  let sourceCollection: 'drivers' | 'users' = 'drivers';
+  let tokenData: any = null;
+  let driverMeta: any = null;
 
   try {
-    const snap = await adminAwareGetDoc('drivers', driverId);
-    if (snap.exists && snap.data()) {
-      driverData = snap.data();
-      sourceCollection = 'drivers';
+    const privateSnap = await adminAwareGetDoc('mp_oauth_tokens', driverId);
+    if (privateSnap.exists && privateSnap.data()) {
+      tokenData = privateSnap.data();
     }
   } catch (err) {
-    console.warn('[MP OAuth] Error leyendo drivers/' + driverId, err);
+    console.warn('[MP OAuth] Error leyendo mp_oauth_tokens/' + driverId, err);
   }
 
-  if (!driverData?.mpDriverAccessToken && !driverData?.mpCredentials?.accessToken && !driverData?.mpAccessToken) {
-    try {
-      const userSnap = await adminAwareGetDoc('users', driverId);
-      if (userSnap.exists && userSnap.data()) {
-        const uData = userSnap.data();
-        if (uData.mpDriverAccessToken || uData.mpCredentials?.accessToken || uData.mpAccessToken) {
-          driverData = uData;
-          sourceCollection = 'users';
-        }
-      }
-    } catch {
-      // Continuar
+  try {
+    const driverSnap = await adminAwareGetDoc('drivers', driverId);
+    if (driverSnap.exists && driverSnap.data()) {
+      driverMeta = driverSnap.data();
+    }
+  } catch {
+    // non-fatal
+  }
+
+  if (driverMeta && (driverMeta.mpLinked === false || driverMeta.mpStatus === 'unlinked')) {
+    return {
+      accessToken: null,
+      collectorId: driverMeta.mpDriverUserId || null,
+      email: driverMeta.mpDriverEmail || null,
+      linked: false,
+      refreshed: false,
+    };
+  }
+
+  if (!tokenData && driverMeta) {
+    const legacyAccess =
+      driverMeta.mpDriverAccessToken ||
+      driverMeta.mpCredentials?.accessToken ||
+      driverMeta.mpAccessToken ||
+      null;
+    if (legacyAccess) {
+      tokenData = {
+        accessToken: legacyAccess,
+        refreshToken:
+          driverMeta.mpDriverRefreshToken || driverMeta.mpCredentials?.refreshToken || '',
+        mpCollectorId:
+          driverMeta.mpDriverUserId || driverMeta.mpCredentials?.userId || '',
+        email: driverMeta.mpDriverEmail || driverMeta.mercadoPagoEmail || '',
+        expiresAt: driverMeta.mpExpiresAt || driverMeta.mpCredentials?.expiresAt || 0,
+      };
     }
   }
 
-  if (!driverData) {
+  if (!tokenData) {
     return { accessToken: null, collectorId: null, email: null, linked: false, refreshed: false };
   }
 
-  const currentAccessToken: string | null =
-    driverData.mpDriverAccessToken ||
-    driverData.mpCredentials?.accessToken ||
-    driverData.mpAccessToken ||
-    null;
+  const currentAccessToken: string | null = tokenData.accessToken || null;
+  const currentRefreshToken: string | null = tokenData.refreshToken || null;
+  const collectorId: string | null = tokenData.mpCollectorId ? String(tokenData.mpCollectorId) : null;
+  const email: string | null = tokenData.email || driverMeta?.mpDriverEmail || null;
+  const expiresAt = Number(tokenData.expiresAt || 0);
 
-  const currentRefreshToken: string | null =
-    driverData.mpDriverRefreshToken ||
-    driverData.mpCredentials?.refreshToken ||
-    null;
-
-  const collectorId: string | null =
-    driverData.mpDriverUserId ||
-    driverData.mpCredentials?.userId ||
-    null;
-
-  const email: string | null =
-    driverData.mpDriverEmail ||
-    driverData.mercadoPagoEmail ||
-    null;
-
-  const expiresAt: number = Number(
-    driverData.mpExpiresAt || driverData.mpCredentials?.expiresAt || 0
-  );
-
-  if (!currentAccessToken || driverData.mpLinked === false || driverData.mpStatus === 'unlinked') {
+  if (!currentAccessToken || tokenData.status === 'unlinked') {
     return { accessToken: null, collectorId, email, linked: false, refreshed: false };
   }
 
-  // Si falta menos de 24 horas para vencer y tenemos refresh_token, renovarlo automáticamente
   const oneDayMs = 24 * 60 * 60 * 1000;
   const shouldRefresh = Boolean(
     currentRefreshToken && expiresAt > 0 && Date.now() > expiresAt - oneDayMs
@@ -222,30 +309,36 @@ export async function getValidDriverMpToken(
           const refreshedData = await refreshRes.json();
           const now = Date.now();
           const newExpiresAt = now + Number(refreshedData.expires_in || 15552000) * 1000;
-          const updatePayload = {
-            mpLinked: true,
-            mercadoPagoLinked: true,
-            mpDriverAccessToken: refreshedData.access_token,
-            mpDriverRefreshToken: refreshedData.refresh_token || currentRefreshToken,
-            mpExpiresAt: newExpiresAt,
-            mpStatus: 'active',
-            mpCredentials: {
+          const newCollector = String(refreshedData.user_id || collectorId || '');
+
+          await adminAwareSetDoc(
+            'mp_oauth_tokens',
+            driverId,
+            {
+              uid: driverId,
+              mpCollectorId: newCollector,
               accessToken: refreshedData.access_token,
               refreshToken: refreshedData.refresh_token || currentRefreshToken,
-              userId: String(refreshedData.user_id || collectorId || ''),
-              publicKey: refreshedData.public_key || driverData.mpPublicKey || '',
+              publicKey: refreshedData.public_key || tokenData.publicKey || '',
               expiresAt: newExpiresAt,
+              status: 'active',
+              updatedAt: now,
             },
-          };
+            true
+          ).catch(() => {});
 
-          await adminAwareSetDoc(sourceCollection, driverId, updatePayload, true).catch(() => {});
-          if (sourceCollection === 'drivers') {
-            await adminAwareUpdateDoc('users', driverId, updatePayload).catch(() => {});
-          }
+          const publicMeta = {
+            mpLinked: true,
+            mercadoPagoLinked: true,
+            mpDriverUserId: newCollector,
+            mpExpiresAt: newExpiresAt,
+            mpStatus: 'active',
+          };
+          await adminAwareSetDoc('drivers', driverId, publicMeta, true).catch(() => {});
 
           return {
             accessToken: refreshedData.access_token,
-            collectorId: String(refreshedData.user_id || collectorId || ''),
+            collectorId: newCollector,
             email,
             linked: true,
             refreshed: true,
@@ -259,7 +352,7 @@ export async function getValidDriverMpToken(
 
   return {
     accessToken: currentAccessToken,
-    collectorId: collectorId ? String(collectorId) : null,
+    collectorId,
     email,
     linked: true,
     refreshed: false,
@@ -267,13 +360,27 @@ export async function getValidDriverMpToken(
 }
 
 /**
- * Busca el access_token de un conductor por su mpDriverUserId (Collector ID de Mercado Pago).
- * Necesario para consultar /v1/payments/{id} cuando llega un webhook de un pago con Split.
+ * Busca el access_token de un conductor por su mpCollectorId (Collector ID de Mercado Pago).
  */
 export async function findDriverAccessTokenByMpUserId(
   mpUserId: string
 ): Promise<string | null> {
   if (!mpUserId) return null;
+  try {
+    const privateSnap = await adminAwareGetDocs('mp_oauth_tokens', {
+      where: [['mpCollectorId', '==', String(mpUserId)]],
+      limit: 1,
+    });
+    if (!privateSnap.empty) {
+      const t = privateSnap.docs[0].data();
+      if (t?.status !== 'unlinked' && t?.accessToken) {
+        return t.accessToken;
+      }
+    }
+  } catch (err) {
+    console.warn('[MP OAuth] Error buscando en mp_oauth_tokens:', err);
+  }
+
   try {
     const snap = await adminAwareGetDocs('drivers', {
       where: [['mpDriverUserId', '==', String(mpUserId)]],
@@ -281,10 +388,37 @@ export async function findDriverAccessTokenByMpUserId(
     });
     if (!snap.empty) {
       const d = snap.docs[0].data();
-      return d?.mpDriverAccessToken || d?.mpCredentials?.accessToken || d?.mpAccessToken || null;
+      if (d?.mpLinked !== false && d?.mpStatus !== 'unlinked') {
+        return d?.mpDriverAccessToken || d?.mpCredentials?.accessToken || d?.mpAccessToken || null;
+      }
     }
   } catch (err) {
     console.warn('[MP OAuth] Error buscando driver por mpDriverUserId:', err);
   }
   return null;
+}
+
+/**
+ * Desvincula completamente la cuenta de Mercado Pago de un conductor/partner en todas las colecciones.
+ */
+export async function unlinkDriverMpAccount(driverId: string): Promise<void> {
+  if (!driverId) return;
+  await adminAwareDeleteDoc('mp_oauth_tokens', driverId).catch(() => {});
+
+  const clearPayload: Record<string, any> = {
+    mpLinked: false,
+    mercadoPagoLinked: false,
+    mpDriverUserId: null,
+    mpDriverAccessToken: null,
+    mpDriverRefreshToken: null,
+    mpCredentials: null,
+    mpStatus: 'unlinked',
+    updatedAt: Date.now(),
+  };
+
+  await adminAwareSetDoc('drivers', driverId, clearPayload, true).catch(() => {});
+  const userSnap = await adminAwareGetDoc('users', driverId).catch(() => null);
+  if (userSnap?.exists) {
+    await adminAwareUpdateDoc('users', driverId, clearPayload).catch(() => {});
+  }
 }

@@ -7,6 +7,7 @@ import {
   Animated,
   Vibration,
   Alert,
+  Linking,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
@@ -34,11 +35,15 @@ export function PanicSosButton({
 
   const progressAnim = useRef(new Animated.Value(0)).current;
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetSentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
 
   useEffect(() => {
     return () => {
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+      if (resetSentTimerRef.current) clearTimeout(resetSentTimerRef.current);
+      if (resetHintTimerRef.current) clearTimeout(resetHintTimerRef.current);
       if (animRef.current) animRef.current.stop();
     };
   }, []);
@@ -56,6 +61,18 @@ export function PanicSosButton({
       const dData: any = driverSnap?.exists() ? driverSnap.data() : {};
 
       let gps = currentLocation;
+      if (!gps?.latitude) {
+        const freshLoc = await Promise.race([
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+        ]).catch(() => null);
+        if (freshLoc && (freshLoc as any).coords) {
+          gps = {
+            latitude: (freshLoc as any).coords.latitude,
+            longitude: (freshLoc as any).coords.longitude,
+          };
+        }
+      }
       if (!gps?.latitude) {
         const loc = await Location.getLastKnownPositionAsync({}).catch(() => null);
         if (loc?.coords) {
@@ -109,36 +126,65 @@ export function PanicSosButton({
       const ref = await addDoc(collection(db, 'safety_alerts'), alertPayload);
 
       const idToken = await user.getIdToken().catch(() => null);
+      let pushConfirmed = false;
       if (idToken) {
-        fetch(`${API_BASE_URL}/api/safety/driver-panic-push`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            alertId: ref.id,
-            driverId: user.uid,
-            driverName,
-            driverPhone,
-            supervisorId,
-            supervisorCode,
-            vehicleInfo,
-            vehiclePlate,
-            driverLocation: gps || null,
-          }),
-        }).catch(() => {});
+        try {
+          const pushRes = await fetch(`${API_BASE_URL}/api/safety/driver-panic-push`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              alertId: ref.id,
+              driverId: user.uid,
+              driverName,
+              driverPhone,
+              supervisorId,
+              supervisorCode,
+              vehicleInfo,
+              vehiclePlate,
+              driverLocation: gps || null,
+            }),
+          });
+          pushConfirmed = pushRes.ok;
+        } catch {
+          pushConfirmed = false;
+        }
       }
 
-      Alert.alert(
-        '🚨 Alerta SOS Enviada',
-        'Tu Supervisor asignado y la Central de Monitoreo ya recibieron tu ubicación en vivo y la alerta de pánico.'
-      );
+      if (pushConfirmed) {
+        Alert.alert(
+          '🚨 Alerta SOS Enviada',
+          'Tu Supervisor asignado y la Central de Monitoreo ya recibieron tu ubicación en vivo y la alerta de pánico.',
+          [
+            { text: 'OK' },
+            { text: 'Llamar al 911', style: 'destructive', onPress: () => Linking.openURL('tel:911').catch(() => {}) },
+          ]
+        );
+      } else {
+        Alert.alert(
+          '🚨 Alerta Registrada en Sistema',
+          'La alerta se guardó en la central, pero no pudimos confirmar el envío push en este momento. Si estás en peligro llamá al 911.',
+          [
+            { text: 'Entendido' },
+            { text: 'Llamar al 911', style: 'destructive', onPress: () => Linking.openURL('tel:911').catch(() => {}) },
+          ]
+        );
+      }
     } catch (err) {
       console.warn('Error sending driver SOS panic:', err);
-      Alert.alert('Error SOS', 'No pudimos confirmar el envío. Si estás en peligro llamá al 911.');
+      Alert.alert(
+        'Error de Conexión SOS',
+        'No pudimos confirmar el envío de la alerta. Si estás en peligro llamá al 911 ahora.',
+        [
+          { text: 'Cerrar', style: 'cancel' },
+          { text: 'Llamar al 911', style: 'destructive', onPress: () => Linking.openURL('tel:911').catch(() => {}) },
+        ]
+      );
     } finally {
-      setTimeout(() => setSosSent(false), 6000);
+      if (resetSentTimerRef.current) clearTimeout(resetSentTimerRef.current);
+      resetSentTimerRef.current = setTimeout(() => setSosSent(false), 6000);
     }
   };
 
@@ -174,7 +220,8 @@ export function PanicSosButton({
     }
     progressAnim.setValue(0);
     setHintText(`Mantené ${holdSeconds}s para activar SOS`);
-    setTimeout(() => setHintText(null), 2200);
+    if (resetHintTimerRef.current) clearTimeout(resetHintTimerRef.current);
+    resetHintTimerRef.current = setTimeout(() => setHintText(null), 2200);
   };
 
   const fillWidth = progressAnim.interpolate({

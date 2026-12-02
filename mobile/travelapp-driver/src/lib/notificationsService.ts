@@ -29,6 +29,8 @@ export async function setupDriverNotificationChannels() {
     await Notifications.setNotificationChannelAsync('driver_alerts', {
       name: 'Solicitudes de Viaje',
       importance: Notifications.AndroidImportance.MAX,
+      sound: 'default',
+      enableVibrate: true,
       vibrationPattern: [0, 500, 200, 500, 200, 500],
       lightColor: '#FF6B00',
     });
@@ -36,6 +38,8 @@ export async function setupDriverNotificationChannels() {
     await Notifications.setNotificationChannelAsync('trip_updates', {
       name: 'Actualizaciones de Viaje',
       importance: Notifications.AndroidImportance.HIGH,
+      sound: 'default',
+      enableVibrate: true,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#0A2A5B',
     });
@@ -43,6 +47,8 @@ export async function setupDriverNotificationChannels() {
     await Notifications.setNotificationChannelAsync('safety_alerts', {
       name: 'Seguridad y Desvíos',
       importance: Notifications.AndroidImportance.MAX,
+      sound: 'default',
+      enableVibrate: true,
       vibrationPattern: [0, 500, 250, 500],
       lightColor: '#EF4444',
     });
@@ -95,6 +101,15 @@ export async function registerDriverForPushNotificationsAsync(uid: string): Prom
     console.warn('[Driver Notifications] Error registering push token:', err);
     return null;
   }
+}
+
+export async function clearDriverPushToken(uid: string): Promise<void> {
+  if (!uid) return;
+  await setDoc(
+    doc(db, 'drivers', uid),
+    { expoPushToken: null, pushToken: null, pushUpdatedAt: Date.now() },
+    { merge: true }
+  ).catch(() => {});
 }
 
 export async function presentDriverLocalNotification({

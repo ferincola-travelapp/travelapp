@@ -211,13 +211,16 @@ export function TravelCabManagement({
                       <td className="py-3 px-4">
                         <button
                           type="button"
-                          onClick={() => updateDoc(doc(db, 'tariffs', t.id), { active: t.active === false })}
+                          onClick={() => {
+                            const nextActive = (t.isActive ?? t.active ?? true) === false;
+                            updateDoc(doc(db, 'tariffs', t.id), { isActive: nextActive, active: nextActive });
+                          }}
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer ${
-                            t.active !== false ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                            (t.isActive ?? t.active) !== false ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
                           }`}
                         >
-                          {t.active !== false ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
-                          {t.active !== false ? 'Activa' : 'Inactiva'}
+                          {(t.isActive ?? t.active) !== false ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                          {(t.isActive ?? t.active) !== false ? 'Activa' : 'Inactiva'}
                         </button>
                       </td>
                       <td className="py-3 px-4 text-right space-x-2">

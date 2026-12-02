@@ -4,6 +4,7 @@ import { initializeAuth, getReactNativePersistence as _getReactNativePersistence
 import { getAuth } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getFirestore } from 'firebase/firestore';
+import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || 'AIzaSyBouuxeZhMl3LNyRQOe6BxUnnYc0hVbjIo',
@@ -61,4 +62,19 @@ try {
 
 export const auth = authInstance;
 export const db = getFirestore(app);
+export const storage = getStorage(app);
+
+export async function uploadDriverImageToStorage(
+  uriOrDataUrl: string,
+  storagePath: string
+): Promise<string> {
+  if (!uriOrDataUrl) return '';
+  if (/^https?:\/\//i.test(uriOrDataUrl)) return uriOrDataUrl;
+  const response = await fetch(uriOrDataUrl);
+  const blob = await response.blob();
+  const fileRef = storageRef(storage, storagePath);
+  await uploadBytes(fileRef, blob, { contentType: 'image/jpeg' });
+  return await getDownloadURL(fileRef);
+}
+
 export default app;

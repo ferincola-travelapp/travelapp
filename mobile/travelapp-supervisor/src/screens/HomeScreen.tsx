@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { signOut } from 'firebase/auth';
 import { doc, deleteDoc } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
+import { clearSupervisorPushToken } from '../lib/notificationsService';
 import {
   getOrInitSupervisorProfile,
   subscribeToRealFleet,
@@ -36,8 +37,9 @@ export default function HomeScreen({ navigation }: any) {
     email: auth.currentUser?.email || '',
     phone: '',
     supervisorCode: 'CARGANDO...',
-    downloadUrl: 'https://travelapp.ar/descargas/conductor',
+    downloadUrl: 'https://travelapp.ar/descargas',
     qrImageUrl: '',
+    isAdmin: false,
   });
 
   // Métricas 100% REALES de Firestore (inician en 0)
@@ -117,9 +119,10 @@ export default function HomeScreen({ navigation }: any) {
             try {
               const user = auth.currentUser;
               if (user) {
-                await deleteDoc(doc(db, 'supervisors', user.uid)).catch(() => {});
-                await deleteDoc(doc(db, 'users', user.uid)).catch(() => {});
+                const uid = user.uid;
+                await clearSupervisorPushToken(uid);
                 await user.delete();
+                await deleteDoc(doc(db, 'users', uid)).catch(() => {});
               }
             } catch (e: any) {
               Alert.alert(
@@ -143,7 +146,13 @@ export default function HomeScreen({ navigation }: any) {
       },
       {
         text: 'Cerrar Sesión',
-        onPress: () => signOut(auth),
+        onPress: async () => {
+          const uid = auth.currentUser?.uid;
+          if (uid) {
+            await clearSupervisorPushToken(uid).catch(() => {});
+          }
+          await signOut(auth).catch(() => {});
+        },
       },
     ]);
   };

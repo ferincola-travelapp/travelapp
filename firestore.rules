@@ -4,46 +4,102 @@ service cloud.firestore {
 
     // --- FUNCIONES HELPER DE SEGURIDAD ---
 
-    // 1. Verifica si la solicitud viene de un usuario autenticado
-    function isAuthenticated() {
-      return request.auth != null;
+    // 1. Verifica usuario autenticado NO anónimo (bloquea Anonymous Auth)
+    function isSignedIn() {
+      return request.auth != null &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     // 2. Verifica si el ID del usuario coincide con la solicitud
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
-    // 3. Verifica si el usuario posee rol de Administrador Global u Operador
+    // 3. Verifica si el usuario posee rol de Administrador Global u Operador autorizado
     function isAdmin() {
-      return isAuthenticated() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true ||
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super_admin' ||
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.rol == 'admin_global' ||
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.is_owner == true);
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true ||
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') in ['admin', 'super_admin'] ||
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('rol', '') == 'admin_global' ||
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('is_owner', false) == true))
+      );
+    }
+
+    // 3b. Cuenta técnica exclusiva del backend (REST fallback cuando no hay Service Account JSON)
+    function isBackendService() {
+      return isSignedIn() &&
+        request.auth.uid == 'Qma4R7lSYGQfq39XmWXj1ZWc1h43' &&
+        isAdmin();
     }
 
     // 4. Verifica si el usuario posee rol de Supervisor de Flota activo
     function isSupervisor() {
-      return isAuthenticated() && (
+      return isSignedIn() && (
+        isAdmin() ||
         (exists(/databases/$(database)/documents/supervisors/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/supervisors/$(request.auth.uid)).data.status != 'Suspendido') ||
+         get(/databases/$(database)/documents/supervisors/$(request.auth.uid)).data.get('status', '') != 'Suspendido') ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'supervisor' ||
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isSupervisor == true)) ||
-        isAdmin()
+         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'supervisor' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isSupervisor', false) == true))
       );
     }
 
-    // 5. Previene la modificación de campos sensibles de administración (ej. roles, saldos, comisiones)
+    // 5. Verifica si el usuario es un conductor aprobado y no suspendido
+    function isApprovedDriver() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/drivers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.get('isSuspended', false) != true &&
+        (get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.get('status', '') in ['Activo', 'active', 'approved'] ||
+         get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.get('isApproved', false) == true);
+    }
+
+    // 6. Aislamiento multi-tenant para Supervisores sobre su propia flota
+    function isDriverSupervisor(driverData) {
+      return isAdmin() || (
+        isSupervisor() && (
+          ('supervisorId' in driverData && driverData.supervisorId != null && driverData.supervisorId == request.auth.uid) ||
+          (exists(/databases/$(database)/documents/supervisors/$(request.auth.uid)) &&
+           'supervisorCode' in driverData &&
+           driverData.supervisorCode != null &&
+           driverData.supervisorCode == get(/databases/$(database)/documents/supervisors/$(request.auth.uid)).data.get('supervisorCode', '__none__'))
+        )
+      );
+    }
+
+    // 7. Previene la modificación de campos sensibles
     function notModifyingSensitiveFields(sensitiveFields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(sensitiveFields);
     }
 
-    // --- REGLAS PÚBLICAS Y CONTENIDO (Landing Page, CMS, Excursiones) ---
+    // --- COLECCIONES 100% PRIVADAS DEL SERVIDOR (SOLO ADMIN SDK O CUENTA TÉCNICA BACKEND) ---
+    match /mp_oauth_tokens/{docId} {
+      allow read, write: if isBackendService();
+    }
+    match /used_mp_payments/{docId} {
+      allow read, write: if isBackendService();
+    }
+    match /server_secrets/{docId} {
+      allow read, write: if isBackendService();
+    }
 
+    // --- RADAR PÚBLICO DE CHOFERES SIN PII NI TOKENS ---
+    match /drivers_public/{driverId} {
+      allow read: if isSignedIn();
+      allow create, update: if (
+        isOwner(driverId) &&
+        isApprovedDriver() &&
+        request.resource.data.keys().hasOnly([
+          'isOnline', 'location', 'heading', 'speed', 'category', 'vehicleType',
+          'serviceModes', 'name', 'firstName', 'vehicleBrand', 'vehicleModel',
+          'vehicleColor', 'vehiclePlate', 'rating', 'totalTrips', 'updatedAt', 'currentTripId'
+        ])
+      ) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // --- CONTENIDO PÚBLICO (Landing Page, CMS, Excursiones, Tarifas) ---
     match /cms/{document=**} {
       allow read: if true;
       allow write: if isAdmin();
@@ -69,18 +125,17 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     match /experience_reservations/{document=**} {
-      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
-      allow create: if isAuthenticated() || isAdmin();
-      allow update, delete: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() || isAdmin();
+      allow update, delete: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
     }
-    // Proyección sanitizada de estado público para /mi-reserva/[code] (solo get puntual por código, sin list)
+    // Proyección sanitizada de estado público para /mi-reserva/[code] (solo get puntual por código)
     match /experience_reservation_status/{code} {
       allow get: if true;
-      allow list: if isAdmin();
-      allow create, update: if isAuthenticated() || isAdmin();
-      allow delete: if isAdmin();
+      allow list, write: if isAdmin();
     }
-    // Módulos operativos Concorde 360: Prestadores, Vencimientos, Hoteles B2B y Comprobantes
+
+    // Módulos operativos Concorde 360
     match /supplier_deadlines/{docId} {
       allow read, write: if isAdmin();
     }
@@ -88,15 +143,15 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
     match /b2b_partners/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if isSignedIn();
       allow write: if isAdmin();
     }
     match /b2b_settlements/{docId} {
       allow read, write: if isAdmin();
     }
     match /rewards_redemptions/{docId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAdmin();
     }
     match /master_trips/{docId} {
@@ -107,12 +162,13 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
     match /travelcab_trips/{docId} {
-      allow read, create: if isAuthenticated();
+      allow read: if isSupervisor() || isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn();
       allow update, delete: if isSupervisor() || isAdmin();
     }
     match /receipts/{docId} {
-      allow read, create: if isAuthenticated();
-      allow update, delete: if isAdmin();
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isAdmin();
     }
     match /tariffs/{document=**} {
       allow read: if true;
@@ -138,25 +194,42 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+    match /marketplace_ota/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /tarifaciones/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
 
     // --- USUARIOS Y PERFILES DE PASAJEROS ---
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      // Evita auto-asignación de roles administrativos al crear cuenta
-      allow create: if (isOwner(userId) &&
-        !request.resource.data.keys().hasAny(['isAdmin', 'is_owner', 'isSupervisor']) &&
+      allow read: if isOwner(userId) || isAdmin();
+      // Evita auto-asignación de roles administrativos, saldos, puntos o tokens MP al crear cuenta
+      allow create: if (
+        isOwner(userId) &&
+        (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false) &&
+        !request.resource.data.keys().hasAny([
+          'is_owner', 'isSupervisor', 'walletBalance', 'rewardsPoints',
+          'mpDriverAccessToken', 'mpDriverRefreshToken', 'mpCredentials'
+        ]) &&
         (!('role' in request.resource.data) || request.resource.data.role in ['user', 'passenger', 'client', 'driver']) &&
-        (!('rol' in request.resource.data) || request.resource.data.rol in ['user', 'passenger', 'client', 'driver']))
-        || isAdmin();
-      // El usuario no puede auto-otorgarse rol de administrador ni alterar saldo de billetera
-      allow update: if (isOwner(userId) &&
-        notModifyingSensitiveFields(['isAdmin', 'role', 'rol', 'is_owner', 'isSupervisor', 'walletBalance']) &&
-        (!('rewardsPoints' in request.resource.data) || request.resource.data.rewardsPoints >= 0))
-        || isSupervisor()
-        || isAdmin();
-      allow delete: if isOwner(userId) || isAdmin();
+        (!('rol' in request.resource.data) || request.resource.data.rol in ['user', 'passenger', 'client', 'driver'])
+      ) || isAdmin();
+      // El usuario nunca puede modificar roles, saldos, puntos ni tokens MP (isSupervisor REMOVIDO para evitar escalada a admin)
+      allow update: if (
+        isOwner(userId) &&
+        notModifyingSensitiveFields([
+          'isAdmin', 'role', 'rol', 'is_owner', 'isSupervisor',
+          'walletBalance', 'rewardsPoints',
+          'mpLinked', 'mercadoPagoLinked', 'mpDriverUserId',
+          'mpDriverAccessToken', 'mpDriverRefreshToken', 'mpCredentials', 'mpStatus'
+        ])
+      ) || isAdmin();
+      allow delete: if isAdmin();
 
-      // Subcolecciones privadas del usuario (favoritos, billetera, historial)
+      // Subcolecciones privadas del usuario
       match /{allSubcollections=**} {
         allow read, write: if isOwner(userId) || isAdmin();
       }
@@ -164,76 +237,122 @@ service cloud.firestore {
 
     // --- CONDUCTORES Y FLOTA (DRIVERS) ---
     match /drivers/{driverId} {
-      allow read: if isAuthenticated();
-      allow create: if (isAuthenticated() && request.auth.uid == driverId) || isSupervisor() || isAdmin();
-      // Chofer puede actualizar ubicación GPS, estado online y balance operativo de viajes,
-      // Supervisores pueden aprobar/suspender y gestionar documentos,
-      // Pasajeros autenticados solo pueden actualizar calificación o puntos pendientes del viaje.
-      allow update: if (isAuthenticated() && request.auth.uid == driverId &&
-                       notModifyingSensitiveFields(['maxNegativeBalance', 'allowedServiceModes']))
-                    || isSupervisor()
-                    || isAdmin()
-                    || (isAuthenticated() &&
-                        request.resource.data.diff(resource.data).affectedKeys()
-                          .hasOnly(['pendingRewardsPoints', 'pendingRewardsArs', 'rating', 'totalRatings', 'reviewsCount', 'updatedAt']));
+      allow read: if isOwner(driverId) || isAdmin() || isDriverSupervisor(resource.data);
+      allow create: if (
+        isOwner(driverId) &&
+        !request.resource.data.keys().hasAny([
+          'isApproved', 'isSuspended', 'balance', 'currentCommissionBalance',
+          'maxNegativeBalance', 'allowedServiceModes', 'commissionPct',
+          'mpDriverAccessToken', 'mpDriverRefreshToken', 'mpCredentials'
+        ]) &&
+        (!('status' in request.resource.data) || request.resource.data.status in ['En Revisión', 'Pendiente'])
+      ) || isAdmin();
+      allow update: if (
+        isOwner(driverId) &&
+        notModifyingSensitiveFields([
+          'status', 'isApproved', 'isSuspended', 'balance', 'currentCommissionBalance',
+          'maxNegativeBalance', 'allowedServiceModes', 'commissionPct',
+          'rating', 'totalRatings', 'reviewsCount', 'totalTrips',
+          'pendingRewardsPoints', 'pendingRewardsArs',
+          'mpLinked', 'mercadoPagoLinked', 'mpDriverUserId',
+          'mpDriverAccessToken', 'mpDriverRefreshToken', 'mpCredentials', 'mpStatus',
+          'supervisorId'
+        ])
+      ) || isAdmin() || (
+        isDriverSupervisor(resource.data) &&
+        notModifyingSensitiveFields([
+          'mpDriverAccessToken', 'mpDriverRefreshToken', 'mpCredentials',
+          'balance', 'currentCommissionBalance', 'commissionPct'
+        ])
+      );
       allow delete: if isAdmin();
 
-      // Subcolecciones del conductor (transacciones, gastos, vehículos, notificaciones)
       match /transactions/{txId} {
-        allow read: if (isAuthenticated() && request.auth.uid == driverId) || isSupervisor() || isAdmin();
-        allow create: if (isAuthenticated() && request.auth.uid == driverId) || isSupervisor() || isAdmin();
-        allow update, delete: if isAdmin();
+        allow read: if isOwner(driverId) || isAdmin() ||
+          isDriverSupervisor(get(/databases/$(database)/documents/drivers/$(driverId)).data);
+        allow create, update, delete: if isAdmin();
       }
       match /expenses/{expId} {
-        allow read, write: if (isAuthenticated() && request.auth.uid == driverId) || isAdmin();
+        allow read, write: if isOwner(driverId) || isAdmin();
       }
       match /vehicles/{vehicleId} {
-        allow read, write: if (isAuthenticated() && request.auth.uid == driverId) || isSupervisor() || isAdmin();
+        allow read, write: if isOwner(driverId) || isAdmin();
       }
       match /notifications/{notifId} {
-        allow read, update: if (isAuthenticated() && request.auth.uid == driverId) || isSupervisor() || isAdmin();
-        allow create, delete: if isSupervisor() || isAdmin();
+        allow read, update: if isOwner(driverId) || isAdmin();
+        allow create, delete: if isAdmin();
       }
     }
 
     // --- GESTIÓN DE VIAJES Y LOGÍSTICA (TRIPS) ---
     match /trips/{tripId} {
-      // Lectura: Pasajero del viaje, Chofer asignado, Supervisor, Administrador o viajes buscando chofer
-      allow read: if isAuthenticated() && (
-        resource.data.passengerId == request.auth.uid ||
-        resource.data.userId == request.auth.uid ||
-        resource.data.driverId == request.auth.uid ||
-        resource.data.status == 'searching' ||
-        resource.data.status == 'requested' ||
-        resource.data.status == 'scheduled' ||
+      allow read: if isSignedIn() && (
+        resource.data.get('passengerId', '') == request.auth.uid ||
+        resource.data.get('userId', '') == request.auth.uid ||
+        resource.data.get('driverId', '') == request.auth.uid ||
+        (isApprovedDriver() && resource.data.get('status', '') in ['searching', 'requested', 'scheduled']) ||
         isSupervisor() ||
         isAdmin()
       );
 
-      // Creación: Pasajero creando su viaje o Chofer iniciando viaje de Taxímetro Digital
-      allow create: if isAuthenticated() && (
-        request.resource.data.passengerId == request.auth.uid ||
-        request.resource.data.userId == request.auth.uid ||
-        request.resource.data.driverId == request.auth.uid ||
-        isAdmin()
-      );
+      allow create: if (
+        isSignedIn() &&
+        (request.resource.data.get('passengerId', '') == request.auth.uid ||
+         request.resource.data.get('userId', '') == request.auth.uid) &&
+        request.resource.data.get('status', '') in ['searching', 'scheduled'] &&
+        (!('paymentStatus' in request.resource.data) || request.resource.data.paymentStatus in ['pending', 'awaiting_payment']) &&
+        (!('driverId' in request.resource.data) || request.resource.data.driverId == null || request.resource.data.driverId == '')
+      ) || isAdmin();
 
-      // Actualización: Pasajero, Conductor asignado, Supervisor o Admin
-      allow update: if isAuthenticated() && (
-        resource.data.passengerId == request.auth.uid ||
-        resource.data.userId == request.auth.uid ||
-        resource.data.driverId == request.auth.uid ||
-        request.resource.data.driverId == request.auth.uid ||
-        isSupervisor() ||
-        isAdmin()
-      );
+      allow update: if isAdmin()
+        // 1. Aceptación atómica por chofer aprobado de viaje en búsqueda sin chofer asignado
+        || (
+          isApprovedDriver() &&
+          resource.data.get('status', '') == 'searching' &&
+          (!('driverId' in resource.data) || resource.data.driverId == null || resource.data.driverId == '') &&
+          request.resource.data.driverId == request.auth.uid &&
+          request.resource.data.status == 'accepted' &&
+          notModifyingSensitiveFields(['passengerId', 'userId', 'estimatedPrice', 'price', 'origin', 'destination', 'paymentMethod'])
+        )
+        // 2. Rechazo por chofer aprobado
+        || (
+          isApprovedDriver() &&
+          resource.data.get('status', '') == 'searching' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rejectedBy', 'updatedAt'])
+        )
+        // 3. Actualización en curso por el chofer YA asignado
+        || (
+          isApprovedDriver() &&
+          resource.data.get('driverId', '') == request.auth.uid &&
+          notModifyingSensitiveFields([
+            'passengerId', 'userId', 'driverId', 'estimatedPrice', 'price',
+            'mpPaymentId', 'mpPreferenceId', 'mpSplitApplied', 'mpMarketplaceFee', 'mpCommissionPct', 'paidAt'
+          ]) &&
+          (request.resource.data.get('paymentStatus', null) == resource.data.get('paymentStatus', null) ||
+           (resource.data.get('paymentMethod', '') == 'Efectivo' && request.resource.data.get('paymentStatus', '') == 'paid'))
+        )
+        // 4. Pasajero del viaje (cancelar antes de in_progress, calificar, etc.; nunca tocar precio, driverId ni paymentStatus)
+        || (
+          isSignedIn() &&
+          (resource.data.get('passengerId', '') == request.auth.uid || resource.data.get('userId', '') == request.auth.uid) &&
+          notModifyingSensitiveFields([
+            'driverId', 'estimatedPrice', 'price', 'finalPrice', 'finalFare', 'fare',
+            'paymentStatus', 'paymentMethod', 'mpPaymentId', 'mpPreferenceId',
+            'mpSplitApplied', 'mpMarketplaceFee', 'driverCommissionPct', 'driverNetAmount', 'paidAt'
+          ]) &&
+          (request.resource.data.get('status', null) == resource.data.get('status', null) ||
+           (request.resource.data.get('status', '') == 'cancelled' &&
+            resource.data.get('status', '') in ['searching', 'accepted', 'on_way', 'arrived']))
+        );
+
       allow delete: if isAdmin();
 
       // Subcolección de Chat en vivo del viaje (Pasajero <-> Conductor)
       match /messages/{messageId} {
-        allow read, create: if isAuthenticated() && (
-          get(/databases/$(database)/documents/trips/$(tripId)).data.passengerId == request.auth.uid ||
-          get(/databases/$(database)/documents/trips/$(tripId)).data.driverId == request.auth.uid ||
+        allow read, create: if isSignedIn() && (
+          get(/databases/$(database)/documents/trips/$(tripId)).data.get('passengerId', '') == request.auth.uid ||
+          get(/databases/$(database)/documents/trips/$(tripId)).data.get('userId', '') == request.auth.uid ||
+          get(/databases/$(database)/documents/trips/$(tripId)).data.get('driverId', '') == request.auth.uid ||
           isAdmin()
         );
         allow update, delete: if isAdmin();
@@ -242,130 +361,135 @@ service cloud.firestore {
 
     // --- CONFIGURACIÓN DEL SISTEMA ---
     match /system_config/{document=**} {
-      allow read: if isAuthenticated();
+      allow read: if isSignedIn();
       allow write: if isAdmin();
     }
 
     // --- EXPERIENCIAS Y SALIDAS PROPIAS / MI VIAJE (CONTRACTED TRIPS) ---
     match /contracted_trips/{tripId} {
-      allow read: if isAuthenticated() || isAdmin();
-      allow create: if isAuthenticated() || isAdmin();
-      allow update: if isAdmin() || (isAuthenticated() && (
-        resource.data.coordinatorId == request.auth.uid ||
-        resource.data.userId == request.auth.uid
+      allow read: if isAdmin() || (isSignedIn() && (
+        resource.data.get('coordinatorId', '') == request.auth.uid ||
+        resource.data.get('userId', '') == request.auth.uid
       ));
-      allow delete: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isSignedIn() && resource.data.get('coordinatorId', '') == request.auth.uid);
 
-      // Subcolecciones de fotos en vivo, chat grupal, comunicados y vouchers
       match /{subcollection=**} {
-        allow read: if isAuthenticated() || isAdmin();
-        allow write: if isAuthenticated() || isAdmin();
+        allow read, write: if isAdmin() || (isSignedIn() && (
+          get(/databases/$(database)/documents/contracted_trips/$(tripId)).data.get('coordinatorId', '') == request.auth.uid ||
+          get(/databases/$(database)/documents/contracted_trips/$(tripId)).data.get('userId', '') == request.auth.uid
+        ));
       }
     }
 
     // --- SUPERVISORES DE FLOTA ---
     match /supervisors/{supervisorId} {
-      allow read: if isOwner(supervisorId) || isSupervisor() || isAdmin();
+      allow read: if isOwner(supervisorId) || isAdmin();
       allow create: if isAdmin();
-      allow update: if (isOwner(supervisorId) && notModifyingSensitiveFields(['role', 'status', 'commissionRate'])) || isAdmin();
+      allow update: if (isOwner(supervisorId) && notModifyingSensitiveFields(['role', 'status', 'commissionRate', 'supervisorCode'])) || isAdmin();
       allow delete: if isAdmin();
     }
 
     // --- SOLICITUDES DE RETIRO (CONDUCTORES Y SUPERVISORES) ---
     match /payout_requests/{reqId} {
-      allow read: if isAuthenticated() && (resource.data.supervisorId == request.auth.uid || isSupervisor() || isAdmin());
-      allow create: if isSupervisor() || isAdmin();
-      allow update, delete: if isAdmin();
+      allow read: if isAdmin() || (isSupervisor() && resource.data.supervisorId == request.auth.uid);
+      allow create, update, delete: if isAdmin();
     }
 
     match /withdrawal_requests/{reqId} {
-      allow read: if isAuthenticated() && (resource.data.driverId == request.auth.uid || isSupervisor() || isAdmin());
-      allow create: if isAuthenticated() && request.resource.data.driverId == request.auth.uid;
-      allow update, delete: if isSupervisor() || isAdmin();
+      allow read: if isAdmin() || (isSignedIn() && resource.data.driverId == request.auth.uid);
+      allow create, update, delete: if isAdmin();
     }
 
     // --- COMUNICADOS DE FLOTA (SUPERVISORES -> CONDUCTORES) ---
     match /fleet_announcements/{annId} {
-      allow read: if isAuthenticated();
+      allow read: if isSignedIn();
       allow create, update, delete: if isSupervisor() || isAdmin();
     }
 
     // --- CANJES DE BENEFICIOS REWARDS ---
     match /reward_redemptions/{redemptionId} {
-      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAdmin();
     }
 
     // --- REGISTROS DE AUDITORÍA INMUTABLES (AUDIT LOGS) ---
     match /audit_logs/{logId} {
-      allow read: if isSupervisor() || isAdmin();
-      allow create: if isAuthenticated();
-      allow update, delete: if isAdmin();
+      allow read: if isAdmin();
+      allow create: if isSignedIn();
+      allow update, delete: if false;
     }
 
-    // --- SOLICITUDES DE PARTNERS Y CONDUCTORES (PARTNER APPLICATIONS) ---
+    // --- SOLICITUDES DE PARTNERS Y CONDUCTORES ---
     match /partner_applications/{appId} {
-      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
-      allow create: if isAuthenticated();
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn();
       allow update, delete: if isAdmin();
     }
 
     // --- CRM CLIENTES & EXPEDIENTES ---
     match /crm_customers/{customerId} {
-      allow read: if isAuthenticated() && (request.auth.uid == customerId || isAdmin());
-      allow create, update: if isAuthenticated() && (request.auth.uid == customerId || isAdmin());
+      allow read: if isOwner(customerId) || isAdmin();
+      allow create, update: if isOwner(customerId) || isAdmin();
       allow delete: if isAdmin();
     }
 
-    // --- AFILIADOS (AFFILIATES) ---
+    // --- AFILIADOS & PARTNERS ---
     match /affiliates/{affiliateId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && request.auth.uid == affiliateId;
-      allow update: if isAuthenticated() && (request.auth.uid == affiliateId || isAdmin());
-      allow delete: if isAdmin();
+      allow read: if isOwner(affiliateId) || isAdmin();
+      allow write: if isAdmin();
+    }
+    match /partners/{partnerId} {
+      allow read: if isOwner(partnerId) || isAdmin();
+      allow write: if isAdmin();
     }
 
     // --- COORDINADORES DE EXPERIENCIAS ---
     match /coordinators/{coordId} {
-      allow read: if isAuthenticated();
+      allow read: if isOwner(coordId) || isAdmin();
       allow write: if isAdmin();
     }
 
     // --- ALERTAS DE TRÁNSITO Y CORTES EN TIEMPO REAL ---
     match /traffic_alerts/{alertId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
-      allow update, delete: if isSupervisor() || isAdmin() || (isAuthenticated() && resource.data.reportedBy == request.auth.uid);
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin() || (isSignedIn() && resource.data.reportedBy == request.auth.uid);
     }
 
     // --- NOTIFICACIONES PUSH & IN-APP ---
     match /notifications/{notifId} {
-      allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid ||
-        resource.data.target in ['all', 'drivers', 'passengers'] ||
-        !('userId' in resource.data) ||
+      allow read: if isSignedIn() && (
+        resource.data.get('userId', '') == request.auth.uid ||
+        resource.data.get('targetUserId', '') == request.auth.uid ||
+        resource.data.get('target', '') in ['all', 'drivers', 'passengers'] ||
+        resource.data.get('audience', '') in ['all', 'drivers', 'passengers'] ||
         isSupervisor() ||
         isAdmin()
       );
-      allow create: if isAuthenticated() || isAdmin();
-      allow update, delete: if isAdmin() || isSupervisor() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isSupervisor() || isAdmin();
+      allow update, delete: if isAdmin() || isSupervisor() || (isSignedIn() && resource.data.get('userId', '') == request.auth.uid);
     }
 
-    // --- MENSAJERÍA INTERNA DE OPERADORES (VISIÓN GENERAL) ---
+    // --- MENSAJERÍA INTERNA DE OPERADORES ---
     match /operator_messages/{msgId} {
-      allow read, create: if isAuthenticated() && (
-        request.auth.token.email.matches('.*@travelapp\\.ar$') ||
-        request.auth.token.email == 'ferincola@gmail.com' ||
-        isAdmin()
-      );
+      allow read, create: if isAdmin();
       allow update, delete: if isAdmin();
     }
 
-    // --- TRAVELAPP TURISMO EMISIVO & CRM ---
+    // --- COLECCIONES INTERNAS, CRM, TRAVIS IA, OMNICANALIDAD & FINANZAS (SOLO ADMIN) ---
     match /leads/{leadId} {
       allow create: if true;
-      allow read, update, delete: if isAuthenticated();
+      allow read, update, delete: if isAdmin();
+    }
+    match /leads_conductores/{leadId} {
+      allow create: if true;
+      allow read, update, delete: if isAdmin();
+    }
+    match /leads_usuarios/{leadId} {
+      allow create: if true;
+      allow read, update, delete: if isAdmin();
     }
     match /crm_leads/{leadId} {
       allow create: if true;
@@ -381,8 +505,7 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
     match /service_providers/{provId} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow read, write: if isAdmin();
     }
     match /rooming_lists/{roomingId} {
       allow read, write: if isAdmin();
@@ -391,51 +514,48 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
     match /staff_users/{staffId} {
-      allow read: if isAuthenticated() && (resource.data.email == request.auth.token.email || isAdmin());
+      allow read: if isSignedIn() && (resource.data.email == request.auth.token.email || isAdmin());
       allow write: if isAdmin();
     }
     match /own_trip_quotes/{quoteId} {
       allow read, write: if isAdmin();
     }
-
-    // --- TRAVIS IA, OMNICANALIDAD, TELEFONÍA & WEBHOOKS ---
     match /travisConfig/{docId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAdmin();
     }
     match /conversations/{convId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAdmin();
       match /messages/{msgId} {
-        allow read, write: if isAuthenticated();
+        allow read, write: if isAdmin();
       }
     }
     match /calls/{callId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAdmin();
     }
     match /payment_webhooks_log/{logId} {
-      allow create: if isAuthenticated();
-      allow read, update, delete: if isAdmin();
+      allow read, write: if isAdmin();
     }
     match /cash_movements/{movId} {
-      allow read, create: if isAuthenticated();
-      allow update, delete: if isAdmin();
+      allow read, write: if isAdmin();
     }
     match /calendar_events/{eventId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAdmin();
     }
-
-    // --- PARTNERS, AFILIADOS, RRHH & REWARDS ---
-    match /partners/{partnerId} {
-      allow read, create: if isAuthenticated();
-      allow update: if isOwner(partnerId) || isAdmin();
-      allow delete: if isAdmin();
+    match /branch_cash_sessions/{sessionId} {
+      allow read, write: if isAdmin();
+    }
+    match /transactions/{txId} {
+      allow read, write: if isAdmin();
+    }
+    match /experience_partners/{partnerId} {
+      allow read, write: if isAdmin();
     }
     match /affiliate_applications/{appId} {
       allow create: if true;
-      allow read, update, delete: if isAuthenticated();
+      allow read, update, delete: if isAdmin();
     }
     match /hr_staff/{staffId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      allow read, write: if isAdmin();
     }
     match /job_openings/{jobId} {
       allow read: if true;
@@ -450,7 +570,7 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     match /role_permissions/{roleId} {
-      allow read: if isAuthenticated();
+      allow read: if isSignedIn();
       allow write: if isAdmin();
     }
     match /rewards_merchants/{merchantId} {
@@ -466,22 +586,23 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     match /bus_ticket_claims/{claimId} {
-      allow create: if isAuthenticated();
-      allow read, update, delete: if isAuthenticated();
+      allow create: if isSignedIn();
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow update, delete: if isAdmin();
     }
 
     // --- ALERTAS DE SEGURIDAD Y DESVÍO DE RECORRIDO ---
     match /safety_alerts/{alertId} {
-      allow create: if isAuthenticated();
-      allow read: if isSupervisor() || isAdmin() || (isAuthenticated() && (
-        resource.data.passengerId == request.auth.uid ||
-        resource.data.driverId == request.auth.uid ||
-        resource.data.supervisorId == request.auth.uid
-      ));
-      allow update: if isSupervisor() || isAdmin() || (isAuthenticated() && (
-        resource.data.passengerId == request.auth.uid ||
-        resource.data.supervisorId == request.auth.uid
-      ));
+      allow create: if isSignedIn() && (
+        request.resource.data.get('driverId', '') == request.auth.uid ||
+        request.resource.data.get('passengerId', '') == request.auth.uid
+      );
+      allow read, update: if isAdmin() ||
+        (isSignedIn() && (
+          resource.data.get('passengerId', '') == request.auth.uid ||
+          resource.data.get('driverId', '') == request.auth.uid
+        )) ||
+        (isSupervisor() && resource.data.get('supervisorId', '') == request.auth.uid);
       allow delete: if isAdmin();
     }
 
@@ -491,8 +612,13 @@ service cloud.firestore {
     }
 
     match /automatedMessages/{msgId} {
-      allow read: if isAuthenticated();
+      allow read: if isSignedIn();
       allow write: if isSupervisor() || isAdmin();
+    }
+
+    // --- FALLBACK EXPLÍCITO DENY-ALL ---
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

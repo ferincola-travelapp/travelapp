@@ -1,5 +1,5 @@
 export interface ApkItem {
-  id: 'usuario' | 'conductor' | 'supervisor';
+  id: 'usuario' | 'conductor';
   aliases: string[];
   name: string;
   subtitle: string;
@@ -44,21 +44,6 @@ export const APKS: ApkItem[] = [
     url: 'https://expo.dev/artifacts/eas/RXgH8MXcsAGa22fyN7P2Ks-UMnYf9-6EYn7JIok2UWA.apk',
     badge: 'Conductores',
     fileName: 'travelapp-conductor.apk',
-  },
-  {
-    id: 'supervisor',
-    aliases: ['supervisor', 'flota', 'guardia'],
-    name: 'TravelApp Supervisor',
-    subtitle: 'Monitoreo de flota en vivo con mapa radar Google Maps, alertas viales, control de vencimientos y liquidación de caja.',
-    version: '1.0.0 · Beta v4 (OTA)',
-    size: '89.5 MB',
-    iconName: 'shield',
-    iconColor: 'text-blue-400',
-    iconBg: 'bg-blue-500/10 border-blue-500/20',
-    btnGradient: 'from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-blue-950/50',
-    url: 'https://expo.dev/artifacts/eas/MtkatHmILQCVe3JW5NMAWPdGZyeAYL-ZjrvGMAn120c.apk',
-    badge: 'Supervisión',
-    fileName: 'travelapp-supervisor.apk',
   },
 ];
 

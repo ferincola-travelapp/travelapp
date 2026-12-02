@@ -103,7 +103,6 @@ function PublicIngresarContent() {
     try {
       const userCred = await signInWithEmailAndPassword(auth, finalEmail, password);
       if (userCred.user) {
-        document.cookie = "ta_session=1; path=/; max-age=31536000; SameSite=Lax";
         if (typeof window !== "undefined") {
           localStorage.setItem("travelapp_last_email", finalEmail);
         }

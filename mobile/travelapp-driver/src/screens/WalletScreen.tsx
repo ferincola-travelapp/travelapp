@@ -5,19 +5,20 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
-import { doc, onSnapshot, updateDoc, collection, addDoc, query, where, orderBy, getDocs, Timestamp } from 'firebase/firestore';
+import { doc, onSnapshot, collection, addDoc, query, where, limit, Timestamp } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
 import { API_BASE_URL, Colors } from '../lib/constants';
 
 export default function WalletScreen() {
   const navigation = useNavigation<any>();
-  const user = auth.currentUser!;
+  const user = auth.currentUser;
 
   const [balance, setBalance] = useState(0);
   const [cashEarnings, setCashEarnings] = useState(0);
   const [digitalEarnings, setDigitalEarnings] = useState(0);
   const [rewardsEarnings, setRewardsEarnings] = useState(0);
   const [commissionPaid, setCommissionPaid] = useState(0);
+  const [driverCommissionPct, setDriverCommissionPct] = useState(15);
   const [maxNegativeBalance, setMaxNegativeBalance] = useState(-10000);
   const [currentCommissionBalance, setCurrentCommissionBalance] = useState(0);
 
@@ -38,7 +39,10 @@ export default function WalletScreen() {
   const [unlinkingMp, setUnlinkingMp] = useState(false);
 
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!user?.uid) {
+      setLoadingData(false);
+      return;
+    }
 
     // 1. Escuchar datos financieros y estado Mercado Pago Split del conductor en Firestore
     const unsubDriver = onSnapshot(doc(db, 'drivers', user.uid), (snap) => {
@@ -50,15 +54,11 @@ export default function WalletScreen() {
         if (typeof data.rewardsEarnings === 'number') setRewardsEarnings(data.rewardsEarnings);
         else if (typeof data.pendingRewardsArs === 'number') setRewardsEarnings(data.pendingRewardsArs);
         if (typeof data.commissionPaid === 'number') setCommissionPaid(data.commissionPaid);
+        if (typeof data.commissionPct === 'number') setDriverCommissionPct(data.commissionPct);
         if (typeof data.maxNegativeBalance === 'number') setMaxNegativeBalance(data.maxNegativeBalance);
         if (typeof data.currentCommissionBalance === 'number') setCurrentCommissionBalance(data.currentCommissionBalance);
 
-        const hasToken = Boolean(
-          data.mpDriverAccessToken ||
-          data.mpCredentials?.accessToken ||
-          data.mpAccessToken
-        );
-        setMpLinked(Boolean(data.mpLinked && (hasToken || data.mpStatus === 'active')));
+        setMpLinked(Boolean(data.mpLinked || data.mercadoPagoLinked || data.mpStatus === 'active'));
         setMpEmail(data.mpDriverEmail || data.mercadoPagoEmail || '');
         setMpCollectorId(String(data.mpDriverUserId || data.mpCredentials?.userId || ''));
         setMpLinkedAt(typeof data.mpLinkedAt === 'number' ? data.mpLinkedAt : null);
@@ -66,11 +66,12 @@ export default function WalletScreen() {
       setLoadingData(false);
     });
 
-    // 2. Calcular recaudación real del día desde viajes completados
+    // 2. Calcular recaudación real del día desde viajes completados (acotado)
     const qTrips = query(
       collection(db, 'trips'),
       where('driverId', '==', user.uid),
-      where('status', '==', 'completed')
+      where('status', '==', 'completed'),
+      limit(100)
     );
     const unsubTrips = onSnapshot(qTrips, (snap) => {
       const startOfDay = new Date();
@@ -78,12 +79,16 @@ export default function WalletScreen() {
       let todayCash = 0;
       let todayDigital = 0;
       let todayRewards = 0;
+      let todayCommission = 0;
 
       snap.forEach((docSnap) => {
         const t = docSnap.data();
         const completedDate = t.completedAt?.toDate ? t.completedAt.toDate() : (t.createdAt?.toDate ? t.createdAt.toDate() : new Date());
         if (completedDate >= startOfDay) {
-          const fare = Number(t.finalFare || t.fare || t.estimatedPrice || 0);
+          const fare = Number(t.finalPrice || t.finalFare || t.fare || t.estimatedPrice || 0);
+          const commPct = Number(t.driverCommissionPct ?? t.commissionPct ?? driverCommissionPct) || 15;
+          const tripComm = typeof t.commissionFee === 'number' ? Number(t.commissionFee) : Math.round(fare * (commPct / 100));
+          todayCommission += tripComm;
           const method = String(t.paymentMethod || '').toLowerCase();
           if (method.includes('reward') || method.includes('punto')) {
             todayRewards += fare;
@@ -98,7 +103,7 @@ export default function WalletScreen() {
       setCashEarnings(todayCash);
       setDigitalEarnings(todayDigital);
       setRewardsEarnings(todayRewards);
-      setCommissionPaid(Math.round((todayCash + todayDigital + todayRewards) * 0.15));
+      setCommissionPaid(todayCommission);
     });
 
     // 3. Escuchar gastos reales cargados hoy por el conductor
@@ -123,7 +128,7 @@ export default function WalletScreen() {
       unsubTrips();
       unsubExpenses();
     };
-  }, [user?.uid]);
+  }, [user?.uid, driverCommissionPct]);
 
   const grossEarnings = cashEarnings + digitalEarnings + rewardsEarnings;
   const totalExpenses = expenses.reduce((acc, curr) => acc + Number(curr.amount || 0), 0);
@@ -157,9 +162,17 @@ export default function WalletScreen() {
     if (!user?.uid) return;
     setLinkingMp(true);
     try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) {
+        Alert.alert('Sesión requerida', 'Volvé a iniciar sesión para vincular Mercado Pago.');
+        return;
+      }
       const response = await fetch(`${API_BASE_URL}/api/checkout/wallet-connect`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           userId: user.uid,
           email: user.email || '',
@@ -204,16 +217,20 @@ export default function WalletScreen() {
             if (!user?.uid) return;
             setUnlinkingMp(true);
             try {
-              await updateDoc(doc(db, 'drivers', user.uid), {
-                mpLinked: false,
-                mercadoPagoLinked: false,
-                mpDriverAccessToken: null,
-                mpDriverRefreshToken: null,
-                mpDriverUserId: null,
-                mpCredentials: null,
-                mpStatus: 'unlinked',
-                updatedAt: Date.now(),
+              const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+              if (!idToken) {
+                throw new Error('auth_required');
+              }
+              const unlinkRes = await fetch(`${API_BASE_URL}/api/checkout/wallet-connect`, {
+                method: 'DELETE',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${idToken}`,
+                },
               });
+              if (!unlinkRes.ok) {
+                throw new Error('unlink_api_failed');
+              }
               Alert.alert('Cuenta desvinculada', 'Tu cuenta de Mercado Pago fue desconectada correctamente.');
             } catch (err) {
               console.warn('Error unlinking MP:', err);
@@ -225,26 +242,6 @@ export default function WalletScreen() {
         },
       ]
     );
-  };
-
-  const handleRequestWithdraw = async (amount: number) => {
-    try {
-      if (user?.uid) {
-        await addDoc(collection(db, 'withdrawal_requests'), {
-          driverId: user.uid,
-          driverName: user.displayName || 'Conductor',
-          amount,
-          status: 'pending',
-          createdAt: Timestamp.now(),
-        });
-      }
-      Alert.alert(
-        'Retiro solicitado',
-        `Hemos recibido tu solicitud de retiro por $${amount.toLocaleString('es-AR')} ARS. Se acreditará en tu cuenta de Mercado Pago / CBU registrado.`
-      );
-    } catch (err) {
-      Alert.alert('Error', 'No se pudo procesar el retiro. Intentá nuevamente.');
-    }
   };
   return (
     <View style={styles.container}>

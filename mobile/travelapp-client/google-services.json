@@ -1,0 +1,118 @@
+{
+  "project_info": {
+    "project_number": "596622732697",
+    "project_id": "mvp-travelapp",
+    "storage_bucket": "mvp-travelapp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:596622732697:android:a9b026ba2a14966d3db708",
+        "android_client_info": {
+          "package_name": "ar.travelapp.client"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "596622732697-s17ms8jk8b1gepgt6qtlkt3gcpg3k0dc.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDMn4GCkyL1xB82HQQXN2gYTC11GD5mExs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "596622732697-s17ms8jk8b1gepgt6qtlkt3gcpg3k0dc.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "596622732697-2e209etqbo1nkq31q70astf68ra2nsuu.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "ar.travelapp.client"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:596622732697:android:f591dfc08c1a8c633db708",
+        "android_client_info": {
+          "package_name": "ar.travelapp.driver"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "596622732697-s17ms8jk8b1gepgt6qtlkt3gcpg3k0dc.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDMn4GCkyL1xB82HQQXN2gYTC11GD5mExs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "596622732697-s17ms8jk8b1gepgt6qtlkt3gcpg3k0dc.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "596622732697-2e209etqbo1nkq31q70astf68ra2nsuu.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "ar.travelapp.client"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:596622732697:android:fc4eb278c5ec22353db708",
+        "android_client_info": {
+          "package_name": "ar.travelapp.supervisor"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "596622732697-s17ms8jk8b1gepgt6qtlkt3gcpg3k0dc.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDMn4GCkyL1xB82HQQXN2gYTC11GD5mExs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "596622732697-s17ms8jk8b1gepgt6qtlkt3gcpg3k0dc.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "596622732697-2e209etqbo1nkq31q70astf68ra2nsuu.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "ar.travelapp.client"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

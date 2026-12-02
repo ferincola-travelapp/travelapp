@@ -109,7 +109,12 @@ export default function ScheduleScreen() {
       myTrips.forEach(trip => {
         let tripTimeMs = 0;
         if (trip.scheduledDate && trip.scheduledTime) {
-          tripTimeMs = new Date(`${trip.scheduledDate}T${trip.scheduledTime}:00`).getTime();
+          const cleanDate = trip.scheduledDate.trim();
+          const ddmmyyyy = cleanDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+          const isoDate = ddmmyyyy
+            ? `${ddmmyyyy[3]}-${ddmmyyyy[2]}-${ddmmyyyy[1]}`
+            : cleanDate;
+          tripTimeMs = new Date(`${isoDate}T${trip.scheduledTime.trim()}:00`).getTime();
         } else if (trip.scheduledDateTime) {
           tripTimeMs = trip.scheduledDateTime.toDate ? trip.scheduledDateTime.toDate().getTime() : new Date(trip.scheduledDateTime).getTime();
         }
@@ -162,6 +167,20 @@ export default function ScheduleScreen() {
       const driverRef = doc(db, 'drivers', user.uid);
       const driverSnap = await getDoc(driverRef);
       const driverData = driverSnap.data();
+
+      const isApproved =
+        !driverData?.isSuspended &&
+        (driverData?.isApproved === true ||
+          ['Activo', 'active', 'approved'].includes(String(driverData?.status || '')));
+      if (!isApproved) {
+        Alert.alert(
+          'Cuenta no habilitada',
+          driverData?.isSuspended
+            ? 'Tu cuenta está suspendida.'
+            : 'Tu cuenta aún está en revisión por Concorde 360.'
+        );
+        return;
+      }
 
       const rawName = driverData?.firstName || driverData?.name || user.displayName || 'Conductor';
       const driverName = String(rawName).trim().split(/\s+/)[0] || 'Conductor';
@@ -321,7 +340,13 @@ export default function ScheduleScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => setRefreshing(true)} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              setTimeout(() => setRefreshing(false), 600);
+            }}
+          />
         }
       >
         {loading ? (
@@ -380,11 +405,6 @@ export default function ScheduleScreen() {
                         <Text style={styles.scheduleTimeText}>{formatDateTimeText(trip)}</Text>
                         <Text style={styles.scheduleSubText}>Alarma sonora configurada para 45 y 15 min antes</Text>
                       </View>
-                      {trip.securityPin && (
-                        <View style={styles.pinPill}>
-                          <Text style={styles.pinPillText}>PIN: {trip.securityPin}</Text>
-                        </View>
-                      )}
                     </View>
 
                     {/* Ruta Origen ➡️ Destino */}
@@ -411,13 +431,17 @@ export default function ScheduleScreen() {
                         <View style={styles.passengerActions}>
                           <TouchableOpacity
                             style={styles.callBtn}
-                            onPress={() => Linking.openURL(`tel:${trip.passengerPhone}`)}
+                            onPress={() => Linking.openURL(`tel:${trip.passengerPhone}`).catch(() => {})}
                           >
                             <Ionicons name="call" size={16} color={Colors.primary} />
                           </TouchableOpacity>
                           <TouchableOpacity
                             style={styles.waBtn}
-                            onPress={() => Linking.openURL(`https://wa.me/${trip.passengerPhone?.replace(/\D/g, '')}?text=Hola!%20Soy%20tu%20conductor%20de%20TravelCab%20para%20el%20viaje%20programado.`)}
+                            onPress={() => {
+                              const digits = String(trip.passengerPhone || '').replace(/\D/g, '');
+                              const wa = digits.startsWith('549') ? digits : digits.startsWith('54') ? `549${digits.slice(2)}` : digits.startsWith('0') ? `549${digits.slice(1)}` : `549${digits}`;
+                              Linking.openURL(`https://wa.me/${wa}?text=Hola!%20Soy%20tu%20conductor%20de%20TravelCab%20para%20el%20viaje%20programado.`).catch(() => {});
+                            }}
                           >
                             <Ionicons name="logo-whatsapp" size={16} color="#16A34A" />
                           </TouchableOpacity>

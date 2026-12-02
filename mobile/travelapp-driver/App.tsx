@@ -25,7 +25,6 @@ export default function App() {
           const update = await Updates.checkForUpdateAsync();
           if (update.isAvailable) {
             await Updates.fetchUpdateAsync();
-            await Updates.reloadAsync();
           }
         }
       } catch (e) {
@@ -43,41 +42,35 @@ export default function App() {
 
   // Animación de rotación para la rueda
   useEffect(() => {
-    Animated.loop(
+    const loop = Animated.loop(
       Animated.timing(spinAnim, {
         toValue: 1,
         duration: 1200,
         useNativeDriver: true,
       })
-    ).start();
+    );
+    loop.start();
+    return () => loop.stop();
   }, []);
 
   useEffect(() => {
-    // Secuencia animada de iconos para chofer (rueda girando -> velocímetro -> navegación GPS -> seguridad -> logo TravelCab)
-    const t1 = setTimeout(() => setActiveIcon('speedometer'), 900);
-    const t2 = setTimeout(() => setActiveIcon('navigate'), 1800);
-    const t3 = setTimeout(() => setActiveIcon('shield'), 2700);
-    const t4 = setTimeout(() => setActiveIcon('logo'), 3600);
-
-    // Desvanecer splash a los 5500ms
+    if (!fontsLoaded && !fontError) return;
+    const tLogo = setTimeout(() => setActiveIcon('logo'), 250);
     const timer = setTimeout(() => {
       Animated.timing(splashOpacity, {
         toValue: 0,
-        duration: 800,
+        duration: 300,
         useNativeDriver: true,
       }).start(() => {
         setShowSplash(false);
       });
-    }, 5500);
+    }, 600);
 
     return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearTimeout(t3);
-      clearTimeout(t4);
+      clearTimeout(tLogo);
       clearTimeout(timer);
     };
-  }, []);
+  }, [fontsLoaded, fontError]);
 
   useEffect(() => {
     // Pulso al cambiar de icono

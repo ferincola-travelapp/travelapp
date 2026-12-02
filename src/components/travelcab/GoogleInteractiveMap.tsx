@@ -281,86 +281,6 @@ export const GoogleInteractiveMap: React.FC<GoogleInteractiveMapProps> = ({
     map
   ]);
 
-  // Manejar movimiento del viaje activo
-  useEffect(() => {
-    if (animationRef.current) {
-      clearInterval(animationRef.current);
-      animationRef.current = null;
-    }
-
-    if (!activeTrip || !directions || !activeTrip.status) return;
-
-    const routePath = directions.routes[0]?.overview_path;
-    if (!routePath || routePath.length === 0) return;
-
-    if ((activeTrip.status === "En Camino" || activeTrip.status === "En Viaje") && !assignedDriverId) {
-      const available = realDrivers.find(d => d.status === "Activo") || realDrivers[0];
-      if (available) {
-        setAssignedDriverId(available.id);
-        if (onUpdateTripStatus && !activeTrip.driverName) {
-          onUpdateTripStatus(activeTrip.id, activeTrip.status, available.name);
-        }
-      }
-    }
-
-    let pathPoints: google.maps.LatLng[] = [];
-
-    if (activeTrip.status === "En Camino" && activeTrip.originCoords) {
-      const driver = realDrivers.find(d => d.id === assignedDriverId) || realDrivers[0];
-      const dLat = driver?.lat || -26.82414;
-      const dLng = driver?.lng || -65.22260;
-
-      for (let i = 0; i <= 40; i++) {
-        const fraction = i / 40;
-        const lat = dLat + (activeTrip.originCoords.lat - dLat) * fraction;
-        const lng = dLng + (activeTrip.originCoords.lng - dLng) * fraction;
-        pathPoints.push(new window.google.maps.LatLng(lat, lng));
-      }
-    } else if (activeTrip.status === "En Viaje") {
-      pathPoints = routePath;
-    }
-
-    if (pathPoints.length > 0) {
-      let index = 0;
-      setCarPosition({ lat: pathPoints[0].lat(), lng: pathPoints[0].lng() });
-
-      const interval = setInterval(() => {
-        index++;
-        if (index < pathPoints.length) {
-          const point = pathPoints[index];
-          const newPos = { lat: point.lat(), lng: point.lng() };
-          setCarPosition(newPos);
-          if (map) {
-            map.panTo(newPos);
-          }
-        } else {
-          clearInterval(interval);
-          animationRef.current = null;
-
-          if (activeTrip.status === "En Camino" && onUpdateTripStatus) {
-            setTimeout(() => {
-              onUpdateTripStatus(activeTrip.id, "En Viaje", activeTrip.driverName);
-            }, 3000);
-          } else if (activeTrip.status === "En Viaje" && onUpdateTripStatus) {
-            setTimeout(() => {
-              onUpdateTripStatus(activeTrip.id, "Completado", activeTrip.driverName);
-              setAssignedDriverId(null);
-              setCarPosition(null);
-            }, 3000);
-          }
-        }
-      }, 150);
-
-      animationRef.current = interval as any;
-    }
-
-    return () => {
-      if (animationRef.current) {
-        clearInterval(animationRef.current);
-      }
-    };
-  }, [activeTrip?.status, directions, assignedDriverId, realDrivers]);
-
   if (loadError) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-slate-900 p-6 text-center text-red-400">
@@ -626,22 +546,6 @@ export const GoogleInteractiveMap: React.FC<GoogleInteractiveMapProps> = ({
               <button
                 onClick={() => {
                   handleUpdateStatus("Completado");
-                  // Disparo de emisión de recibo digital
-                  fetch('/api/receipt/send', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      tripId: activeTrip.id,
-                      passengerEmail: (activeTrip as any).passengerEmail || 'pasajero@travelapp.ar',
-                      passengerName: activeTrip.passengerName,
-                      amount: activeTrip.price || 2800,
-                      origin: activeTrip.origin,
-                      destination: activeTrip.destination,
-                      driverName: activeTrip.driverName || 'Conductor Asignado',
-                      paymentMethod: activeTrip.paymentMethod || 'Efectivo',
-                      date: new Date().toLocaleDateString('es-AR')
-                    })
-                  }).catch(console.error);
                 }}
                 className="w-full sm:flex-1 h-14 flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-green-600 text-center text-sm font-black uppercase tracking-wider text-white hover:brightness-110 shadow-lg shadow-emerald-600/30 active:scale-[0.98] transition-all cursor-pointer"
               >

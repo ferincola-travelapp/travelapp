@@ -16,7 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, db } from '../lib/firebase';
+import { auth, db, uploadClientImageToStorage } from '../lib/firebase';
 import { Colors } from '../lib/constants';
 
 interface FamilyMember {
@@ -349,13 +349,39 @@ export default function CompleteProfileScreen() {
   // Guardar todo en Firebase
   const handleSaveAll = async () => {
     if (!user?.uid) return;
-    setSaving(true);
+    if (fullName.trim().length < 3) {
+      Alert.alert('Nombre requerido', 'Ingresá tu nombre completo (mínimo 3 caracteres) para guardar el expediente.');
+      return;
+    }
+    const cleanDocNum = docNumber.replace(/\s+/g, '').trim();
+    if (cleanDocNum.length < 6) {
+      Alert.alert('Documento requerido', 'Ingresá un número de DNI o Pasaporte válido (mínimo 6 caracteres).');
+      return;
+    }
 
+    setSaving(true);
     try {
+      const [uploadedDniFront, uploadedDniBack, uploadedPassport] = await Promise.all([
+        dniFrontPhoto
+          ? uploadClientImageToStorage(dniFrontPhoto, `users/${user.uid}/dni_front_${Date.now()}.jpg`)
+          : Promise.resolve(null),
+        dniBackPhoto
+          ? uploadClientImageToStorage(dniBackPhoto, `users/${user.uid}/dni_back_${Date.now()}.jpg`)
+          : Promise.resolve(null),
+        passportPhoto
+          ? uploadClientImageToStorage(passportPhoto, `users/${user.uid}/passport_${Date.now()}.jpg`)
+          : Promise.resolve(null),
+      ]);
+
+      const qualifiesLevel2 = Boolean(
+        cleanDocNum.length >= 6 &&
+          ((uploadedDniFront && uploadedDniBack) || uploadedPassport)
+      );
+
       const payload: any = {
         customerName: fullName.trim() || user.displayName || 'Pasajero',
         displayName: fullName.trim() || user.displayName || 'Pasajero',
-        customerLevel: 2, // Ascenso a VIP
+        ...(qualifiesLevel2 ? { customerLevel: 2 } : {}),
         customerStatus: 'Cliente',
         profileCompletedPercentage: calculateProgress(),
         dob: dob.trim(),
@@ -364,12 +390,12 @@ export default function CompleteProfileScreen() {
         occupation: occupation.trim(),
         document: {
           type: docType,
-          number: docNumber.trim(),
+          number: cleanDocNum,
           expiryDate: passportExpiry.trim(),
           nationality: nationality.trim(),
-          frontUrl: dniFrontPhoto || null,
-          backUrl: dniBackPhoto || null,
-          passportUrl: passportPhoto || null,
+          frontUrl: uploadedDniFront || null,
+          backUrl: uploadedDniBack || null,
+          passportUrl: uploadedPassport || null,
         },
         passport: passportNumber.trim() || null,
         address: {
@@ -416,17 +442,17 @@ export default function CompleteProfileScreen() {
         await setDoc(userRef, payload, { merge: true });
       });
 
-      // También sincronizar en crm_customers si existe
+      // Sincronizar en crm_customers si corresponde (ignorar si Rules lo restringen)
       try {
         const crmRef = doc(db, 'crm_customers', user.uid);
         await setDoc(crmRef, { ...payload, email: user.email, phone: user.phoneNumber || '' }, { merge: true });
-      } catch (e) {
-        // Ignorar si falla la sincronización secundaria
-      }
+      } catch {}
 
       Alert.alert(
         '¡Perfil Guardado con Éxito!',
-        'Tus datos de pasajero y grupo familiar están sincronizados. ¡Tu cuenta ahora es VIP Nivel 2!',
+        qualifiesLevel2
+          ? 'Tus datos y documentación están sincronizados. ¡Tu cuenta alcanzó Nivel 2!'
+          : 'Tus datos se guardaron correctamente. Adjuntá frente y dorso del DNI (o pasaporte) para desbloquear Nivel 2.',
         [{ text: 'Aceptar', onPress: () => navigation.goBack() }]
       );
     } catch (err: any) {

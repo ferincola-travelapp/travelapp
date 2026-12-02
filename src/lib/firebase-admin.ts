@@ -1,11 +1,12 @@
 // =============================================================================
 // FIREBASE ADMIN SERVER HELPER
 // Usa Firebase Admin SDK en Google Cloud (ADC / Service Account) y hace
-// fallback seguro a Firestore REST con el ID Token verificado del operador
-// cuando corre localmente sin credenciales de Service Account.
+// fallback seguro a Firestore REST con credenciales técnicas del servidor
+// o ID Token verificado del operador cuando corre sin Service Account.
 // =============================================================================
 
 import { initializeApp, getApps, cert, applicationDefault, App } from 'firebase-admin/app';
+import { getAuth, Auth } from 'firebase-admin/auth';
 import { getFirestore, Firestore, Query } from 'firebase-admin/firestore';
 import {
   serverGetDoc,
@@ -13,13 +14,17 @@ import {
   serverAddDoc,
   serverSetDoc,
   serverUpdateDoc,
+  serverDeleteDoc,
 } from '@/lib/firestore-server';
 
-let cachedAdminApp: App | null | undefined = undefined;
-let cachedAdminDb: Firestore | null | undefined = undefined;
+let cachedAdminApp: App | null = null;
+let cachedAdminDb: Firestore | null = null;
+let cachedAdminAuth: Auth | null = null;
+let noCredentialsConfigured = false;
 
 export function getAdminApp(): App | null {
-  if (cachedAdminApp !== undefined) return cachedAdminApp;
+  if (cachedAdminApp) return cachedAdminApp;
+  if (noCredentialsConfigured) return null;
 
   const existing = getApps();
   if (existing.length > 0) {
@@ -54,7 +59,6 @@ export function getAdminApp(): App | null {
       return cachedAdminApp;
     }
 
-    // Application Default Credentials (Google Cloud Run / Cloud Functions / App Hosting / gcloud ADC)
     const hasGcpAdc = Boolean(
       process.env.GOOGLE_APPLICATION_CREDENTIALS ||
         process.env.K_SERVICE ||
@@ -69,27 +73,37 @@ export function getAdminApp(): App | null {
       });
       return cachedAdminApp;
     }
+
+    noCredentialsConfigured = true;
   } catch (err) {
     console.warn('[firebase-admin] Could not initialize Admin SDK, falling back to REST:', err);
   }
 
-  cachedAdminApp = null;
   return null;
 }
 
-export function getAdminDb(): Firestore | null {
-  if (cachedAdminDb !== undefined) return cachedAdminDb;
+export function getAdminAuth(): Auth | null {
+  if (cachedAdminAuth) return cachedAdminAuth;
   const app = getAdminApp();
-  if (!app) {
-    cachedAdminDb = null;
+  if (!app) return null;
+  try {
+    cachedAdminAuth = getAuth(app);
+    return cachedAdminAuth;
+  } catch (err) {
+    console.warn('[firebase-admin] getAuth failed:', err);
     return null;
   }
+}
+
+export function getAdminDb(): Firestore | null {
+  if (cachedAdminDb) return cachedAdminDb;
+  const app = getAdminApp();
+  if (!app) return null;
   try {
     cachedAdminDb = getFirestore(app);
     return cachedAdminDb;
   } catch (err) {
     console.warn('[firebase-admin] getFirestore failed:', err);
-    cachedAdminDb = null;
     return null;
   }
 }
@@ -164,7 +178,8 @@ export async function adminAwareSetDoc(
   collectionName: string,
   docId: string,
   data: Record<string, any>,
-  merge = true
+  merge = true,
+  authToken?: string
 ): Promise<void> {
   const adminDb = getAdminDb();
   if (adminDb) {
@@ -174,7 +189,7 @@ export async function adminAwareSetDoc(
     await adminDb.collection(collectionName).doc(docId).set(cleanData, { merge });
     return;
   }
-  return serverSetDoc(collectionName, docId, data, merge);
+  return serverSetDoc(collectionName, docId, data, merge, authToken);
 }
 
 export async function adminAwareUpdateDoc(
@@ -188,8 +203,22 @@ export async function adminAwareUpdateDoc(
     const cleanData = Object.fromEntries(
       Object.entries(data).filter(([, v]) => v !== undefined)
     );
+    if (Object.keys(cleanData).length === 0) return;
     await adminDb.collection(collectionName).doc(docId).update(cleanData);
     return;
   }
   return serverUpdateDoc(collectionName, docId, data, authToken);
+}
+
+export async function adminAwareDeleteDoc(
+  collectionName: string,
+  docId: string,
+  authToken?: string
+): Promise<void> {
+  const adminDb = getAdminDb();
+  if (adminDb) {
+    await adminDb.collection(collectionName).doc(docId).delete();
+    return;
+  }
+  return serverDeleteDoc(collectionName, docId, authToken);
 }

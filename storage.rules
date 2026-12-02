@@ -1,0 +1,80 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+          (firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.isAdmin == true ||
+           firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super_admin']))
+      );
+    }
+
+    // Contenido público CMS / Web / Paquetes OTA
+    match /{folder}/{allPaths=**} {
+      allow read: if folder.matches('^cms(_.*)?$') || folder == 'public' || folder == 'ota_packages';
+      allow write: if isAdmin() && (folder.matches('^cms(_.*)?$') || folder == 'public' || folder == 'ota_packages');
+    }
+
+    // Avatares y CVs
+    match /users_avatars/{userId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+        (request.auth.uid == userId || isAdmin()) &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+    }
+
+    match /cv_submissions/{fileName} {
+      allow create: if request.resource.size < 10 * 1024 * 1024 &&
+        (request.resource.contentType == 'application/pdf' ||
+         request.resource.contentType.matches('image/.*') ||
+         request.resource.contentType.matches('application/.*word.*') ||
+         request.resource.contentType == 'application/msword');
+      allow read, update, delete: if isAdmin();
+    }
+
+    // APKs públicos (Pasajero y Conductor) y privado (Supervisor solo Admin)
+    match /apks/travelapp-usuario.apk {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /apks/travelapp-conductor.apk {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /apks/travelapp-supervisor.apk {
+      allow read, write: if isAdmin();
+    }
+
+    // Documentos y fotos privadas de usuarios y conductores
+    match /users/{userId}/{allPaths=**} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow write: if isSignedIn() &&
+        (request.auth.uid == userId || isAdmin()) &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        (request.resource.contentType.matches('image/.*') ||
+         request.resource.contentType == 'application/pdf');
+    }
+
+    match /drivers/{driverId}/{allPaths=**} {
+      allow read: if isSignedIn() && (request.auth.uid == driverId || isAdmin());
+      allow write: if isSignedIn() &&
+        (request.auth.uid == driverId || isAdmin()) &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        (request.resource.contentType.matches('image/.*') ||
+         request.resource.contentType == 'application/pdf');
+    }
+
+    // Fallback deny-all
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

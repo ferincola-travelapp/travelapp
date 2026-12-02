@@ -162,10 +162,8 @@ export default function RegistroPage() {
           phone: phone.trim(),
           customerLevel: 1,
           customerStatus: "Cliente",
-          rewardsPoints: totalBonus,
           photoURL: photoUrl || null,
           hasReceivedPhotoBonus: Boolean(photoUrl),
-          walletBalance: 0,
           document: {
             type: docType,
             number: docNumber.trim(),
@@ -174,13 +172,10 @@ export default function RegistroPage() {
           dob: dob || null,
           gender: gender,
           city: city.trim() || "Argentina",
-          isAdmin: false,
           role: "passenger",
           createdAt: Timestamp.now(),
         });
 
-        // Guardar sesión ligera
-        document.cookie = "ta_session=1; path=/; max-age=31536000; SameSite=Lax";
         if (typeof window !== "undefined") {
           localStorage.setItem("travelapp_last_email", cleanEmail);
         }
