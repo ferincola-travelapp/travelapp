@@ -606,54 +606,110 @@ export default function DashboardScreen() {
       }
     }, (err) => console.warn("Vehicles listener error:", err));
 
-    // Escuchar notificaciones compatibles con Firestore Rules (target in ['all', 'drivers'])
-    const lastNotifProcessed = { current: 0 };
-    const qNotifications = query(
-      collection(db, 'notifications'),
-      where('target', 'in', ['all', 'drivers']),
-      limit(10)
-    );
-    const unsubNotifications = onSnapshot(qNotifications, (snap) => {
-      if (!snap.empty) {
-        const sortedDocs = [...snap.docs].sort((a, b) => {
-          const da = a.data();
-          const dbData = b.data();
-          const ta = da.createdAt?.toMillis?.() ?? (typeof da.timestamp === 'number' ? da.timestamp : 0);
-          const tb = dbData.createdAt?.toMillis?.() ?? (typeof dbData.timestamp === 'number' ? dbData.timestamp : 0);
-          return tb - ta;
-        });
-        const notif = sortedDocs[0].data();
-        const notifTime = notif.createdAt?.toMillis?.() ?? (typeof notif.timestamp === 'number' ? notif.timestamp : 0);
-        if (notifTime > lastNotifProcessed.current && (Date.now() - notifTime < 30000)) {
-          lastNotifProcessed.current = notifTime;
-          const targetsMe =
-            !notif.targetUserId ||
-            notif.targetUserId === user.uid ||
-            (Array.isArray(notif.specificIds) && notif.specificIds.includes(user.uid));
-          if (targetsMe) {
-            if (notif.soundAlert === 'driver_alert') {
-              playTripRequestAlertSound();
-              Alert.alert(
-                notif.title || '🔔 Alerta de Central',
-                notif.message || 'Tenés un aviso prioritario de la central.',
-                [{ text: 'Entendido', onPress: () => stopTripRequestAlertSound() }]
-              );
-            } else if (notif.soundAlert === 'seatbelt_safety') {
-              playSeatbeltSafetyPrompt();
-            } else if (notif.soundAlert !== 'none' && notif.message) {
-              playCustomVoiceNotification(notif.message);
-            }
-          }
-        }
-      }
-    }, (err) => console.warn("Notifications listener:", err));
-
     return () => {
       unsub();
       unsubDriverDoc();
       unsubActive();
       unsubVehicles();
-      unsubNotifications();
+    };
+  }, [user?.uid]);
+
+  // Escuchar notificaciones y PushPop compatibles con Firestore Rules (target in ['all', 'drivers'])
+  useEffect(() => {
+    if (!user?.uid) return;
+    const SEEN_DRIVER_NOTIFS_KEY = 'travelapp_driver_seen_notifs_v1';
+    const RECENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
+    let cancelled = false;
+    let unsubNotifications: (() => void) | null = null;
+    const seenIds = new Set<string>();
+
+    const persistSeenId = (id: string) => {
+      seenIds.add(id);
+      const recentIds = Array.from(seenIds).slice(-50);
+      AsyncStorage.setItem(SEEN_DRIVER_NOTIFS_KEY, JSON.stringify(recentIds)).catch(() => {});
+    };
+
+    const startListener = async () => {
+      try {
+        const stored = await AsyncStorage.getItem(SEEN_DRIVER_NOTIFS_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((id) => {
+              if (typeof id === 'string') seenIds.add(id);
+            });
+          }
+        }
+      } catch {}
+
+      if (cancelled) return;
+
+      const qNotifications = query(
+        collection(db, 'notifications'),
+        where('target', 'in', ['all', 'drivers']),
+        orderBy('createdAt', 'desc'),
+        limit(15)
+      );
+
+      unsubNotifications = onSnapshot(
+        qNotifications,
+        (snap) => {
+          if (snap.empty) return;
+          const cutoffMs = Date.now() - RECENCY_WINDOW_MS;
+          const sortedDocs = [...snap.docs].sort((a, b) => {
+            const da = a.data();
+            const dbData = b.data();
+            const ta = da.createdAt?.toMillis?.() ?? Number(da.createdAt || da.timestamp || 0);
+            const tb = dbData.createdAt?.toMillis?.() ?? Number(dbData.createdAt || dbData.timestamp || 0);
+            return tb - ta;
+          });
+
+          for (const d of sortedDocs) {
+            const notif: any = d.data();
+            if (seenIds.has(d.id)) continue;
+
+            const notifTime = notif.createdAt?.toMillis?.() ?? Number(notif.createdAt || notif.timestamp || 0);
+            if (notifTime > 0 && notifTime < cutoffMs) {
+              persistSeenId(d.id);
+              continue;
+            }
+
+            const hasSpecificIds = Array.isArray(notif.specificIds) && notif.specificIds.length > 0;
+            const targetsMe = hasSpecificIds
+              ? notif.specificIds.includes(user.uid)
+              : !notif.targetUserId || notif.targetUserId === user.uid;
+
+            if (!targetsMe) continue;
+
+            persistSeenId(d.id);
+
+            if (notif.soundAlert === 'driver_alert') {
+              playTripRequestAlertSound();
+            } else if (notif.soundAlert === 'seatbelt_safety') {
+              playSeatbeltSafetyPrompt();
+            } else if (notif.soundAlert && notif.soundAlert !== 'none' && notif.message) {
+              playCustomVoiceNotification(notif.message);
+            }
+
+            if (notif.inAppPopup !== false || notif.soundAlert === 'driver_alert') {
+              Alert.alert(
+                notif.title || '📢 Aviso de Central',
+                notif.message || 'Tenés un aviso de TravelApp.',
+                [{ text: 'Entendido', onPress: () => stopTripRequestAlertSound() }]
+              );
+            }
+            break;
+          }
+        },
+        (err) => console.warn('Notifications listener:', err)
+      );
+    };
+
+    startListener();
+
+    return () => {
+      cancelled = true;
+      unsubNotifications?.();
     };
   }, [user?.uid]);
 

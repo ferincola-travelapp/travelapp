@@ -408,37 +408,69 @@ export default function HomeScreen() {
   // 4. Escuchar notificaciones y promociones compatibles con Firestore Rules (target in ['all', 'passengers'])
   useEffect(() => {
     if (!user?.uid) return;
-    const mountedAt = Date.now() - 5000;
-    const q = query(
-      collection(db, 'notifications'),
-      where('target', 'in', ['all', 'passengers']),
-      limit(10)
-    );
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const sortedDocs = [...snap.docs].sort((a, b) => {
-          const da = a.data();
-          const dbData = b.data();
-          const ta = da.createdAt?.toMillis?.() ?? Number(da.createdAt || da.timestamp || 0);
-          const tb = dbData.createdAt?.toMillis?.() ?? Number(dbData.createdAt || dbData.timestamp || 0);
-          return tb - ta;
-        });
-        sortedDocs.forEach((d) => {
-          const data: any = d.data();
-          if (seenPromoIdsRef.current.has(d.id)) return;
-          const createdAt = data.createdAt?.toMillis?.() ?? Number(data.createdAt || data.timestamp || 0);
-          if (createdAt < mountedAt) {
-            seenPromoIdsRef.current.add(d.id);
-            return;
-          }
-          const targetsMe =
-            !data.targetUserId ||
-            data.targetUserId === user.uid ||
-            (Array.isArray(data.specificIds) && data.specificIds.includes(user.uid));
+    const SEEN_PROMOS_KEY = 'travelapp_seen_promos_v1';
+    const RECENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
+    let cancelled = false;
+    let unsub: (() => void) | null = null;
 
-          if (targetsMe) {
-            seenPromoIdsRef.current.add(d.id);
+    const persistSeenId = (id: string) => {
+      seenPromoIdsRef.current.add(id);
+      const recentIds = Array.from(seenPromoIdsRef.current).slice(-50);
+      AsyncStorage.setItem(SEEN_PROMOS_KEY, JSON.stringify(recentIds)).catch(() => {});
+    };
+
+    const startListener = async () => {
+      try {
+        const stored = await AsyncStorage.getItem(SEEN_PROMOS_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((id) => {
+              if (typeof id === 'string') seenPromoIdsRef.current.add(id);
+            });
+          }
+        }
+      } catch {}
+
+      if (cancelled) return;
+
+      const q = query(
+        collection(db, 'notifications'),
+        where('target', 'in', ['all', 'passengers']),
+        orderBy('createdAt', 'desc'),
+        limit(15)
+      );
+
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          const cutoffMs = Date.now() - RECENCY_WINDOW_MS;
+          const sortedDocs = [...snap.docs].sort((a, b) => {
+            const da = a.data();
+            const dbData = b.data();
+            const ta = da.createdAt?.toMillis?.() ?? Number(da.createdAt || da.timestamp || 0);
+            const tb = dbData.createdAt?.toMillis?.() ?? Number(dbData.createdAt || dbData.timestamp || 0);
+            return tb - ta;
+          });
+
+          for (const d of sortedDocs) {
+            const data: any = d.data();
+            if (seenPromoIdsRef.current.has(d.id)) continue;
+
+            const createdAt = data.createdAt?.toMillis?.() ?? Number(data.createdAt || data.timestamp || 0);
+            if (createdAt > 0 && createdAt < cutoffMs) {
+              persistSeenId(d.id);
+              continue;
+            }
+
+            const hasSpecificIds = Array.isArray(data.specificIds) && data.specificIds.length > 0;
+            const targetsMe = hasSpecificIds
+              ? data.specificIds.includes(user.uid)
+              : !data.targetUserId || data.targetUserId === user.uid;
+
+            if (!targetsMe) continue;
+
+            persistSeenId(d.id);
             if (data.inAppPopup !== false) {
               setActivePromo({
                 title: data.title || '📢 Novedad TravelApp',
@@ -450,17 +482,27 @@ export default function HomeScreen() {
             } else if (data.message) {
               showOverlayNotification(`${data.title ? data.title + ': ' : ''}${data.message}`);
             }
+
             if (data.soundAlert === 'seatbelt_safety') {
               playSeatbeltSafetyPrompt();
             } else if (data.soundAlert && data.soundAlert !== 'none' && data.message) {
               playCustomVoiceNotification(data.message);
             }
+            break;
           }
-        });
-      },
-      () => {}
-    );
-    return unsub;
+        },
+        (err) => {
+          console.warn('Notifications listener error:', err);
+        }
+      );
+    };
+
+    startListener();
+
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
   }, [user?.uid]);
 
   // 5. Monitoreo en tiempo real de ETA (Aviso próximo a llegada) y Desvío de Recorrido (> km editable)
