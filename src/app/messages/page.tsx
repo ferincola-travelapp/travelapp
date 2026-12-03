@@ -900,7 +900,7 @@ function BroadcastPanel() {
     try {
       const scheduledAt = scheduledTime ? new Date(scheduledTime).getTime() : undefined;
       const headers = await getAuthHeaders();
-      await fetch('/api/broadcast', {
+      const res = await fetch('/api/broadcast', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -918,6 +918,12 @@ function BroadcastPanel() {
           scheduledAt
         }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        alert(data?.error || 'No se pudo enviar la campaña. Verificá tu sesión o permisos.');
+        setSending(false);
+        return;
+      }
       setSent(true);
       setTimeout(() => {
         setSent(false);
@@ -933,6 +939,7 @@ function BroadcastPanel() {
       }, 2000);
     } catch (err) {
       console.error("Error al enviar campaña:", err);
+      alert('Error de conexión al enviar la campaña.');
     }
     setSending(false);
   };

@@ -318,6 +318,17 @@ export async function executeBroadcastDelivery(
   // Create in-app notification document for live pop-ups inside mobile apps
   let pushNotificationDocId = '';
   if (channel === 'push' || channel === 'both' || channel === 'internal') {
+    const resolvedTarget =
+      audience === 'drivers'
+        ? 'drivers'
+        : audience === 'passengers' || audience === 'segmented'
+        ? 'passengers'
+        : 'all';
+    const singleTargetUid =
+      (audience === 'specific' || audience === 'segmented') && targetUserIds.length === 1
+        ? targetUserIds[0]
+        : null;
+
     const notifDoc = await adminAwareAddDoc(
       'notifications',
       {
@@ -330,6 +341,7 @@ export async function executeBroadcastDelivery(
         soundAlert,
         category,
         broadcastId: campaignId,
+        target: resolvedTarget,
         audience,
         inAppPopup,
         ctaLabel: ctaLabel || null,
@@ -340,10 +352,8 @@ export async function executeBroadcastDelivery(
             : audience === 'segmented'
             ? targetUserIds
             : null,
-        targetUserId:
-          (audience === 'specific' || audience === 'segmented') && targetUserIds.length === 1
-            ? targetUserIds[0]
-            : null,
+        userId: singleTargetUid,
+        targetUserId: singleTargetUid,
       },
       authToken
     );
