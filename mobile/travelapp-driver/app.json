@@ -15,10 +15,12 @@
         "NSCameraUsageDescription": "TravelApp Conductor necesita acceso a la cámara para capturar fotos de tu vehículo y documentación oficial.",
         "NSPhotoLibraryUsageDescription": "TravelApp Conductor necesita acceso a la galería para adjuntar fotos de tu registro, cédula y póliza.",
         "NSLocationWhenInUseUsageDescription": "TravelApp Conductor necesita tu ubicación en tiempo real para asignarte pasajeros cercanos y calcular el recorrido del viaje.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "TravelApp Conductor necesita tu ubicación en segundo plano mientras estás en línea para compartir el recorrido con el pasajero.",
         "NSFaceIDUsageDescription": "TravelApp Conductor utiliza Face ID para verificar tu identidad y proteger tu cuenta de conductor.",
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": [
-          "remote-notification"
+          "remote-notification",
+          "location"
         ],
         "LSApplicationQueriesSchemes": [
           "waze",
@@ -30,7 +32,7 @@
       }
     },
     "android": {
-      "versionCode": 8,
+      "versionCode": 9,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundColor": "#FFFFFF"
@@ -41,6 +43,9 @@
         "android.permission.CAMERA",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
         "VIBRATE",
         "android.permission.POST_NOTIFICATIONS"
       ]
@@ -53,7 +58,10 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "TravelApp Conductor necesita tu ubicación para conectarte y guiarte durante los viajes."
+          "locationWhenInUsePermission": "TravelApp Conductor necesita tu ubicación para conectarte y guiarte durante los viajes.",
+          "locationAlwaysAndWhenInUsePermission": "TravelApp Conductor necesita tu ubicación en segundo plano mientras estás en línea para compartir tu recorrido con los pasajeros aunque abras Waze o Google Maps.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       [

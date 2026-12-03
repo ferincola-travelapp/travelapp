@@ -21,6 +21,11 @@ import { InteractiveMapView } from '../components/InteractiveMapView';
 import { PanicSosButton } from '../components/PanicSosButton';
 import { registerDriverForPushNotificationsAsync, clearDriverPushToken } from '../lib/notificationsService';
 import { playTripRequestAlertSound, stopTripRequestAlertSound, playSeatbeltSafetyPrompt, playCustomVoiceNotification } from '../lib/audioService';
+import {
+  syncBackgroundDriverContext,
+  startDriverBackgroundLocation,
+  stopDriverBackgroundLocation,
+} from '../lib/backgroundLocationTask';
 
 const { width, height } = Dimensions.get('window');
 
@@ -843,6 +848,28 @@ export default function DashboardScreen() {
       if (locationInterval.current) clearInterval(locationInterval.current);
     };
   }, [isOnline, isApprovedDriver, user?.uid, vehicles, driverProfile?.name, driverProfile?.rating]);
+
+  // Sincronizar GPS en segundo plano (foreground service) mientras el conductor está en línea
+  useEffect(() => {
+    if (isOnline && user?.uid) {
+      const activeVeh = vehicles.find((v) => v.active) || vehicles[0];
+      syncBackgroundDriverContext({
+        uid: user.uid,
+        isApprovedDriver,
+        activeTripId: activeTrip?.id || null,
+        name: driverProfile?.name || user.displayName || undefined,
+        category: activeVeh?.category,
+        vehicleBrand: activeVeh?.brand,
+        vehiclePlate: activeVeh?.plate,
+        vehicleColor: activeVeh?.color,
+        rating: typeof driverProfile?.rating === 'number' ? driverProfile.rating : undefined,
+      }).then(() => {
+        startDriverBackgroundLocation();
+      });
+    } else {
+      stopDriverBackgroundLocation();
+    }
+  }, [isOnline, isApprovedDriver, user?.uid, activeTrip?.id, vehicles, driverProfile?.name, driverProfile?.rating]);
 
   const toggleOnline = async () => {
     if (!user) return;
