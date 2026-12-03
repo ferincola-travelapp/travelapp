@@ -81,6 +81,8 @@ export interface Conversation {
   operatorName?: string;
   manyChatSubscriberId?: string; // ID del suscriptor en ManyChat
   metadata: ConversationMetadata;
+  archived?: boolean;
+  archivedAt?: number;
   createdAt: number;
 }
 
@@ -120,6 +122,8 @@ export interface AutomatedMessage {
   delaySeconds: number;    // Segundos después del trigger para enviar
   isActive: boolean;
   channel: MessageChannel | 'both';
+  archived?: boolean;
+  archivedAt?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -434,6 +438,8 @@ export interface BroadcastCampaign {
   scheduledAt?: number;
   sentAt?: number;
   stats: BroadcastStats;
+  archived?: boolean;
+  archivedAt?: number;
   createdBy: string;
   createdAt: number;
 }
@@ -709,6 +715,8 @@ export interface CallRecord {
   conversationId?: string;
   whatsappAutoReplySent?: boolean;
   isOutOfHours?: boolean;
+  archived?: boolean;
+  archivedAt?: number;
   createdAt: number;
   updatedAt: number;
 }

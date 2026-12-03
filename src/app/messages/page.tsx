@@ -30,7 +30,7 @@ import {
   Phone, Globe, X, Check,
   UserCheck, RefreshCw, Bell, Plus, Edit2, Trash2, Save, Clock,
   ToggleLeft, ToggleRight, AlertCircle,
-  Shield, Sparkles, Radio,
+  Shield, Sparkles, Radio, Archive, ArchiveRestore,
 } from 'lucide-react';
 
 // Inline SVG para íconos de redes sociales no disponibles en lucide-react v1.x
@@ -119,13 +119,17 @@ function ConversationList({
   setSearch: (s: string) => void;
 }) {
   const filtered = conversations.filter(c => {
-    // Excluir conversaciones cerradas de la vista de chats activos
-    if (c.status === 'closed') return false;
+    const isArchivedOrClosed = Boolean(c.archived) || c.status === 'closed';
+    if (filter === 'archived') {
+      if (!isArchivedOrClosed) return false;
+    } else if (isArchivedOrClosed) {
+      return false;
+    }
 
     const matchSearch = !search || 
       (c.participants || []).some(p => p.name.toLowerCase().includes(search.toLowerCase())) ||
       ((c as any).customerName && (c as any).customerName.toLowerCase().includes(search.toLowerCase()));
-    if (filter === 'all') return matchSearch;
+    if (filter === 'all' || filter === 'archived') return matchSearch;
     if (filter === 'bot') return c.status === 'bot' && matchSearch;
     if (filter === 'pending') return c.status === 'pending' && matchSearch;
     if (filter === 'active') return c.status === 'active' && matchSearch;
@@ -155,6 +159,7 @@ function ConversationList({
     { key: 'experiences', label: '🗺️ Tours' },
     { key: 'rewards', label: '🎁 Rewards' },
     { key: 'afiliados', label: '🤝 Afiliados' },
+    { key: 'archived', label: '📦 Archivadas' },
   ];
 
   return (
@@ -301,9 +306,13 @@ function ChatWindow({
       const recipientPhone = customerParticipant?.phone || (conversation as any).externalId;
 
       try {
+        const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
         await fetch('/api/messages/send', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
           body: JSON.stringify({
             conversationId: conversation.id,
             content: input.trim(),
@@ -319,6 +328,15 @@ function ChatWindow({
       console.error('Error sending message:', e);
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleDeleteMessage = async (messageId: string) => {
+    if (!confirm('¿Eliminar este mensaje de la conversación?')) return;
+    try {
+      await deleteDoc(doc(db, 'conversations', conversation.id, 'messages', messageId));
+    } catch (err) {
+      console.error('Error al eliminar mensaje:', err);
     }
   };
 
@@ -431,7 +449,7 @@ function ChatWindow({
           }
 
           return (
-            <div key={msg.id} className={`flex gap-2 ${isRight ? 'flex-row-reverse' : ''}`}>
+            <div key={msg.id} className={`group flex gap-2 ${isRight ? 'flex-row-reverse' : ''}`}>
               <div className={`w-7 h-7 rounded-full flex-shrink-0 flex items-center justify-center text-xs font-bold ${isTravis ? 'bg-gradient-to-br from-tech-blue to-indigo-600 text-white' : msg.sender.role === 'operator' ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
                 {isTravis ? <Bot className="h-4 w-4" /> : msg.sender.name?.[0]?.toUpperCase() || '?'}
               </div>
@@ -439,6 +457,14 @@ function ChatWindow({
                 <div className="flex items-center gap-1.5">
                   <span className="text-[10px] text-slate-400">{msg.sender.name}</span>
                   <span className="text-[10px] text-slate-300">{new Date(msg.timestamp).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteMessage(msg.id)}
+                    title="Eliminar mensaje"
+                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-300 hover:text-red-500 transition-opacity"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
                 </div>
                 <div className={`px-3 py-2 rounded-2xl text-sm leading-relaxed ${isTravis ? 'bg-gradient-to-br from-tech-blue to-indigo-600 text-white rounded-tl-sm' : msg.sender.role === 'operator' ? 'bg-emerald-500 text-white rounded-tr-sm' : 'bg-white border border-slate-200 text-slate-800 rounded-tl-sm'}`}>
                   {msg.content}
@@ -504,6 +530,7 @@ function AutomatedMessagesPanel() {
 
   const [saving, setSaving] = useState(false);
   const [seeded, setSeeded] = useState(false);
+  const [archiveView, setArchiveView] = useState<'active' | 'archived'>('active');
 
   useEffect(() => {
     const q = query(collection(db, 'automatedMessages'), orderBy('createdAt', 'asc'));
@@ -525,6 +552,16 @@ function AutomatedMessagesPanel() {
 
   const toggleActive = async (msg: AutomatedMessage) => {
     await updateDoc(doc(db, 'automatedMessages', msg.id), { isActive: !msg.isActive, updatedAt: Date.now() });
+  };
+
+  const toggleArchive = async (msg: AutomatedMessage) => {
+    const nextArchived = !msg.archived;
+    await updateDoc(doc(db, 'automatedMessages', msg.id), {
+      archived: nextArchived,
+      archivedAt: nextArchived ? Date.now() : null,
+      ...(nextArchived ? { isActive: false } : {}),
+      updatedAt: Date.now(),
+    });
   };
 
   const startEdit = (msg: AutomatedMessage) => {
@@ -577,6 +614,12 @@ function AutomatedMessagesPanel() {
     }
   };
 
+  const activeAutoCount = messages.filter(m => !m.archived).length;
+  const archivedAutoCount = messages.filter(m => Boolean(m.archived)).length;
+  const displayedAutoMessages = messages.filter(m =>
+    archiveView === 'archived' ? Boolean(m.archived) : !m.archived
+  );
+
   return (
     <div className="w-full space-y-5">
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
@@ -584,14 +627,36 @@ function AutomatedMessagesPanel() {
           <h3 className="font-extrabold text-slate-800 text-base">Mensajes Automáticos</h3>
           <p className="text-xs text-slate-500 mt-0.5">Se envían automáticamente por WhatsApp o notificación push según cada evento del viaje.</p>
         </div>
-        {!creating && (
-          <button 
-            onClick={() => setCreating(true)}
-            className="flex items-center gap-1.5 px-4 py-2 bg-tech-blue text-white text-xs font-bold rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
-          >
-            <Plus className="h-4 w-4" /> Nuevo Mensaje Automático
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setArchiveView('active')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                archiveView === 'active' ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              Activos ({activeAutoCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setArchiveView('archived')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                archiveView === 'archived' ? 'bg-white text-amber-700 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              Archivados ({archivedAutoCount})
+            </button>
+          </div>
+          {!creating && (
+            <button 
+              onClick={() => setCreating(true)}
+              className="flex items-center gap-1.5 px-4 py-2 bg-tech-blue text-white text-xs font-bold rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
+            >
+              <Plus className="h-4 w-4" /> Nuevo Mensaje Automático
+            </button>
+          )}
+        </div>
       </div>
 
       {creating && (
@@ -662,9 +727,13 @@ function AutomatedMessagesPanel() {
 
       {loading ? (
         <div className="flex items-center justify-center h-40 text-slate-400 text-sm">Cargando...</div>
+      ) : displayedAutoMessages.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400 text-sm">
+          {archiveView === 'archived' ? 'No hay mensajes automáticos archivados.' : 'No hay mensajes automáticos activos.'}
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {messages.map(msg => (
+          {displayedAutoMessages.map(msg => (
             <div key={msg.id} className={`rounded-2xl border p-4 transition-all ${msg.isActive ? 'bg-white border-slate-200 shadow-xs' : 'bg-slate-50 border-slate-200/70 opacity-65'}`}>
             <div className="flex items-start justify-between gap-3">
               <div className="flex-1 min-w-0">
@@ -752,10 +821,21 @@ function AutomatedMessagesPanel() {
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 {editingId !== msg.id && (
                   <>
-                    <button onClick={() => startEdit(msg)} className="p-1.5 hover:bg-slate-100 rounded-lg transition-colors">
+                    <button onClick={() => startEdit(msg)} title="Editar" className="p-1.5 hover:bg-slate-100 rounded-lg transition-colors">
                       <Edit2 className="h-3.5 w-3.5 text-slate-400" />
                     </button>
-                    <button onClick={() => deleteMessage(msg.id)} className="p-1.5 hover:bg-red-50 rounded-lg transition-colors">
+                    <button
+                      onClick={() => toggleArchive(msg)}
+                      title={msg.archived ? 'Restaurar mensaje' : 'Archivar mensaje'}
+                      className="p-1.5 hover:bg-amber-50 rounded-lg transition-colors"
+                    >
+                      {msg.archived ? (
+                        <ArchiveRestore className="h-3.5 w-3.5 text-amber-600" />
+                      ) : (
+                        <Archive className="h-3.5 w-3.5 text-slate-400" />
+                      )}
+                    </button>
+                    <button onClick={() => deleteMessage(msg.id)} title="Eliminar" className="p-1.5 hover:bg-red-50 rounded-lg transition-colors">
                       <Trash2 className="h-3.5 w-3.5 text-red-400" />
                     </button>
                   </>
@@ -805,14 +885,47 @@ function BroadcastPanel() {
   const [contactSearch, setContactSearch] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [campaignView, setCampaignView] = useState<'active' | 'archived' | 'all'>('active');
+  const [busyCampaignId, setBusyCampaignId] = useState<string | null>(null);
 
   useEffect(() => {
-    const q = query(collection(db, 'broadcastCampaigns'), orderBy('createdAt', 'desc'), limit(20));
+    const q = query(collection(db, 'broadcastCampaigns'), orderBy('createdAt', 'desc'), limit(50));
     const unsub = onSnapshot(q, snap => {
       setCampaigns(snap.docs.map(d => ({ id: d.id, ...d.data() } as BroadcastCampaign)));
     });
     return () => unsub();
   }, []);
+
+  const handleToggleArchiveCampaign = async (c: BroadcastCampaign) => {
+    setBusyCampaignId(c.id);
+    try {
+      const nextArchived = !c.archived;
+      await updateDoc(doc(db, 'broadcastCampaigns', c.id), {
+        archived: nextArchived,
+        archivedAt: nextArchived ? Date.now() : null,
+      });
+    } catch (err) {
+      console.error('Error archivando campaña:', err);
+      alert('No se pudo archivar/restaurar la campaña.');
+    } finally {
+      setBusyCampaignId(null);
+    }
+  };
+
+  const handleDeleteCampaign = async (c: BroadcastCampaign) => {
+    if (!confirm(`¿Eliminar la campaña "${c.title}" y limpiar sus notificaciones asociadas en las apps?`)) return;
+    setBusyCampaignId(c.id);
+    try {
+      const notifSnap = await getDocs(query(collection(db, 'notifications'), where('broadcastId', '==', c.id)));
+      await Promise.all(notifSnap.docs.map(n => deleteDoc(doc(db, 'notifications', n.id))));
+      await deleteDoc(doc(db, 'broadcastCampaigns', c.id));
+    } catch (err) {
+      console.error('Error eliminando campaña:', err);
+      alert('No se pudo eliminar la campaña. Verificá tus permisos.');
+    } finally {
+      setBusyCampaignId(null);
+    }
+  };
 
   useEffect(() => {
     if (audience === 'specific') {
@@ -968,7 +1081,7 @@ function BroadcastPanel() {
     { value: 'maintenance', label: '🔧 Novedad del Sistema' },
   ];
 
-  const scheduledPendingCount = campaigns.filter(c => c.status === 'scheduled').length;
+  const scheduledPendingCount = campaigns.filter(c => !c.archived && c.status === 'scheduled').length;
 
   return (
     <div className="w-full space-y-5">
@@ -1287,53 +1400,124 @@ function BroadcastPanel() {
       )}
 
       {/* Campaign history */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
-        <h4 className="text-xs font-extrabold text-slate-500 uppercase tracking-wide">Historial de Campañas</h4>
-        {campaigns.length === 0 ? (
-          <div className="text-center py-8 text-slate-400 text-sm">Sin campañas enviadas</div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {campaigns.map(c => (
-              <div key={c.id} className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-bold text-slate-800">{c.title}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${c.status === 'sent' ? 'bg-emerald-50 text-emerald-700' : c.status === 'scheduled' ? 'bg-indigo-50 text-indigo-700' : c.status === 'sending' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'}`}>
-                        {c.status === 'sent' ? '✅ Enviada' : c.status === 'scheduled' ? '📅 Programada' : c.status === 'sending' ? '⏳ Enviando' : c.status}
-                      </span>
-                      {c.soundAlert && c.soundAlert !== 'none' && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                          {c.soundAlert === 'driver_alert' ? '🚨 Alerta Chofer' : c.soundAlert === 'seatbelt_safety' ? '🛡️ Locución Cinturón' : c.soundAlert === 'promo' ? '🎁 Audio Promo' : '🔔 Campana'}
-                        </span>
-                      )}
-                      {c.audience && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-blue-50 text-blue-700">
-                          {c.audience === 'drivers' ? '🚗 Solo Choferes' : c.audience === 'passengers' ? '👤 Solo Pasajeros' : c.audience === 'specific' ? '🎯 Específico' : c.audience === 'segmented' ? '🎛️ Segmentado' : '🌎 Todos'}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{c.message}</p>
-                    
-                    {c.status === 'scheduled' && c.scheduledAt && (
-                      <p className="text-[10px] text-indigo-600 font-semibold mt-1">
-                        📅 Programada para: {new Date(c.scheduledAt).toLocaleString('es-AR')}
-                      </p>
-                    )}
+      {(() => {
+        const activeCampCount = campaigns.filter(c => !c.archived).length;
+        const archivedCampCount = campaigns.filter(c => Boolean(c.archived)).length;
+        const displayedCampaigns = campaigns.filter(c => {
+          if (campaignView === 'active') return !c.archived;
+          if (campaignView === 'archived') return Boolean(c.archived);
+          return true;
+        });
 
-                    <div className="flex items-center gap-3 mt-1.5 text-[10px] text-slate-400">
-                      <span>🎯 {c.stats?.targeted || 0} destinatarios</span>
-                      <span>📤 {c.stats?.sent || 0} enviados</span>
-                      <span>👁️ {c.stats?.read || 0} leídos</span>
-                      <span className="ml-auto">{c.createdAt ? new Date(c.createdAt).toLocaleDateString('es-AR') : ''}</span>
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-extrabold text-slate-500 uppercase tracking-wide">Historial de Campañas</h4>
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setCampaignView('active')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                    campaignView === 'active' ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  Activas ({activeCampCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCampaignView('archived')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                    campaignView === 'archived' ? 'bg-white text-amber-700 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  Archivadas ({archivedCampCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCampaignView('all')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                    campaignView === 'all' ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  Todas ({campaigns.length})
+                </button>
+              </div>
+            </div>
+            {displayedCampaigns.length === 0 ? (
+              <div className="text-center py-8 text-slate-400 text-sm">
+                {campaignView === 'archived' ? 'Sin campañas archivadas' : 'Sin campañas activas'}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {displayedCampaigns.map(c => (
+                  <div key={c.id} className={`border rounded-xl p-3 shadow-xs transition-opacity ${c.archived ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-white border-slate-200'}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-slate-800">{c.title}</span>
+                          {c.archived && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                              📦 Archivada
+                            </span>
+                          )}
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${c.status === 'sent' ? 'bg-emerald-50 text-emerald-700' : c.status === 'scheduled' ? 'bg-indigo-50 text-indigo-700' : c.status === 'sending' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'}`}>
+                            {c.status === 'sent' ? '✅ Enviada' : c.status === 'scheduled' ? '📅 Programada' : c.status === 'sending' ? '⏳ Enviando' : c.status}
+                          </span>
+                          {c.soundAlert && c.soundAlert !== 'none' && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                              {c.soundAlert === 'driver_alert' ? '🚨 Alerta Chofer' : c.soundAlert === 'seatbelt_safety' ? '🛡️ Locución Cinturón' : c.soundAlert === 'promo' ? '🎁 Audio Promo' : '🔔 Campana'}
+                            </span>
+                          )}
+                          {c.audience && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-blue-50 text-blue-700">
+                              {c.audience === 'drivers' ? '🚗 Solo Choferes' : c.audience === 'passengers' ? '👤 Solo Pasajeros' : c.audience === 'specific' ? '🎯 Específico' : c.audience === 'segmented' ? '🎛️ Segmentado' : '🌎 Todos'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{c.message}</p>
+
+                        {c.status === 'scheduled' && c.scheduledAt && (
+                          <p className="text-[10px] text-indigo-600 font-semibold mt-1">
+                            📅 Programada para: {new Date(c.scheduledAt).toLocaleString('es-AR')}
+                          </p>
+                        )}
+
+                        <div className="flex items-center gap-3 mt-1.5 text-[10px] text-slate-400">
+                          <span>🎯 {c.stats?.targeted || 0} destinatarios</span>
+                          <span>📤 {c.stats?.sent || 0} enviados</span>
+                          <span>👁️ {c.stats?.read || 0} leídos</span>
+                          <span className="ml-auto">{c.createdAt ? new Date(c.createdAt).toLocaleDateString('es-AR') : ''}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleArchiveCampaign(c)}
+                          disabled={busyCampaignId === c.id}
+                          title={c.archived ? 'Restaurar campaña' : 'Archivar campaña'}
+                          className="p-1.5 rounded-lg hover:bg-amber-50 text-slate-400 hover:text-amber-700 transition-colors disabled:opacity-50"
+                        >
+                          {c.archived ? <ArchiveRestore className="h-3.5 w-3.5 text-amber-600" /> : <Archive className="h-3.5 w-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCampaign(c)}
+                          disabled={busyCampaignId === c.id}
+                          title="Eliminar campaña y sus notificaciones"
+                          className="p-1.5 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-600 transition-colors disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
-        )}
-      </div>
+        );
+      })()}
     </div>
   );
 }
@@ -1507,21 +1691,54 @@ function ContactPanel({
         >
           <Users className="h-4 w-4 text-tech-blue" /> Ver en CRM
         </button>
-        <button 
+        <button
           onClick={async () => {
-            if (!confirm("¿Estás seguro de que deseas cerrar esta conversación?")) return;
+            const isArchived = Boolean(conversation.archived) || conversation.status === 'closed';
+            const msg = isArchived
+              ? '¿Restaurar esta conversación a la bandeja activa?'
+              : '¿Archivar esta conversación? Podrás recuperarla luego desde el filtro Archivadas.';
+            if (!confirm(msg)) return;
             try {
               await updateDoc(doc(db, 'conversations', conversation.id), {
-                status: 'closed'
+                archived: !isArchived,
+                archivedAt: !isArchived ? Date.now() : null,
+                status: !isArchived ? 'closed' : 'active',
               });
               onClose();
             } catch (err) {
-              console.error("Error al cerrar conversación:", err);
+              console.error('Error al archivar/restaurar conversación:', err);
+            }
+          }}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-amber-200 text-sm text-amber-700 hover:bg-amber-50 transition-colors"
+        >
+          {Boolean(conversation.archived) || conversation.status === 'closed' ? (
+            <>
+              <ArchiveRestore className="h-4 w-4" /> Restaurar Conversación
+            </>
+          ) : (
+            <>
+              <Archive className="h-4 w-4" /> Archivar Conversación
+            </>
+          )}
+        </button>
+        <button
+          onClick={async () => {
+            if (!confirm('¿Eliminar DEFINITIVAMENTE esta conversación y todos sus mensajes?')) return;
+            try {
+              const msgsSnap = await getDocs(collection(db, 'conversations', conversation.id, 'messages'));
+              await Promise.all(
+                msgsSnap.docs.map(m => deleteDoc(doc(db, 'conversations', conversation.id, 'messages', m.id)))
+              );
+              await deleteDoc(doc(db, 'conversations', conversation.id));
+              onClose();
+            } catch (err) {
+              console.error('Error al eliminar conversación:', err);
+              alert('No se pudo eliminar la conversación.');
             }
           }}
           className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-red-200 text-sm text-red-600 hover:bg-red-50 transition-colors"
         >
-          <X className="h-4 w-4" /> Cerrar Conversación
+          <Trash2 className="h-4 w-4" /> Eliminar Conversación
         </button>
       </div>
     </div>

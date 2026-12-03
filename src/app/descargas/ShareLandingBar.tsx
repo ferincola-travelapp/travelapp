@@ -3,16 +3,22 @@
 import React, { useState } from 'react';
 import { Share2, Check, MessageCircle } from 'lucide-react';
 
-const SHARE_URL = 'https://travelcab.ar/descargas';
-const WHATSAPP_TEXT =
-  '¡Sumate a la Beta de TravelCab! 🚕📲 Descargá la app para Usuarios o Conductores acá (incluye guía rápida de instalación): https://travelcab.ar/descargas';
+const DEFAULT_SHARE_URL = 'https://www.travelapp.ar/descargas';
+const DEFAULT_WHATSAPP_TEXT =
+  '¡Sumate a TravelApp & TravelCab! 🚕📲 Descargá la app oficial acá (incluye guía rápida de instalación): https://www.travelapp.ar/descargas';
 
-export function ShareLandingBar() {
+export function ShareLandingBar({
+  shareUrl = DEFAULT_SHARE_URL,
+  whatsappText = DEFAULT_WHATSAPP_TEXT,
+}: {
+  shareUrl?: string;
+  whatsappText?: string;
+}) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(SHARE_URL);
+      await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2200);
     } catch {
@@ -20,7 +26,7 @@ export function ShareLandingBar() {
     }
   };
 
-  const whatsappHref = `https://wa.me/?text=${encodeURIComponent(WHATSAPP_TEXT)}`;
+  const whatsappHref = `https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
 
   return (
     <div className="flex flex-wrap items-center justify-center gap-2.5">

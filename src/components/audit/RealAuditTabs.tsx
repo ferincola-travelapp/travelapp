@@ -40,18 +40,42 @@ export function RealFlowAndBanksTab() {
   const [accounts, setAccounts] = useState<{ id: string; name: string; bank: string; cbu: string; balance: number }[]>([]);
   const [mpBalance, setMpBalance] = useState<{
     available: number;
+    unavailable: number;
     total: number;
     loaded: boolean;
     loading: boolean;
+    connected: boolean;
+    environment?: 'production' | 'sandbox' | 'disconnected';
+    balanceSource?: string;
     nickname?: string;
+    collectorId?: string;
+    cuit?: string;
     isTestUser?: boolean;
+    approvedPaymentsCount?: number;
+    recentPayments?: Array<{
+      id: string;
+      date_approved: string | null;
+      transaction_amount: number;
+      description: string;
+      payment_method_id: string | null;
+    }>;
+    marketplace?: {
+      configured?: boolean;
+      connected?: boolean;
+      nickname?: string;
+      collectorId?: string;
+      isTestUser?: boolean;
+      error?: string;
+    };
     error?: string;
     updatedAt?: string;
   }>({
     available: 0,
+    unavailable: 0,
     total: 0,
     loaded: false,
     loading: false,
+    connected: false,
   });
   const [name, setName] = useState('');
   const [bank, setBank] = useState('');
@@ -71,18 +95,28 @@ export function RealFlowAndBanksTab() {
         const data = await res.json();
         setMpBalance({
           available: Number(data?.balance?.available_balance || 0),
+          unavailable: Number(data?.balance?.unavailable_balance || 0),
           total: Number(data?.balance?.total_amount || 0),
           loaded: true,
           loading: false,
+          connected: Boolean(data?.connected),
+          environment: data?.environment,
+          balanceSource: data?.balanceSource,
           nickname: data?.user?.nickname,
+          collectorId: data?.user?.collectorId,
+          cuit: data?.user?.cuit,
           isTestUser: Boolean(data?.user?.isTestUser),
+          approvedPaymentsCount: Number(data?.approvedPaymentsCount || 0),
+          recentPayments: Array.isArray(data?.recentPayments) ? data.recentPayments : [],
+          marketplace: data?.marketplace,
+          error: data?.error,
           updatedAt: data?.updatedAt,
         });
       } else {
-        setMpBalance((prev) => ({ ...prev, loading: false, error: `HTTP ${res.status}` }));
+        setMpBalance((prev) => ({ ...prev, loaded: true, loading: false, connected: false, error: `HTTP ${res.status}` }));
       }
     } catch {
-      setMpBalance((prev) => ({ ...prev, loading: false, error: 'Sin conexión a API MP' }));
+      setMpBalance((prev) => ({ ...prev, loaded: true, loading: false, connected: false, error: 'Sin conexión a API MP' }));
     }
   };
 
@@ -128,36 +162,108 @@ export function RealFlowAndBanksTab() {
     <div className="space-y-5">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* Cuenta Oficial Mercado Pago */}
-        <div className="rounded-xl border border-[#0a2a5b]/25 bg-white/90 p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#0a2a5b]">
-              Mercado Pago Oficial
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={loadMp}
-                disabled={mpBalance.loading}
-                title="Sincronizar saldo de Mercado Pago"
-                className="p-1 rounded-md text-[#0a2a5b] hover:bg-[#0a2a5b]/10 disabled:opacity-50 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${mpBalance.loading ? 'animate-spin' : ''}`} />
-              </button>
-              <Landmark className="w-4 h-4 text-[#0a2a5b]" />
+        <div className="rounded-xl border border-[#0a2a5b]/25 bg-white/90 p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#0a2a5b]">
+                  Mercado Pago Oficial
+                </span>
+                {mpBalance.loaded && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      !mpBalance.connected
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : mpBalance.isTestUser
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}
+                  >
+                    {!mpBalance.connected
+                      ? '● Desconectado'
+                      : mpBalance.isTestUser
+                        ? '● Sandbox'
+                        : '● En vivo · Producción'}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={loadMp}
+                  disabled={mpBalance.loading}
+                  title="Sincronizar saldo de Mercado Pago"
+                  className="p-1 rounded-md text-[#0a2a5b] hover:bg-[#0a2a5b]/10 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${mpBalance.loading ? 'animate-spin' : ''}`} />
+                </button>
+                <Landmark className="w-4 h-4 text-[#0a2a5b]" />
+              </div>
             </div>
+
+            <p className="text-2xl font-bold text-[#0a2a5b] mt-3">
+              ${mpBalance.available.toLocaleString('es-AR')}
+            </p>
+
+            <p className="text-[11px] text-slate-600 mt-1">
+              {mpBalance.error
+                ? mpBalance.error
+                : mpBalance.loaded
+                  ? `${
+                      mpBalance.balanceSource === 'mp_account_balance'
+                        ? 'Saldo disponible real en cuenta MP'
+                        : mpBalance.balanceSource === 'mp_approved_payments'
+                          ? `Cobros aprobados MP (${mpBalance.approvedPaymentsCount || 0})`
+                          : mpBalance.balanceSource === 'firestore_ledger'
+                            ? 'Libro mayor IPN registrado'
+                            : 'Cuenta conectada sin movimientos'
+                    }${mpBalance.unavailable > 0 ? ` · A liberar: $${mpBalance.unavailable.toLocaleString('es-AR')}` : ''}`
+                  : mpBalance.loading
+                    ? 'Consultando API Mercado Pago en vivo...'
+                    : 'Conectando a API Mercado Pago...'}
+            </p>
+
+            {mpBalance.connected && (
+              <p className="text-[10px] text-slate-500 mt-1">
+                {mpBalance.nickname || 'Cuenta MP'}
+                {mpBalance.collectorId ? ` · ID ${mpBalance.collectorId}` : ''}
+                {mpBalance.cuit ? ` · CUIT ${mpBalance.cuit}` : ''}
+                {mpBalance.updatedAt
+                  ? ` · ${new Date(mpBalance.updatedAt).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`
+                  : ''}
+              </p>
+            )}
+
+            {mpBalance.marketplace?.configured && (
+              <p className="text-[10px] mt-1.5 font-semibold text-slate-600">
+                Marketplace Split:{' '}
+                <span className={mpBalance.marketplace.connected ? 'text-emerald-700' : 'text-rose-600'}>
+                  {mpBalance.marketplace.connected
+                    ? `OK (${mpBalance.marketplace.nickname || mpBalance.marketplace.collectorId || 'Conectado'})`
+                    : `Error (${mpBalance.marketplace.error || 'Token inválido'})`}
+                </span>
+              </p>
+            )}
           </div>
-          <p className="text-2xl font-bold text-[#0a2a5b] mt-3">
-            ${mpBalance.available.toLocaleString('es-AR')}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-1">
-            {mpBalance.error
-              ? `Error al consultar MP: ${mpBalance.error}`
-              : mpBalance.loaded
-                ? `Saldo total: $${mpBalance.total.toLocaleString('es-AR')}${mpBalance.nickname ? ` · ${mpBalance.nickname}` : ''}`
-                : mpBalance.loading
-                  ? 'Sincronizando con Mercado Pago...'
-                  : 'Conectado a API Mercado Pago'}
-          </p>
+
+          {mpBalance.recentPayments && mpBalance.recentPayments.length > 0 ? (
+            <div className="mt-3 pt-2.5 border-t border-slate-100 space-y-1">
+              <p className="text-[10px] font-bold text-slate-400 uppercase">Últimos cobros aprobados MP</p>
+              {mpBalance.recentPayments.slice(0, 3).map((p) => (
+                <div key={p.id} className="flex items-center justify-between text-[11px] text-slate-600 gap-2">
+                  <span className="truncate">{p.description}</span>
+                  <span className="font-bold text-emerald-700 shrink-0">
+                    +${p.transaction_amount.toLocaleString('es-AR')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : mpBalance.loaded && mpBalance.connected ? (
+            <p className="text-[10px] text-slate-400 mt-3 pt-2 border-t border-slate-100">
+              Sin cobros aprobados recientes en Mercado Pago.
+            </p>
+          ) : null}
+
           {mpBalance.isTestUser && (
             <p className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-2">
               Token de prueba (TESTUSER) activo — reemplazá MP_ACCESS_TOKEN en Vercel por el token productivo real.

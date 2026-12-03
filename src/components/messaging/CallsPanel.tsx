@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { doc, updateDoc } from 'firebase/firestore';
+import { doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { CallRecord, CallAttentionStatus } from '@/types/messaging';
 import {
@@ -20,6 +20,9 @@ import {
   AlertCircle,
   Save,
   UserCheck,
+  Archive,
+  ArchiveRestore,
+  Trash2,
 } from 'lucide-react';
 
 const ATTENTION_STATUS_META: Record<
@@ -62,11 +65,15 @@ export function CallsPanel({
 }) {
   const [statusFilter, setStatusFilter] = useState<'all' | CallAttentionStatus>('all');
   const [onlyRecordings, setOnlyRecordings] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState('');
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
 
-  const filteredCalls = calls.filter((c) => {
+  const archivedCount = calls.filter((c) => Boolean(c.archived)).length;
+  const activeCalls = calls.filter((c) => (showArchived ? Boolean(c.archived) : !c.archived));
+
+  const filteredCalls = activeCalls.filter((c) => {
     if (statusFilter !== 'all' && c.attentionStatus !== statusFilter) return false;
     if (onlyRecordings && !c.recordingUrl) return false;
     if (search.trim()) {
@@ -93,10 +100,30 @@ export function CallsPanel({
     }
   };
 
+  const handleToggleArchiveCall = async (call: CallRecord) => {
+    const nextArchived = !call.archived;
+    await handleUpdateCall(call.id, {
+      archived: nextArchived,
+      archivedAt: nextArchived ? Date.now() : (null as any),
+    });
+  };
+
+  const handleDeleteCall = async (call: CallRecord) => {
+    if (!confirm(`¿Eliminar definitivamente el registro de llamada de ${call.callerName || call.callerPhone}?`)) return;
+    setSavingId(call.id);
+    try {
+      await deleteDoc(doc(db, 'calls', call.id));
+    } catch (err) {
+      console.error('Error eliminando llamada:', err);
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const pendingCount = calls.filter(
-    (c) => c.attentionStatus === 'pendiente_atencion' || c.attentionStatus === 'pendiente_respuesta'
+    (c) => !c.archived && (c.attentionStatus === 'pendiente_atencion' || c.attentionStatus === 'pendiente_respuesta')
   ).length;
-  const recordingsCount = calls.filter((c) => Boolean(c.recordingUrl)).length;
+  const recordingsCount = calls.filter((c) => !c.archived && Boolean(c.recordingUrl)).length;
 
   return (
     <div className="flex-1 flex flex-col bg-slate-50 h-full overflow-hidden">
@@ -113,7 +140,7 @@ export function CallsPanel({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
@@ -133,13 +160,25 @@ export function CallsPanel({
               />
               Solo con grabación
             </label>
+            <button
+              type="button"
+              onClick={() => setShowArchived((v) => !v)}
+              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                showArchived
+                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Archive className="h-3.5 w-3.5" />
+              {showArchived ? `Viendo archivadas (${archivedCount})` : `Archivadas (${archivedCount})`}
+            </button>
           </div>
         </div>
 
         {/* Status pills */}
         <div className="flex flex-wrap gap-1.5">
           {[
-            { id: 'all', label: `Todas (${calls.length})` },
+            { id: 'all', label: `Todas (${activeCalls.length})` },
             { id: 'pendiente_atencion', label: '🔴 Pendiente Atención' },
             { id: 'pendiente_respuesta', label: '🟡 Pendiente Respuesta' },
             { id: 'en_curso', label: '🔵 En Curso' },
@@ -245,6 +284,25 @@ export function CallsPanel({
                         Marcar Resuelta
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => handleToggleArchiveCall(call)}
+                      disabled={savingId === call.id}
+                      title={call.archived ? 'Restaurar llamada' : 'Archivar llamada'}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
+                    >
+                      {call.archived ? <ArchiveRestore className="h-3.5 w-3.5 text-amber-600" /> : <Archive className="h-3.5 w-3.5" />}
+                      {call.archived ? 'Restaurar' : 'Archivar'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCall(call)}
+                      disabled={savingId === call.id}
+                      title="Eliminar llamada"
+                      className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-white p-1.5 text-red-500 hover:bg-red-50 transition-colors disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
 
