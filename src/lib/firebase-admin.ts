@@ -6,7 +6,6 @@
 // =============================================================================
 
 import { initializeApp, getApps, cert, applicationDefault, App } from 'firebase-admin/app';
-import { getAuth, Auth } from 'firebase-admin/auth';
 import { getFirestore, Firestore, Query } from 'firebase-admin/firestore';
 import {
   serverGetDoc,
@@ -19,7 +18,6 @@ import {
 
 let cachedAdminApp: App | null = null;
 let cachedAdminDb: Firestore | null = null;
-let cachedAdminAuth: Auth | null = null;
 let noCredentialsConfigured = false;
 
 export function getAdminApp(): App | null {
@@ -80,19 +78,6 @@ export function getAdminApp(): App | null {
   }
 
   return null;
-}
-
-export function getAdminAuth(): Auth | null {
-  if (cachedAdminAuth) return cachedAdminAuth;
-  const app = getAdminApp();
-  if (!app) return null;
-  try {
-    cachedAdminAuth = getAuth(app);
-    return cachedAdminAuth;
-  } catch (err) {
-    console.warn('[firebase-admin] getAuth failed:', err);
-    return null;
-  }
 }
 
 export function getAdminDb(): Firestore | null {

@@ -33,6 +33,7 @@ export interface AuthUser {
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
+  sessionSynced: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -55,20 +56,24 @@ function deriveRole(user: User): UserRole {
   return "viewer";
 }
 
-async function syncServerSessionCookie(firebaseUser: User | null): Promise<void> {
-  if (typeof window === "undefined") return;
+async function syncServerSessionCookie(firebaseUser: User | null): Promise<boolean> {
+  if (typeof window === "undefined") return false;
   try {
     if (!firebaseUser) {
       await fetch("/api/auth/session", { method: "DELETE" });
-      return;
+      return false;
     }
     const idToken = await firebaseUser.getIdToken();
-    await fetch("/api/auth/session", {
+    const res = await fetch("/api/auth/session", {
       method: "POST",
       headers: { Authorization: `Bearer ${idToken}` },
     });
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => ({}));
+    return Boolean(data?.ok && data?.isStaff);
   } catch (err) {
     console.warn("[AuthContext] Error syncing server session cookie:", err);
+    return false;
   }
 }
 
@@ -77,6 +82,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionSynced, setSessionSynced] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -130,6 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!active) {
           await signOut(auth);
           setUser(null);
+          setSessionSynced(false);
           localStorage.removeItem("travelapp_session_user");
           await syncServerSessionCookie(null);
           alert("Tu cuenta ha sido desactivada por el administrador.");
@@ -142,12 +149,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             allowedUnits,
             allowedSectors,
           };
+          const synced = await syncServerSessionCookie(firebaseUser);
+          setSessionSynced(synced);
           setUser(authUserData);
           localStorage.setItem("travelapp_session_user", JSON.stringify(authUserData));
-          await syncServerSessionCookie(firebaseUser);
         }
       } else {
         setUser(null);
+        setSessionSynced(false);
         localStorage.removeItem("travelapp_session_user");
         await syncServerSessionCookie(null);
       }
@@ -160,17 +169,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const normalizedEmail = email.trim().toLowerCase();
     await setPersistence(auth, browserLocalPersistence);
     const cred = await signInWithEmailAndPassword(auth, normalizedEmail, password);
-    await syncServerSessionCookie(cred.user);
+    const synced = await syncServerSessionCookie(cred.user);
+    setSessionSynced(synced);
+    if (!synced) {
+      throw new Error("SESSION_SYNC_FAILED");
+    }
   }, []);
 
   const logout = useCallback(async () => {
     await signOut(auth);
+    setSessionSynced(false);
     localStorage.removeItem("travelapp_session_user");
     await syncServerSessionCookie(null);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, sessionSynced, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

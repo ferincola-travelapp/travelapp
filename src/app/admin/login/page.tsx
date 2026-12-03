@@ -8,7 +8,7 @@ import { sendPasswordResetEmail } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 
 export default function AdminLoginPage() {
-  const { login, user, loading } = useAuth();
+  const { login, user, loading, sessionSynced } = useAuth();
   const router = useRouter();
 
   const [email, setEmail] = useState("");
@@ -18,6 +18,20 @@ export default function AdminLoginPage() {
   const [success, setSuccess] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
+
+  const getPostLoginDestination = (): string => {
+    if (typeof window === "undefined") return "/";
+    const params = new URLSearchParams(window.location.search);
+    const redirect = params.get("redirect");
+    const host = window.location.hostname.toLowerCase();
+    const isMainMarketingHost = host === "travelapp.ar" || host === "www.travelapp.ar";
+
+    if (redirect && redirect.startsWith("/") && !redirect.startsWith("//") && !redirect.startsWith("/admin/login")) {
+      if (redirect === "/" && isMainMarketingHost) return "/admin";
+      return redirect;
+    }
+    return isMainMarketingHost ? "/admin" : "/";
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -29,10 +43,10 @@ export default function AdminLoginPage() {
   }, []);
 
   useEffect(() => {
-    if (!loading && user) {
-      router.replace("/");
+    if (!loading && user && sessionSynced) {
+      router.replace(getPostLoginDestination());
     }
-  }, [user, loading, router]);
+  }, [user, loading, sessionSynced, router]);
 
   const isCorporateEmail = (emailStr: string): boolean => {
     const normalized = emailStr.trim().toLowerCase();
@@ -61,8 +75,12 @@ export default function AdminLoginPage() {
       if (typeof window !== "undefined") {
         localStorage.setItem("travelapp_last_email", trimmedEmail);
       }
-      router.replace("/");
+      router.replace(getPostLoginDestination());
     } catch (err: unknown) {
+      if (err instanceof Error && err.message === "SESSION_SYNC_FAILED") {
+        setError("Tu cuenta no tiene permisos administrativos o no se pudo crear la sesión en el servidor.");
+        return;
+      }
       const code =
         err != null && typeof err === "object" && "code" in err
           ? (err as { code: unknown }).code

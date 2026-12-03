@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  getAdminAuth,
   adminAwareGetDoc,
   adminAwareGetDocs,
 } from '@/lib/firebase-admin';
@@ -132,28 +131,6 @@ export async function requireAuth(
   }
 
   try {
-    const adminAuth = getAdminAuth();
-    if (adminAuth) {
-      const decoded = await adminAuth.verifyIdToken(idToken, true);
-      if (decoded.firebase?.sign_in_provider === 'anonymous') {
-        return {
-          error: NextResponse.json(
-            { error: 'No autorizado: cuentas anónimas no permitidas.' },
-            { status: 401 }
-          ),
-        };
-      }
-      const roles = await resolveUserRoles(decoded.uid, decoded.email, decoded, idToken);
-      return {
-        idToken,
-        user: {
-          uid: decoded.uid,
-          email: decoded.email,
-          ...roles,
-        },
-      };
-    }
-
     const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
     if (!apiKey) {
       return {
@@ -206,7 +183,16 @@ export async function requireAuth(
       };
     }
 
-    const roles = await resolveUserRoles(userRecord.localId, userRecord.email, undefined, idToken);
+    let claims: Record<string, any> | undefined;
+    if (userRecord.customAttributes) {
+      try {
+        claims = JSON.parse(userRecord.customAttributes);
+      } catch {
+        claims = undefined;
+      }
+    }
+
+    const roles = await resolveUserRoles(userRecord.localId, userRecord.email, claims, idToken);
     return {
       idToken,
       user: {
