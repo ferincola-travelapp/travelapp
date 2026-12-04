@@ -11,7 +11,7 @@ import { doc, getDoc, setDoc, onSnapshot, collection, query, where, getDocs, add
 import { updateProfile, deleteUser } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
-import { auth, db, uploadClientImageToStorage } from '../lib/firebase';
+import { auth, db, uploadClientImageToStorage, resolveProfilePhotoUrl } from '../lib/firebase';
 import { Colors, Fonts, GOOGLE_MAPS_KEY, API_BASE_URL } from '../lib/constants';
 import { TravelCabLogo, TravelAppLogo, TravelExperienceLogo } from '../components/BrandLogos';
 import { InteractiveMapView } from '../components/InteractiveMapView';
@@ -375,11 +375,19 @@ export default function HomeScreen() {
         const uData: any = userSnap.exists() ? userSnap.data() : {};
         if (!mounted) return;
 
+        const existingPhoto = resolveProfilePhotoUrl(
+          uData.photoURL,
+          uData.photoUrl,
+          uData.profilePhotoUrl,
+          uData.profilePhoto,
+          uData.avatar,
+          uData.avatarUrl,
+          user.photoURL
+        );
         if (
           expConfig.welcomePopup.enabled &&
           !uData.hasSeenWelcomePopup &&
-          !uData.photoURL &&
-          !user.photoURL
+          !existingPhoto
         ) {
           setWelcomePopupVisible(true);
         }
@@ -782,7 +790,10 @@ export default function HomeScreen() {
   // Estados de Billetera TravelPay y Perfil
   const [walletBalance, setWalletBalance] = useState<number>(0);
   const [userPhone, setUserPhone] = useState<string>('');
-  const [userPhotoURL, setUserPhotoURL] = useState<string>('');
+  const [userPhotoURL, setUserPhotoURL] = useState<string>(() =>
+    resolveProfilePhotoUrl(auth.currentUser?.photoURL)
+  );
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [isSavingPhone, setIsSavingPhone] = useState(false);
   const [supportModalVisible, setSupportModalVisible] = useState(false);
   const [safetyModalVisible, setSafetyModalVisible] = useState(false);
@@ -976,10 +987,17 @@ export default function HomeScreen() {
           if (resolvedPhone) {
             setUserPhone(resolvedPhone);
           }
-          if (data.photoURL) {
-            setUserPhotoURL(data.photoURL);
-          } else if (user?.photoURL) {
-            setUserPhotoURL(user.photoURL);
+          const resolvedPhoto = resolveProfilePhotoUrl(
+            data.photoURL,
+            data.photoUrl,
+            data.profilePhotoUrl,
+            data.profilePhoto,
+            data.avatar,
+            data.avatarUrl,
+            user?.photoURL
+          );
+          if (resolvedPhoto) {
+            setUserPhotoURL(resolvedPhoto);
           }
         }
       }, () => {});
@@ -989,6 +1007,7 @@ export default function HomeScreen() {
 
   // Selección de Foto de Perfil (Cámara o Galería)
   const handlePickProfileImage = () => {
+    if (uploadingPhoto) return;
     Alert.alert(
       'Foto de Perfil',
       'Seleccioná una opción para actualizar tu foto de perfil:',
@@ -1006,7 +1025,8 @@ export default function HomeScreen() {
                 mediaTypes: ['images'],
                 allowsEditing: true,
                 aspect: [1, 1],
-                quality: 0.7,
+                quality: 0.45,
+                base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {
                 await uploadProfilePhoto(result.assets[0]);
@@ -1030,7 +1050,8 @@ export default function HomeScreen() {
                 mediaTypes: ['images'],
                 allowsEditing: true,
                 aspect: [1, 1],
-                quality: 0.7,
+                quality: 0.45,
+                base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {
                 await uploadProfilePhoto(result.assets[0]);
@@ -1047,12 +1068,17 @@ export default function HomeScreen() {
   };
 
   const uploadProfilePhoto = async (asset: ImagePicker.ImagePickerAsset) => {
-    if (!user?.uid || !asset?.uri) return;
+    if (!user?.uid || (!asset?.uri && !asset?.base64)) return;
+    setUploadingPhoto(true);
     try {
       const uploadedUrl = await uploadClientImageToStorage(
         asset.uri,
-        `users/${user.uid}/avatar_${Date.now()}.jpg`
+        `users/${user.uid}/avatar_${Date.now()}.jpg`,
+        asset.base64
       );
+      if (!uploadedUrl) {
+        throw new Error('No se obtuvo URL de imagen');
+      }
       setUserPhotoURL(uploadedUrl);
 
       if (auth.currentUser && /^https?:\/\//i.test(uploadedUrl)) {
@@ -1061,13 +1087,21 @@ export default function HomeScreen() {
 
       await setDoc(
         doc(db, 'users', user.uid),
-        { photoURL: uploadedUrl, updatedAt: Date.now() },
+        {
+          photoURL: uploadedUrl,
+          photoUrl: uploadedUrl,
+          profilePhotoUrl: uploadedUrl,
+          hasSeenWelcomePopup: true,
+          updatedAt: Date.now(),
+        },
         { merge: true }
       );
       Alert.alert('¡Foto Actualizada!', 'Tu foto de perfil se guardó correctamente.');
     } catch (e) {
       console.error('Error actualizando foto:', e);
-      Alert.alert('Error', 'No se pudo guardar la foto de perfil.');
+      Alert.alert('Error', 'No se pudo guardar la foto de perfil. Intentá nuevamente.');
+    } finally {
+      setUploadingPhoto(false);
     }
   };
 
@@ -3350,9 +3384,20 @@ export default function HomeScreen() {
           
           <View style={styles.canvaUserGreetingBox}>
             <View style={styles.canvaUserGreetingRow}>
-              <View style={styles.canvaUserAvatarCircle}>
-                <Ionicons name="person" size={16} color={Colors.primary} />
-              </View>
+              <TouchableOpacity
+                style={styles.canvaUserAvatarCircle}
+                onPress={() => setActiveTab('profile')}
+                activeOpacity={0.8}
+              >
+                {userPhotoURL ? (
+                  <Image
+                    source={{ uri: userPhotoURL }}
+                    style={{ width: 30, height: 30, borderRadius: 15 }}
+                  />
+                ) : (
+                  <Ionicons name="person" size={16} color={Colors.primary} />
+                )}
+              </TouchableOpacity>
               <Text style={styles.canvaGreetingText}>
                 Hola {user?.displayName ? user.displayName.split(' ')[0] : 'Pasajero'}, ¿a dónde vamos hoy?
               </Text>
@@ -4985,12 +5030,26 @@ export default function HomeScreen() {
                       <Ionicons name="person" size={36} color={Colors.primary} />
                     </View>
                   )}
-                  <TouchableOpacity style={styles.cameraBadgeBtn} onPress={handlePickProfileImage}>
-                    <Ionicons name="camera" size={14} color={Colors.white} />
+                  <TouchableOpacity
+                    style={styles.cameraBadgeBtn}
+                    onPress={handlePickProfileImage}
+                    disabled={uploadingPhoto}
+                  >
+                    {uploadingPhoto ? (
+                      <ActivityIndicator size="small" color={Colors.white} />
+                    ) : (
+                      <Ionicons name="camera" size={14} color={Colors.white} />
+                    )}
                   </TouchableOpacity>
                 </View>
-                <TouchableOpacity style={styles.changePhotoTextBtn} onPress={handlePickProfileImage}>
-                  <Text style={styles.changePhotoText}>Cambiar foto de perfil (Cámara o Galería)</Text>
+                <TouchableOpacity
+                  style={styles.changePhotoTextBtn}
+                  onPress={handlePickProfileImage}
+                  disabled={uploadingPhoto}
+                >
+                  <Text style={styles.changePhotoText}>
+                    {uploadingPhoto ? 'Guardando foto...' : 'Cambiar foto de perfil (Cámara o Galería)'}
+                  </Text>
                 </TouchableOpacity>
               </View>
 

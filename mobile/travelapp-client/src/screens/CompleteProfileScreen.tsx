@@ -299,8 +299,9 @@ export default function CompleteProfileScreen() {
                 return Alert.alert('Permiso de Cámara', 'Necesitamos acceso a la cámara para capturar el documento.');
               }
               const result = await ImagePicker.launchCameraAsync({
+                mediaTypes: ['images'],
                 allowsEditing: true,
-                quality: 0.5,
+                quality: 0.45,
                 base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {
@@ -326,7 +327,7 @@ export default function CompleteProfileScreen() {
               const result = await ImagePicker.launchImageLibraryAsync({
                 mediaTypes: ['images'],
                 allowsEditing: true,
-                quality: 0.5,
+                quality: 0.45,
                 base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {

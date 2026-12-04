@@ -37,8 +37,9 @@ export default function HomeScreen({ navigation }: any) {
     email: auth.currentUser?.email || '',
     phone: '',
     supervisorCode: 'CARGANDO...',
-    downloadUrl: 'https://travelapp.ar/descargas',
+    downloadUrl: 'https://travelapp.ar/descargas/conductores',
     qrImageUrl: '',
+    photoUrl: auth.currentUser?.photoURL || '',
     isAdmin: false,
   });
 
@@ -64,10 +65,18 @@ export default function HomeScreen({ navigation }: any) {
           setSupervisor(prof);
         }
       } catch (err: any) {
-        if (err?.message === 'UNAUTHORIZED_ROLE') {
+        if (err?.message === 'SUPERVISOR_PENDING') {
+          Alert.alert(
+            'Solicitud en Revisión',
+            'Tu alta como Supervisor está pendiente de habilitación por RRHH.'
+          );
+          await signOut(auth).catch(() => {});
+          return;
+        }
+        if (err?.message === 'UNAUTHORIZED_ROLE' || err?.message === 'SUPERVISOR_SUSPENDED') {
           Alert.alert(
             'Acceso Restringido',
-            'Tu cuenta no posee permisos de Supervisión de Flota.'
+            'Tu cuenta no posee permisos activos de Supervisión de Flota.'
           );
           await signOut(auth).catch(() => {});
           return;
@@ -166,6 +175,19 @@ export default function HomeScreen({ navigation }: any) {
       {/* Header Navy Corporativo Amigable */}
       <View style={[styles.heroHeader, { paddingTop: Math.max(insets.top + 14, 44) }]}>
         <View style={styles.header}>
+          {supervisor.photoUrl ? (
+            <Image
+              source={{ uri: supervisor.photoUrl }}
+              style={{
+                width: 46,
+                height: 46,
+                borderRadius: 23,
+                borderWidth: 2,
+                borderColor: '#FDE68A',
+                marginRight: 12,
+              }}
+            />
+          ) : null}
           <View style={{ flex: 1, marginRight: 12 }}>
             <View style={styles.badgePill}>
               <Ionicons name="shield-checkmark" size={12} color="#FDE68A" />

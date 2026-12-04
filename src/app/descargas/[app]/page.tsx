@@ -1,5 +1,4 @@
 import React from 'react';
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import {
@@ -9,7 +8,6 @@ import {
   Download,
   CheckCircle2,
   UserCheck,
-  ArrowLeft,
   ChevronDown,
   MessageCircle,
   Sparkles,
@@ -18,6 +16,7 @@ import { findApkBySlug } from '../apkConfig';
 import { InstallGuideMockups } from '../InstallGuideMockups';
 import { ShareLandingBar } from '../ShareLandingBar';
 import AutoDownloadTrigger from './AutoDownloadTrigger';
+import { SupervisorOnboardingForm } from './SupervisorOnboardingForm';
 
 export async function generateMetadata({
   params,
@@ -97,31 +96,30 @@ export default async function SingleApkDownloadPage({
 
   return (
     <div className="min-h-screen bg-slate-50 text-[#0a2a5b] font-sans flex flex-col justify-between selection:bg-[#ff5a19]/20 selection:text-[#0a2a5b] overflow-x-hidden">
-      {/* HEADER INSTITUCIONAL */}
+      {/* HEADER INSTITUCIONAL (Aislado por app, sin acceso a otras apps) */}
       <header className="sticky top-0 z-50 w-full bg-[#0a2a5b]/95 backdrop-blur-md text-white border-b border-white/10">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
-          <Link
-            href="/descargas"
-            className="flex items-center gap-2 shrink-0 focus:outline-none group"
-          >
+          <div className="flex items-center gap-2 shrink-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/assets/travelcab_blanco.svg"
-              alt="TravelApp & TravelCab"
-              className="h-8 sm:h-9 w-auto object-contain transition-opacity group-hover:opacity-90"
+              alt={apk.name}
+              className="h-8 sm:h-9 w-auto object-contain"
             />
-          </Link>
+          </div>
 
           <nav className="hidden md:flex items-center gap-6 text-[13px] text-white/85">
+            {apk.id === 'supervisores' && (
+              <a href="#alta-supervisor" className="hover:text-white transition-colors">
+                Solicitar Habilitación
+              </a>
+            )}
             <a href="#beneficios" className="hover:text-white transition-colors">
               Beneficios
             </a>
             <a href="#guia-instalacion" className="hover:text-white transition-colors">
               Cómo Instalar
             </a>
-            <Link href="/descargas" className="hover:text-white transition-colors">
-              Todas las Apps
-            </Link>
           </nav>
 
           <div className="flex items-center gap-2">
@@ -135,13 +133,6 @@ export default async function SingleApkDownloadPage({
               <span className="hidden sm:inline">Soporte WhatsApp</span>
               <span className="sm:hidden">Ayuda</span>
             </a>
-            <Link
-              href="/descargas"
-              className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 text-xs font-semibold transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Ecosistema</span>
-            </Link>
           </div>
         </div>
       </header>
@@ -263,6 +254,17 @@ export default async function SingleApkDownloadPage({
           </div>
         </section>
 
+        {/* Onboarding básico exclusivo en landing de Supervisores */}
+        {apk.id === 'supervisores' && (
+          <section
+            id="alta-supervisor"
+            aria-label="Solicitud de alta de supervisor"
+            className="max-w-2xl mx-auto mb-12 scroll-mt-20"
+          >
+            <SupervisorOnboardingForm />
+          </section>
+        )}
+
         {/* Grid de Beneficios según Audiencia */}
         <section id="beneficios" className="mb-14 scroll-mt-20">
           <div className="text-center mb-7">
@@ -298,45 +300,6 @@ export default async function SingleApkDownloadPage({
 
         {/* Guía Visual de Instalación Android */}
         <InstallGuideMockups />
-
-        {/* Enlaces a las otras landings del ecosistema */}
-        <section className="mt-14 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 text-center space-y-3 shadow-sm">
-          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            ¿Buscás otro perfil del ecosistema?
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <Link
-              href="/descargas/clientes"
-              className={`px-4 py-2 rounded-full text-xs font-bold border transition-colors ${
-                apk.id === 'clientes'
-                  ? 'bg-[#0a2a5b] text-white border-[#0a2a5b]'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              📱 App Clientes
-            </Link>
-            <Link
-              href="/descargas/conductores"
-              className={`px-4 py-2 rounded-full text-xs font-bold border transition-colors ${
-                apk.id === 'conductores'
-                  ? 'bg-[#ff5a19] text-white border-[#ff5a19]'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              🚕 App Conductores
-            </Link>
-            <Link
-              href="/descargas/supervisores"
-              className={`px-4 py-2 rounded-full text-xs font-bold border transition-colors ${
-                apk.id === 'supervisores'
-                  ? 'bg-sky-700 text-white border-sky-700'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              🛡️ App Supervisores
-            </Link>
-          </div>
-        </section>
       </main>
 
       <footer className="bg-[#0a2a5b] text-white/80 py-6 px-4 text-center text-xs border-t border-white/10">

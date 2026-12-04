@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking, TextInput, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking, TextInput, Image, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { auth, db, uploadDriverImageToStorage } from '../lib/firebase';
-import { doc, updateDoc, setDoc, onSnapshot, collection, query, where, limit } from 'firebase/firestore';
-import { signOut, deleteUser } from 'firebase/auth';
+import { auth, db, uploadDriverImageToStorage, resolveProfilePhotoUrl } from '../lib/firebase';
+import { doc, getDoc, updateDoc, setDoc, onSnapshot, collection, query, where, limit } from 'firebase/firestore';
+import { signOut, deleteUser, updateProfile } from 'firebase/auth';
 import { Colors } from '../lib/constants';
 import { clearDriverPushToken } from '../lib/notificationsService';
 
@@ -23,7 +23,11 @@ export default function ProfileScreen() {
   const [totalTrips, setTotalTrips] = useState<number>(0);
   const [registrationType, setRegistrationType] = useState<'direct' | 'supervisor'>('direct');
   const [supervisorCode, setSupervisorCode] = useState<string>('');
-  const [driverPhotoUrl, setDriverPhotoUrl] = useState<string>('');
+  const [driverPhotoUrl, setDriverPhotoUrl] = useState<string>(() =>
+    resolveProfilePhotoUrl(user?.photoURL)
+  );
+  const [uploadingProfilePhoto, setUploadingProfilePhoto] = useState(false);
+  const [vehiclePhotoBase64, setVehiclePhotoBase64] = useState<string | null>(null);
   const [driverStatus, setDriverStatus] = useState<string>('Pendiente');
   const [driverApproved, setDriverApproved] = useState<boolean>(false);
   const [driverSuspended, setDriverSuspended] = useState<boolean>(false);
@@ -51,7 +55,35 @@ export default function ProfileScreen() {
         const resolvedSupCode = String(data.supervisorCode || data.referredBySupervisorCode || '').trim();
         setRegistrationType(data.registrationType === 'supervisor' || Boolean(resolvedSupCode) ? 'supervisor' : 'direct');
         setSupervisorCode(resolvedSupCode);
-        if (data.photoUrl || data.photoURL) setDriverPhotoUrl(data.photoUrl || data.photoURL);
+        const resolvedDriverPhoto = resolveProfilePhotoUrl(
+          data.photoUrl,
+          data.photoURL,
+          data.profilePhotoUrl,
+          data.profilePhoto,
+          data.avatar,
+          data.avatarUrl,
+          data.documents?.profilePhoto,
+          user?.photoURL
+        );
+        if (resolvedDriverPhoto) {
+          setDriverPhotoUrl(resolvedDriverPhoto);
+        } else {
+          getDoc(doc(db, 'users', user.uid))
+            .then((uSnap) => {
+              if (!uSnap.exists()) return;
+              const uData = uSnap.data();
+              const fallbackPhoto = resolveProfilePhotoUrl(
+                uData.photoURL,
+                uData.photoUrl,
+                uData.profilePhotoUrl,
+                uData.profilePhoto,
+                uData.avatar,
+                uData.avatarUrl
+              );
+              if (fallbackPhoto) setDriverPhotoUrl(fallbackPhoto);
+            })
+            .catch(() => {});
+        }
         if (data.status) setDriverStatus(data.status);
         setDriverSuspended(Boolean(data.isSuspended));
         setDriverApproved(
@@ -90,21 +122,148 @@ export default function ProfileScreen() {
     };
   }, [user?.uid]);
 
-  const handlePickVehiclePhoto = async () => {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('Permiso requerido', 'Necesitamos acceso a tu galería para subir la foto del vehículo.');
-      return;
+  const saveDriverProfilePhotoAsset = async (asset: ImagePicker.ImagePickerAsset) => {
+    if (!user?.uid || (!asset?.uri && !asset?.base64)) return;
+    setUploadingProfilePhoto(true);
+    try {
+      const uploadedUrl = await uploadDriverImageToStorage(
+        asset.uri,
+        `drivers/${user.uid}/avatar_${Date.now()}.jpg`,
+        asset.base64
+      );
+      if (!uploadedUrl) throw new Error('No se obtuvo URL de imagen');
+      setDriverPhotoUrl(uploadedUrl);
+
+      if (auth.currentUser && /^https?:\/\//i.test(uploadedUrl)) {
+        await updateProfile(auth.currentUser, { photoURL: uploadedUrl }).catch(() => {});
+      }
+
+      const photoPayload = {
+        photoUrl: uploadedUrl,
+        photoURL: uploadedUrl,
+        profilePhotoUrl: uploadedUrl,
+        updatedAt: Date.now(),
+      };
+      await setDoc(doc(db, 'drivers', user.uid), photoPayload, { merge: true });
+      await setDoc(doc(db, 'users', user.uid), photoPayload, { merge: true }).catch(() => {});
+      Alert.alert('¡Foto Actualizada!', 'Tu foto de perfil de conductor se guardó correctamente.');
+    } catch (err) {
+      console.warn('Error saving driver profile photo:', err);
+      Alert.alert('Error', 'No se pudo guardar tu foto de perfil. Intentá nuevamente.');
+    } finally {
+      setUploadingProfilePhoto(false);
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [16, 9],
-      quality: 0.6,
-    });
-    if (!result.canceled && result.assets[0]?.uri) {
-      setVehicleData((prev) => ({ ...prev, photoUrl: result.assets[0].uri }));
-    }
+  };
+
+  const handlePickDriverProfilePhoto = () => {
+    if (uploadingProfilePhoto) return;
+    Alert.alert('Foto de Perfil', 'Elegí cómo querés actualizar tu foto de conductor:', [
+      {
+        text: 'Tomar Foto con Cámara 📷',
+        onPress: async () => {
+          try {
+            const { status } = await ImagePicker.requestCameraPermissionsAsync();
+            if (status !== 'granted') {
+              Alert.alert('Permiso requerido', 'Necesitamos acceso a la cámara para tomar tu foto.');
+              return;
+            }
+            const result = await ImagePicker.launchCameraAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: [1, 1],
+              quality: 0.45,
+              base64: true,
+            });
+            if (!result.canceled && result.assets?.[0]) {
+              await saveDriverProfilePhotoAsset(result.assets[0]);
+            }
+          } catch {
+            Alert.alert('Error', 'No se pudo abrir la cámara.');
+          }
+        },
+      },
+      {
+        text: 'Seleccionar de Galería 🖼️',
+        onPress: async () => {
+          try {
+            const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (status !== 'granted') {
+              Alert.alert('Permiso requerido', 'Necesitamos acceso a tu galería.');
+              return;
+            }
+            const result = await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: [1, 1],
+              quality: 0.45,
+              base64: true,
+            });
+            if (!result.canceled && result.assets?.[0]) {
+              await saveDriverProfilePhotoAsset(result.assets[0]);
+            }
+          } catch {
+            Alert.alert('Error', 'No se pudo abrir la galería.');
+          }
+        },
+      },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
+  };
+
+  const handlePickVehiclePhoto = () => {
+    Alert.alert('Foto del Vehículo', '¿Cómo querés cargar la foto exterior del auto?', [
+      {
+        text: 'Tomar Foto con Cámara 📷',
+        onPress: async () => {
+          try {
+            const { status } = await ImagePicker.requestCameraPermissionsAsync();
+            if (status !== 'granted') {
+              Alert.alert('Permiso requerido', 'Necesitamos acceso a la cámara.');
+              return;
+            }
+            const result = await ImagePicker.launchCameraAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: [16, 9],
+              quality: 0.45,
+              base64: true,
+            });
+            if (!result.canceled && result.assets?.[0]?.uri) {
+              setVehiclePhotoBase64(result.assets[0].base64 || null);
+              setVehicleData((prev) => ({ ...prev, photoUrl: result.assets[0].uri }));
+            }
+          } catch {
+            Alert.alert('Error', 'No se pudo abrir la cámara.');
+          }
+        },
+      },
+      {
+        text: 'Seleccionar de Galería 🖼️',
+        onPress: async () => {
+          try {
+            const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (status !== 'granted') {
+              Alert.alert('Permiso requerido', 'Necesitamos acceso a tu galería para subir la foto del vehículo.');
+              return;
+            }
+            const result = await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: [16, 9],
+              quality: 0.45,
+              base64: true,
+            });
+            if (!result.canceled && result.assets?.[0]?.uri) {
+              setVehiclePhotoBase64(result.assets[0].base64 || null);
+              setVehicleData((prev) => ({ ...prev, photoUrl: result.assets[0].uri }));
+            }
+          } catch {
+            Alert.alert('Error', 'No se pudo abrir la galería.');
+          }
+        },
+      },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
   };
 
   const handleSaveVehicle = async () => {
@@ -115,10 +274,11 @@ export default function ProfileScreen() {
     setSavingVehicle(true);
     try {
       let uploadedPhotoUrl = vehicleData.photoUrl || '';
-      if (user?.uid && uploadedPhotoUrl && !/^https?:\/\//i.test(uploadedPhotoUrl)) {
+      if (user?.uid && ((uploadedPhotoUrl && !/^https?:\/\//i.test(uploadedPhotoUrl)) || vehiclePhotoBase64)) {
         uploadedPhotoUrl = await uploadDriverImageToStorage(
           uploadedPhotoUrl,
-          `drivers/${user.uid}/vehicle_${Date.now()}.jpg`
+          `drivers/${user.uid}/vehicle_${Date.now()}.jpg`,
+          vehiclePhotoBase64
         );
       }
       const normalizedVehicle = {
@@ -136,6 +296,7 @@ export default function ProfileScreen() {
         });
       }
       setVehicleData(normalizedVehicle);
+      setVehiclePhotoBase64(null);
       setVehicleModalVisible(false);
       Alert.alert('¡Vehículo Actualizado!', 'Los datos y foto de tu vehículo activo fueron guardados en tiempo real.');
     } catch (err) {
@@ -248,13 +409,36 @@ export default function ProfileScreen() {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Tarjeta de conductor */}
         <View style={styles.driverCard}>
-          {driverPhotoUrl ? (
-            <Image source={{ uri: driverPhotoUrl }} style={[styles.avatar, { overflow: 'hidden' }]} />
-          ) : (
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initials}</Text>
+          <TouchableOpacity
+            style={styles.avatarContainer}
+            onPress={handlePickDriverProfilePhoto}
+            disabled={uploadingProfilePhoto}
+            activeOpacity={0.85}
+          >
+            {driverPhotoUrl ? (
+              <Image source={{ uri: driverPhotoUrl }} style={[styles.avatar, { overflow: 'hidden', marginBottom: 0 }]} />
+            ) : (
+              <View style={[styles.avatar, { marginBottom: 0 }]}>
+                <Text style={styles.avatarText}>{initials}</Text>
+              </View>
+            )}
+            <View style={styles.avatarCameraBadge}>
+              {uploadingProfilePhoto ? (
+                <ActivityIndicator size="small" color={Colors.white} />
+              ) : (
+                <Ionicons name="camera" size={14} color={Colors.white} />
+              )}
             </View>
-          )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={handlePickDriverProfilePhoto}
+            disabled={uploadingProfilePhoto}
+            style={{ marginBottom: 8 }}
+          >
+            <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Bold', color: Colors.accent }}>
+              {uploadingProfilePhoto ? 'Guardando foto...' : 'Cambiar foto de perfil'}
+            </Text>
+          </TouchableOpacity>
           <Text style={styles.name}>{user?.displayName || 'Conductor Registrado'}</Text>
           <Text style={styles.email}>{user?.email}</Text>
           <View style={styles.badgeRow}>
@@ -579,6 +763,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
+  avatarContainer: {
+    position: 'relative',
+    marginBottom: 8,
+  },
   avatar: {
     width: 70,
     height: 70,
@@ -587,6 +775,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 12,
+  },
+  avatarCameraBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: Colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: Colors.white,
   },
   avatarText: { color: Colors.white, fontSize: 28, fontFamily: 'Quicksand-Bold' },
   name: { fontSize: 18, fontFamily: 'Quicksand-Bold', color: Colors.textDark },

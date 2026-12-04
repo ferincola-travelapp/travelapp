@@ -20,6 +20,7 @@ export interface SupervisorData {
   supervisorCode: string;
   downloadUrl: string;
   qrImageUrl: string;
+  photoUrl?: string;
   isAdmin: boolean;
 }
 
@@ -100,15 +101,21 @@ export async function getOrInitSupervisorProfile(): Promise<SupervisorData | nul
   const userData = snap.exists() ? snap.data() : null;
   const supData = supSnap.exists() ? supSnap.data() : null;
   const isAdminUser = hasAdminRole(userData);
-  const isSupSuspended = supData?.status === 'Suspendido';
+  const supStatus = String(supData?.status || '');
+  const isSupSuspended = supStatus === 'Suspendido' || supStatus === 'Rechazado';
+  const isSupPending = supStatus === 'Pendiente' || supData?.isApproved === false;
 
   if (isSupSuspended && !isAdminUser) {
     throw new Error('SUPERVISOR_SUSPENDED');
   }
 
+  if (isSupPending && !isAdminUser) {
+    throw new Error('SUPERVISOR_PENDING');
+  }
+
   const isAuthorizedRole =
     isAdminUser ||
-    (supSnap.exists() && !isSupSuspended) ||
+    (supSnap.exists() && !isSupSuspended && !isSupPending) ||
     userData?.role === 'supervisor' ||
     userData?.isSupervisor === true;
 
@@ -162,19 +169,35 @@ export async function getOrInitSupervisorProfile(): Promise<SupervisorData | nul
     }
   }
 
-  const downloadUrl = `https://travelapp.ar/descargas?ref=${supervisorCode}`;
+  const photoCandidates = [
+    supData?.photoURL,
+    supData?.photoUrl,
+    supData?.profilePhotoUrl,
+    userData?.photoURL,
+    userData?.photoUrl,
+    userData?.profilePhotoUrl,
+    userData?.avatar,
+    currentUser.photoURL,
+  ];
+  const resolvedPhotoUrl =
+    photoCandidates.find(
+      (c): c is string => typeof c === 'string' && /^(https?:\/\/|data:image\/)/i.test(c.trim())
+    )?.trim() || '';
+
+  const downloadUrl = `https://travelapp.ar/descargas/conductores?ref=${supervisorCode}`;
   const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&margin=12&data=${encodeURIComponent(
     downloadUrl
   )}`;
 
   return {
     uid,
-    name: userData?.name || supData?.name || displayName,
+    name: userData?.name || supData?.name || supData?.fullName || displayName,
     email,
     phone,
     supervisorCode,
     downloadUrl,
     qrImageUrl,
+    photoUrl: resolvedPhotoUrl,
     isAdmin: isAdminUser,
   };
 }

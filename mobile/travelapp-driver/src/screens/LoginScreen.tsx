@@ -144,10 +144,13 @@ export default function LoginScreen() {
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.6,
+        quality: 0.45,
+        base64: true,
       });
-      if (!res.canceled && res.assets && res.assets.length > 0 && res.assets[0].uri) {
-        onSelected(res.assets[0].uri);
+      if (!res.canceled && res.assets && res.assets.length > 0) {
+        const asset = res.assets[0];
+        const value = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
+        if (value) onSelected(value);
       }
     } catch (e) {
       console.warn('Error picking image:', e);
@@ -162,11 +165,15 @@ export default function LoginScreen() {
         return Alert.alert('Permiso de Cámara', 'Necesitamos acceso a la cámara para tomar la fotografía.');
       }
       const res = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.6,
+        quality: 0.45,
+        base64: true,
       });
-      if (!res.canceled && res.assets && res.assets.length > 0 && res.assets[0].uri) {
-        onSelected(res.assets[0].uri);
+      if (!res.canceled && res.assets && res.assets.length > 0) {
+        const asset = res.assets[0];
+        const value = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
+        if (value) onSelected(value);
       }
     } catch (e) {
       console.warn('Error taking photo:', e);
@@ -378,7 +385,13 @@ export default function LoginScreen() {
         name: fullName,
         email: cleanEmail,
         phone: regPhone.trim(),
-        photoUrl: uploadedProfilePhoto,
+        ...(uploadedProfilePhoto
+          ? {
+              photoUrl: uploadedProfilePhoto,
+              photoURL: uploadedProfilePhoto,
+              profilePhotoUrl: uploadedProfilePhoto,
+            }
+          : {}),
         vehiclePhotoUrl: uploadedVehiclePhoto,
         registrationType,
         taxIdNumber,

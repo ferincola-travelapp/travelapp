@@ -14,7 +14,7 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useNavigation } from '@react-navigation/native';
 import { signOut } from 'firebase/auth';
-import { db, auth, uploadDriverImageToStorage } from '../lib/firebase';
+import { db, auth, uploadDriverImageToStorage, resolveProfilePhotoUrl } from '../lib/firebase';
 import { Colors, API_BASE_URL } from '../lib/constants';
 import { TravelCabLogo } from '../components/BrandLogos';
 import { InteractiveMapView } from '../components/InteractiveMapView';
@@ -360,27 +360,66 @@ export default function DashboardScreen() {
   const [newColor, setNewColor] = useState('');
   const [newCategory, setNewCategory] = useState('Standard');
   const [newVehiclePhoto, setNewVehiclePhoto] = useState<string | null>(null);
+  const [newVehiclePhotoBase64, setNewVehiclePhotoBase64] = useState<string | null>(null);
+  const [driverPhotoUrl, setDriverPhotoUrl] = useState<string>(() =>
+    resolveProfilePhotoUrl(auth.currentUser?.photoURL)
+  );
   const [savingVehicle, setSavingVehicle] = useState(false);
 
-  const handlePickVehiclePhoto = async () => {
-    try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert('Permiso requerido', 'Necesitamos acceso a tus fotos para subir la imagen real del vehículo.');
-        return;
-      }
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [16, 10],
-        quality: 0.7,
-      });
-      if (!res.canceled && res.assets?.[0]?.uri) {
-        setNewVehiclePhoto(res.assets[0].uri);
-      }
-    } catch {
-      Alert.alert('Error', 'No se pudo seleccionar la imagen del vehículo.');
-    }
+  const handlePickVehiclePhoto = () => {
+    Alert.alert('Foto del Vehículo', '¿Cómo querés cargar la imagen real del auto?', [
+      {
+        text: 'Tomar Foto con Cámara 📷',
+        onPress: async () => {
+          try {
+            const perm = await ImagePicker.requestCameraPermissionsAsync();
+            if (!perm.granted) {
+              Alert.alert('Permiso requerido', 'Necesitamos acceso a la cámara para tomar la foto del vehículo.');
+              return;
+            }
+            const res = await ImagePicker.launchCameraAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: [16, 10],
+              quality: 0.45,
+              base64: true,
+            });
+            if (!res.canceled && res.assets?.[0]?.uri) {
+              setNewVehiclePhotoBase64(res.assets[0].base64 || null);
+              setNewVehiclePhoto(res.assets[0].uri);
+            }
+          } catch {
+            Alert.alert('Error', 'No se pudo abrir la cámara.');
+          }
+        },
+      },
+      {
+        text: 'Seleccionar de Galería 🖼️',
+        onPress: async () => {
+          try {
+            const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (!perm.granted) {
+              Alert.alert('Permiso requerido', 'Necesitamos acceso a tus fotos para subir la imagen real del vehículo.');
+              return;
+            }
+            const res = await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: [16, 10],
+              quality: 0.45,
+              base64: true,
+            });
+            if (!res.canceled && res.assets?.[0]?.uri) {
+              setNewVehiclePhotoBase64(res.assets[0].base64 || null);
+              setNewVehiclePhoto(res.assets[0].uri);
+            }
+          } catch {
+            Alert.alert('Error', 'No se pudo seleccionar la imagen del vehículo.');
+          }
+        },
+      },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
   };
 
   // Ubicación del conductor
@@ -542,6 +581,35 @@ export default function DashboardScreen() {
       if (snap.exists()) {
         const dData = snap.data();
         setDriverProfile(dData);
+        const resolvedDriverPhoto = resolveProfilePhotoUrl(
+          dData.photoUrl,
+          dData.photoURL,
+          dData.profilePhotoUrl,
+          dData.profilePhoto,
+          dData.avatar,
+          dData.avatarUrl,
+          dData.documents?.profilePhoto,
+          user?.photoURL
+        );
+        if (resolvedDriverPhoto) {
+          setDriverPhotoUrl(resolvedDriverPhoto);
+        } else {
+          getDoc(doc(db, 'users', user.uid))
+            .then((uSnap) => {
+              if (!uSnap.exists()) return;
+              const uData = uSnap.data();
+              const fallback = resolveProfilePhotoUrl(
+                uData.photoURL,
+                uData.photoUrl,
+                uData.profilePhotoUrl,
+                uData.profilePhoto,
+                uData.avatar,
+                uData.avatarUrl
+              );
+              if (fallback) setDriverPhotoUrl(fallback);
+            })
+            .catch(() => {});
+        }
         if (dData.isSuspended) {
           setIsOnline(false);
           setDoc(
@@ -995,10 +1063,11 @@ export default function DashboardScreen() {
     try {
       const isFirst = vehicles.length === 0;
       let uploadedPhotoUrl = '';
-      if (newVehiclePhoto) {
+      if (newVehiclePhoto || newVehiclePhotoBase64) {
         uploadedPhotoUrl = await uploadDriverImageToStorage(
-          newVehiclePhoto,
-          `drivers/${user.uid}/vehicle_${Date.now()}.jpg`
+          newVehiclePhoto || '',
+          `drivers/${user.uid}/vehicle_${Date.now()}.jpg`,
+          newVehiclePhotoBase64
         );
       }
 
@@ -1036,6 +1105,7 @@ export default function DashboardScreen() {
       setNewColor('');
       setNewCategory('Standard');
       setNewVehiclePhoto(null);
+      setNewVehiclePhotoBase64(null);
       setShowAddVehicleForm(false);
       Alert.alert('Éxito', 'Vehículo registrado correctamente.');
     } catch {
@@ -1646,9 +1716,16 @@ export default function DashboardScreen() {
               <TravelCabLogo size={42} textColor={Colors.white} isAccentColor={false} />
               <View style={styles.drawerUserSection}>
                 <View style={styles.drawerAvatar}>
-                  <Text style={styles.drawerAvatarText}>
-                    {(user.displayName || 'C')[0].toUpperCase()}
-                  </Text>
+                  {driverPhotoUrl ? (
+                    <Image
+                      source={{ uri: driverPhotoUrl }}
+                      style={{ width: 44, height: 44, borderRadius: 22 }}
+                    />
+                  ) : (
+                    <Text style={styles.drawerAvatarText}>
+                      {(user.displayName || 'C')[0].toUpperCase()}
+                    </Text>
+                  )}
                 </View>
                 <View>
                   <Text style={styles.drawerUserName} numberOfLines={1}>{user.displayName || 'Conductor'}</Text>

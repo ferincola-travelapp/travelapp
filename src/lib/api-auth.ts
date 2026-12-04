@@ -63,7 +63,12 @@ async function resolveUserRoles(
   if (!isSupervisor && !isAdmin) {
     try {
       const supSnap = await adminAwareGetDoc('supervisors', uid, idToken).catch(() => null);
-      if (supSnap?.exists && supSnap.data()?.status !== 'Suspendido') {
+      const supStatus = String(supSnap?.data()?.status || '');
+      if (
+        supSnap?.exists &&
+        !['Suspendido', 'Pendiente', 'Rechazado'].includes(supStatus) &&
+        supSnap.data()?.isApproved !== false
+      ) {
         isSupervisor = true;
         role = 'supervisor';
       }

@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking, Image, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
-import { auth, db } from '../lib/firebase';
+import * as ImagePicker from 'expo-image-picker';
+import { auth, db, uploadClientImageToStorage, resolveProfilePhotoUrl } from '../lib/firebase';
 import { Colors } from '../lib/constants';
-import { doc, onSnapshot, collection, query, where, deleteDoc } from 'firebase/firestore';
-import { deleteUser } from 'firebase/auth';
+import { doc, onSnapshot, collection, query, where, deleteDoc, setDoc } from 'firebase/firestore';
+import { deleteUser, updateProfile } from 'firebase/auth';
 
 const MENU_ITEMS = [
   { icon: 'person-circle-outline', label: 'Ficha de Cliente (Datos & Familia)', route: 'CompleteProfile', highlight: true },
@@ -26,6 +27,8 @@ export default function ProfileScreen() {
   const [familyCount, setFamilyCount] = useState<number>(0);
   const [supportModalVisible, setSupportModalVisible] = useState(false);
   const [safetyModalVisible, setSafetyModalVisible] = useState(false);
+  const [photoUrl, setPhotoUrl] = useState<string>(() => resolveProfilePhotoUrl(user?.photoURL));
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   useEffect(() => {
     if (user?.uid) {
@@ -42,6 +45,18 @@ export default function ProfileScreen() {
           if (Array.isArray(data.familyMembers)) {
             setFamilyCount(data.familyMembers.length);
           }
+          const resolvedPhoto = resolveProfilePhotoUrl(
+            data.photoURL,
+            data.photoUrl,
+            data.profilePhotoUrl,
+            data.profilePhoto,
+            data.avatar,
+            data.avatarUrl,
+            user?.photoURL
+          );
+          if (resolvedPhoto) {
+            setPhotoUrl(resolvedPhoto);
+          }
         }
       });
 
@@ -56,6 +71,91 @@ export default function ProfileScreen() {
       };
     }
   }, [user?.uid]);
+
+  const saveSelectedProfileAsset = async (asset: ImagePicker.ImagePickerAsset) => {
+    if (!user?.uid || (!asset?.uri && !asset?.base64)) return;
+    setUploadingPhoto(true);
+    try {
+      const uploadedUrl = await uploadClientImageToStorage(
+        asset.uri,
+        `users/${user.uid}/avatar_${Date.now()}.jpg`,
+        asset.base64
+      );
+      if (!uploadedUrl) throw new Error('No se obtuvo URL de imagen');
+      setPhotoUrl(uploadedUrl);
+      if (auth.currentUser && /^https?:\/\//i.test(uploadedUrl)) {
+        await updateProfile(auth.currentUser, { photoURL: uploadedUrl }).catch(() => {});
+      }
+      await setDoc(
+        doc(db, 'users', user.uid),
+        {
+          photoURL: uploadedUrl,
+          photoUrl: uploadedUrl,
+          profilePhotoUrl: uploadedUrl,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      Alert.alert('¡Foto Actualizada!', 'Tu foto de perfil se guardó correctamente.');
+    } catch {
+      Alert.alert('Error', 'No se pudo guardar la foto de perfil. Intentá nuevamente.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handlePickProfilePhoto = () => {
+    if (uploadingPhoto) return;
+    Alert.alert('Foto de Perfil', 'Seleccioná una opción para actualizar tu foto:', [
+      {
+        text: 'Tomar Foto con Cámara 📷',
+        onPress: async () => {
+          try {
+            const { status } = await ImagePicker.requestCameraPermissionsAsync();
+            if (status !== 'granted') {
+              return Alert.alert('Permiso Requerido', 'Necesitamos acceso a la cámara.');
+            }
+            const result = await ImagePicker.launchCameraAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: [1, 1],
+              quality: 0.45,
+              base64: true,
+            });
+            if (!result.canceled && result.assets?.[0]) {
+              await saveSelectedProfileAsset(result.assets[0]);
+            }
+          } catch {
+            Alert.alert('Error', 'No se pudo abrir la cámara.');
+          }
+        },
+      },
+      {
+        text: 'Seleccionar de Galería 🖼️',
+        onPress: async () => {
+          try {
+            const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (status !== 'granted') {
+              return Alert.alert('Permiso Requerido', 'Necesitamos acceso a tu galería.');
+            }
+            const result = await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: [1, 1],
+              quality: 0.45,
+              base64: true,
+            });
+            if (!result.canceled && result.assets?.[0]) {
+              await saveSelectedProfileAsset(result.assets[0]);
+            }
+          } catch {
+            Alert.alert('Error', 'No se pudo abrir la galería.');
+          }
+        },
+      },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
+  };
 
   const handleLogout = () => {
     Alert.alert('Cerrar sesión', '¿Estás seguro que querés salir?', [
@@ -129,9 +229,27 @@ export default function ProfileScreen() {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Avatar + Info */}
         <View style={styles.profileSection}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initials}</Text>
-          </View>
+          <TouchableOpacity
+            style={styles.avatarWrap}
+            onPress={handlePickProfilePhoto}
+            disabled={uploadingPhoto}
+            activeOpacity={0.85}
+          >
+            {photoUrl ? (
+              <Image source={{ uri: photoUrl }} style={styles.avatarImg} />
+            ) : (
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>{initials}</Text>
+              </View>
+            )}
+            <View style={styles.avatarCameraBadge}>
+              {uploadingPhoto ? (
+                <ActivityIndicator size="small" color={Colors.white} />
+              ) : (
+                <Ionicons name="camera" size={14} color={Colors.white} />
+              )}
+            </View>
+          </TouchableOpacity>
           <Text style={styles.name}>{user?.displayName || 'Usuario'}</Text>
           <Text style={styles.email}>{user?.email}</Text>
 
@@ -428,9 +546,30 @@ const styles = StyleSheet.create({
     alignItems: 'center', backgroundColor: Colors.white, paddingVertical: 28,
     paddingHorizontal: 20, marginBottom: 12,
   },
+  avatarWrap: {
+    position: 'relative',
+    marginBottom: 12,
+  },
   avatar: {
     width: 80, height: 80, borderRadius: 40,
-    backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center', marginBottom: 12,
+    backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center',
+  },
+  avatarImg: {
+    width: 80, height: 80, borderRadius: 40,
+    borderWidth: 2, borderColor: Colors.primary,
+  },
+  avatarCameraBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: Colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: Colors.white,
   },
   avatarText: { fontSize: 28, fontWeight: '800', color: Colors.white },
   name: { fontSize: 22, fontWeight: '800', color: Colors.textPrimary },
