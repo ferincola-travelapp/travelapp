@@ -26,7 +26,10 @@ export default function App() {
       try {
         const update = await Updates.checkForUpdateAsync();
         if (update.isAvailable) {
-          await Updates.fetchUpdateAsync();
+          const fetched = await Updates.fetchUpdateAsync();
+          if (fetched.isNew) {
+            await Updates.reloadAsync();
+          }
         }
       } catch (err) {
         console.log('OTA update check error:', err);

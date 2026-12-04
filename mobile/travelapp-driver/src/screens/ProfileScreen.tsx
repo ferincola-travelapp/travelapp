@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking, TextInput, Image, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking, TextInput, Image, ActivityIndicator, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { auth, db, uploadDriverImageToStorage, resolveProfilePhotoUrl } from '../lib/firebase';
-import { doc, getDoc, updateDoc, setDoc, onSnapshot, collection, query, where, limit } from 'firebase/firestore';
-import { signOut, deleteUser, updateProfile } from 'firebase/auth';
+import { auth, db, uploadDriverImageToStorage, resolveProfilePhotoUrl, syncProfilePhotoAcrossCollections } from '../lib/firebase';
+import { doc, updateDoc, setDoc, onSnapshot, collection, query, where, limit } from 'firebase/firestore';
+import { signOut, deleteUser } from 'firebase/auth';
 import { Colors } from '../lib/constants';
 import { clearDriverPushToken } from '../lib/notificationsService';
 
@@ -26,6 +26,9 @@ export default function ProfileScreen() {
   const [driverPhotoUrl, setDriverPhotoUrl] = useState<string>(() =>
     resolveProfilePhotoUrl(user?.photoURL)
   );
+  const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
+  const driverDocPhotoRef = React.useRef<string>('');
+  const userDocPhotoRef = React.useRef<string>('');
   const [uploadingProfilePhoto, setUploadingProfilePhoto] = useState(false);
   const [vehiclePhotoBase64, setVehiclePhotoBase64] = useState<string | null>(null);
   const [driverStatus, setDriverStatus] = useState<string>('Pendiente');
@@ -47,6 +50,43 @@ export default function ProfileScreen() {
 
   useEffect(() => {
     if (!user?.uid) return;
+    const syncResolvedPhoto = () => {
+      const merged = resolveProfilePhotoUrl(
+        driverDocPhotoRef.current,
+        userDocPhotoRef.current,
+        user?.photoURL
+      );
+      if (merged) {
+        setDriverPhotoUrl(merged);
+      }
+    };
+
+    const unsubUser = onSnapshot(
+      doc(db, 'users', user.uid),
+      (uSnap) => {
+        if (!uSnap.exists()) return;
+        const uData = uSnap.data();
+        const role = String(uData?.role || uData?.rol || '').toLowerCase();
+        setIsAdminUser(
+          Boolean(
+            uData?.isAdmin === true ||
+              uData?.is_owner === true ||
+              ['admin', 'super_admin', 'superadmin', 'admin_global'].includes(role)
+          )
+        );
+        userDocPhotoRef.current = resolveProfilePhotoUrl(
+          uData.photoURL,
+          uData.photoUrl,
+          uData.profilePhotoUrl,
+          uData.profilePhoto,
+          uData.avatar,
+          uData.avatarUrl
+        );
+        syncResolvedPhoto();
+      },
+      () => {}
+    );
+
     const unsubDriver = onSnapshot(doc(db, 'drivers', user.uid), (snap) => {
       if (snap.exists()) {
         const data = snap.data();
@@ -55,35 +95,16 @@ export default function ProfileScreen() {
         const resolvedSupCode = String(data.supervisorCode || data.referredBySupervisorCode || '').trim();
         setRegistrationType(data.registrationType === 'supervisor' || Boolean(resolvedSupCode) ? 'supervisor' : 'direct');
         setSupervisorCode(resolvedSupCode);
-        const resolvedDriverPhoto = resolveProfilePhotoUrl(
+        driverDocPhotoRef.current = resolveProfilePhotoUrl(
           data.photoUrl,
           data.photoURL,
           data.profilePhotoUrl,
           data.profilePhoto,
           data.avatar,
           data.avatarUrl,
-          data.documents?.profilePhoto,
-          user?.photoURL
+          data.documents?.profilePhoto
         );
-        if (resolvedDriverPhoto) {
-          setDriverPhotoUrl(resolvedDriverPhoto);
-        } else {
-          getDoc(doc(db, 'users', user.uid))
-            .then((uSnap) => {
-              if (!uSnap.exists()) return;
-              const uData = uSnap.data();
-              const fallbackPhoto = resolveProfilePhotoUrl(
-                uData.photoURL,
-                uData.photoUrl,
-                uData.profilePhotoUrl,
-                uData.profilePhoto,
-                uData.avatar,
-                uData.avatarUrl
-              );
-              if (fallbackPhoto) setDriverPhotoUrl(fallbackPhoto);
-            })
-            .catch(() => {});
-        }
+        syncResolvedPhoto();
         if (data.status) setDriverStatus(data.status);
         setDriverSuspended(Boolean(data.isSuspended));
         setDriverApproved(
@@ -117,6 +138,7 @@ export default function ProfileScreen() {
     });
 
     return () => {
+      unsubUser();
       unsubDriver();
       unsubTrips();
     };
@@ -133,27 +155,29 @@ export default function ProfileScreen() {
       );
       if (!uploadedUrl) throw new Error('No se obtuvo URL de imagen');
       setDriverPhotoUrl(uploadedUrl);
-
-      if (auth.currentUser && /^https?:\/\//i.test(uploadedUrl)) {
-        await updateProfile(auth.currentUser, { photoURL: uploadedUrl }).catch(() => {});
-      }
-
-      const photoPayload = {
-        photoUrl: uploadedUrl,
-        photoURL: uploadedUrl,
-        profilePhotoUrl: uploadedUrl,
-        updatedAt: Date.now(),
-      };
-      await setDoc(doc(db, 'drivers', user.uid), photoPayload, { merge: true });
-      await setDoc(doc(db, 'users', user.uid), photoPayload, { merge: true }).catch(() => {});
+      await syncProfilePhotoAcrossCollections(user.uid, uploadedUrl, 'drivers');
       Alert.alert('¡Foto Actualizada!', 'Tu foto de perfil de conductor se guardó correctamente.');
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Error saving driver profile photo:', err);
-      Alert.alert('Error', 'No se pudo guardar tu foto de perfil. Intentá nuevamente.');
+      Alert.alert(
+        'Error al guardar foto',
+        err?.message || 'No se pudo guardar tu foto de perfil. Intentá nuevamente.'
+      );
     } finally {
       setUploadingProfilePhoto(false);
     }
   };
+
+  useEffect(() => {
+    if (!user?.uid || Platform.OS !== 'android') return;
+    ImagePicker.getPendingResultAsync()
+      .then((res) => {
+        if (res && !('code' in res) && !res.canceled && res.assets?.[0]) {
+          saveDriverProfilePhotoAsset(res.assets[0]);
+        }
+      })
+      .catch(() => {});
+  }, [user?.uid]);
 
   const handlePickDriverProfilePhoto = () => {
     if (uploadingProfilePhoto) return;
@@ -171,7 +195,7 @@ export default function ProfileScreen() {
               mediaTypes: ['images'],
               allowsEditing: true,
               aspect: [1, 1],
-              quality: 0.45,
+              quality: 0.35,
               base64: true,
             });
             if (!result.canceled && result.assets?.[0]) {
@@ -195,7 +219,7 @@ export default function ProfileScreen() {
               mediaTypes: ['images'],
               allowsEditing: true,
               aspect: [1, 1],
-              quality: 0.45,
+              quality: 0.35,
               base64: true,
             });
             if (!result.canceled && result.assets?.[0]) {
@@ -225,7 +249,7 @@ export default function ProfileScreen() {
               mediaTypes: ['images'],
               allowsEditing: true,
               aspect: [16, 9],
-              quality: 0.45,
+              quality: 0.35,
               base64: true,
             });
             if (!result.canceled && result.assets?.[0]?.uri) {
@@ -250,7 +274,7 @@ export default function ProfileScreen() {
               mediaTypes: ['images'],
               allowsEditing: true,
               aspect: [16, 9],
-              quality: 0.45,
+              quality: 0.35,
               base64: true,
             });
             if (!result.canceled && result.assets?.[0]?.uri) {
@@ -444,14 +468,14 @@ export default function ProfileScreen() {
           <View style={styles.badgeRow}>
             <View style={styles.badge}>
               <Ionicons
-                name={driverSuspended ? 'ban' : driverApproved ? 'shield-checkmark' : 'time-outline'}
+                name={driverSuspended ? 'ban' : driverApproved || isAdminUser ? 'shield-checkmark' : 'time-outline'}
                 size={14}
-                color={driverSuspended ? Colors.danger : driverApproved ? Colors.success : '#D97706'}
+                color={driverSuspended ? Colors.danger : driverApproved || isAdminUser ? Colors.success : '#D97706'}
               />
               <Text style={styles.badgeText}>
                 {driverSuspended
                   ? 'Cuenta Suspendida 🔴'
-                  : driverApproved
+                  : driverApproved || isAdminUser
                     ? 'Socio Habilitado 🟢'
                     : `En Verificación (${driverStatus}) 🟡`}
               </Text>

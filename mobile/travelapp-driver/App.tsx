@@ -24,7 +24,10 @@ export default function App() {
         if (!__DEV__) {
           const update = await Updates.checkForUpdateAsync();
           if (update.isAvailable) {
-            await Updates.fetchUpdateAsync();
+            const fetched = await Updates.fetchUpdateAsync();
+            if (fetched.isNew) {
+              await Updates.reloadAsync();
+            }
           }
         }
       } catch (e) {

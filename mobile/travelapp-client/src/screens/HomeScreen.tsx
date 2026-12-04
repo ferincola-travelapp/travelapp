@@ -11,7 +11,7 @@ import { doc, getDoc, setDoc, onSnapshot, collection, query, where, getDocs, add
 import { updateProfile, deleteUser } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
-import { auth, db, uploadClientImageToStorage, resolveProfilePhotoUrl } from '../lib/firebase';
+import { auth, db, uploadClientImageToStorage, resolveProfilePhotoUrl, syncProfilePhotoAcrossCollections } from '../lib/firebase';
 import { Colors, Fonts, GOOGLE_MAPS_KEY, API_BASE_URL } from '../lib/constants';
 import { TravelCabLogo, TravelAppLogo, TravelExperienceLogo } from '../components/BrandLogos';
 import { InteractiveMapView } from '../components/InteractiveMapView';
@@ -1025,7 +1025,7 @@ export default function HomeScreen() {
                 mediaTypes: ['images'],
                 allowsEditing: true,
                 aspect: [1, 1],
-                quality: 0.45,
+                quality: 0.35,
                 base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {
@@ -1050,7 +1050,7 @@ export default function HomeScreen() {
                 mediaTypes: ['images'],
                 allowsEditing: true,
                 aspect: [1, 1],
-                quality: 0.45,
+                quality: 0.35,
                 base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {
@@ -1081,29 +1081,31 @@ export default function HomeScreen() {
       }
       setUserPhotoURL(uploadedUrl);
 
-      if (auth.currentUser && /^https?:\/\//i.test(uploadedUrl)) {
-        await updateProfile(auth.currentUser, { photoURL: uploadedUrl }).catch(() => {});
-      }
-
-      await setDoc(
-        doc(db, 'users', user.uid),
-        {
-          photoURL: uploadedUrl,
-          photoUrl: uploadedUrl,
-          profilePhotoUrl: uploadedUrl,
-          hasSeenWelcomePopup: true,
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
+      await syncProfilePhotoAcrossCollections(user.uid, uploadedUrl, 'users', {
+        hasSeenWelcomePopup: true,
+      });
       Alert.alert('¡Foto Actualizada!', 'Tu foto de perfil se guardó correctamente.');
-    } catch (e) {
+    } catch (e: any) {
       console.error('Error actualizando foto:', e);
-      Alert.alert('Error', 'No se pudo guardar la foto de perfil. Intentá nuevamente.');
+      Alert.alert(
+        'Error al guardar foto',
+        e?.message || 'No se pudo guardar la foto de perfil. Intentá nuevamente.'
+      );
     } finally {
       setUploadingPhoto(false);
     }
   };
+
+  useEffect(() => {
+    if (!user?.uid || Platform.OS !== 'android') return;
+    ImagePicker.getPendingResultAsync()
+      .then((res) => {
+        if (res && !('code' in res) && !res.canceled && res.assets?.[0]) {
+          uploadProfilePhoto(res.assets[0]);
+        }
+      })
+      .catch(() => {});
+  }, [user?.uid]);
 
   const handleSavePhone = async () => {
     if (!user?.uid) return;

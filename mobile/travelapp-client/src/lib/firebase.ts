@@ -1,10 +1,10 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 // @ts-ignore
 import { initializeAuth, getReactNativePersistence as _getReactNativePersistence } from 'firebase/auth/react-native';
-import { getAuth } from 'firebase/auth';
+import { getAuth, updateProfile } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getFirestore } from 'firebase/firestore';
-import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { getFirestore, doc, getDoc, setDoc } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || 'AIzaSyBouuxeZhMl3LNyRQOe6BxUnnYc0hVbjIo',
@@ -64,40 +64,18 @@ export const auth = authInstance;
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
-const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
-function base64ToUint8Array(base64: string): Uint8Array {
-  const cleaned = String(base64 || '')
-    .replace(/^data:[^;]+;base64,/, '')
-    .replace(/[^A-Za-z0-9+/=]/g, '');
-  const len = cleaned.length;
-  let padding = 0;
-  if (len >= 2 && cleaned[len - 1] === '=' && cleaned[len - 2] === '=') padding = 2;
-  else if (len >= 1 && cleaned[len - 1] === '=') padding = 1;
-
-  const byteLen = Math.floor((len * 3) / 4) - padding;
-  const bytes = new Uint8Array(Math.max(0, byteLen));
-
-  let byteIdx = 0;
-  for (let i = 0; i < len; i += 4) {
-    const c1 = BASE64_CHARS.indexOf(cleaned[i]);
-    const c2 = BASE64_CHARS.indexOf(cleaned[i + 1]);
-    const c3 = cleaned[i + 2] === '=' ? 0 : BASE64_CHARS.indexOf(cleaned[i + 2]);
-    const c4 = cleaned[i + 3] === '=' ? 0 : BASE64_CHARS.indexOf(cleaned[i + 3]);
-    if (c1 < 0 || c2 < 0 || c3 < 0 || c4 < 0) continue;
-
-    const triple = (c1 << 18) | (c2 << 12) | (c3 << 6) | c4;
-    if (byteIdx < byteLen) bytes[byteIdx++] = (triple >> 16) & 0xff;
-    if (byteIdx < byteLen && cleaned[i + 2] !== '=') bytes[byteIdx++] = (triple >> 8) & 0xff;
-    if (byteIdx < byteLen && cleaned[i + 3] !== '=') bytes[byteIdx++] = triple & 0xff;
-  }
-  return bytes;
-}
+const UPLOAD_API_URL = 'https://www.travelapp.ar/api/mobile/upload-image';
 
 function uriToBlob(uri: string): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.onload = () => resolve(xhr.response as Blob);
+    xhr.onload = () => {
+      if (xhr.response) {
+        resolve(xhr.response as Blob);
+      } else {
+        reject(new TypeError('No se pudo leer la imagen seleccionada.'));
+      }
+    };
     xhr.onerror = () => {
       fetch(uri)
         .then((res) => res.blob())
@@ -108,6 +86,71 @@ function uriToBlob(uri: string): Promise<Blob> {
     xhr.open('GET', uri, true);
     xhr.send(null);
   });
+}
+
+async function uploadViaBackendApi(
+  cleanBase64: string,
+  storagePath: string,
+  idToken: string
+): Promise<string> {
+  const res = await fetch(UPLOAD_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      base64: cleanBase64,
+      storagePath,
+      contentType: 'image/jpeg',
+    }),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.url || !/^https?:\/\//i.test(String(data.url))) {
+    throw new Error(data?.error || `Error servidor subida (${res.status})`);
+  }
+  return String(data.url);
+}
+
+async function uploadLocalUriViaStorageRest(
+  uri: string,
+  storagePath: string,
+  idToken: string
+): Promise<string> {
+  let blob: Blob | null = null;
+  try {
+    blob = await uriToBlob(uri);
+    const endpoint = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(
+      firebaseConfig.storageBucket
+    )}/o?uploadType=media&name=${encodeURIComponent(storagePath)}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Firebase ${idToken}`,
+        'Content-Type': 'image/jpeg',
+      },
+      body: blob as any,
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error?.message || `Storage REST error (${res.status})`);
+    }
+    const token = String(data?.downloadTokens || '')
+      .split(',')[0]
+      ?.trim();
+    const resBucket = String(data?.bucket || firebaseConfig.storageBucket);
+    const resName = String(data?.name || storagePath);
+    if (!token) {
+      throw new Error('Firebase Storage no devolvió token de descarga.');
+    }
+    return `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(
+      resBucket
+    )}/o/${encodeURIComponent(resName)}?alt=media&token=${encodeURIComponent(token)}`;
+  } finally {
+    try {
+      (blob as any)?.close?.();
+    } catch {}
+  }
 }
 
 export function isValidRemoteOrDataPhoto(val: unknown): val is string {
@@ -126,6 +169,68 @@ export function resolveProfilePhotoUrl(...candidates: unknown[]): string {
   return '';
 }
 
+export function buildProfilePhotoFields(
+  uploadedUrl: string,
+  extra?: Record<string, any>
+): Record<string, any> {
+  if (/^https?:\/\//i.test(uploadedUrl)) {
+    return {
+      photoURL: uploadedUrl,
+      photoUrl: uploadedUrl,
+      profilePhotoUrl: uploadedUrl,
+      ...(extra || {}),
+    };
+  }
+  return {
+    photoURL: uploadedUrl,
+    ...(extra || {}),
+  };
+}
+
+export async function syncProfilePhotoAcrossCollections(
+  uid: string,
+  uploadedUrl: string,
+  primary: 'users' | 'drivers',
+  extraPrimary?: Record<string, any>
+): Promise<void> {
+  if (auth.currentUser && /^https?:\/\//i.test(uploadedUrl)) {
+    await updateProfile(auth.currentUser, { photoURL: uploadedUrl }).catch(() => {});
+  }
+
+  const now = Date.now();
+  await setDoc(
+    doc(db, primary, uid),
+    buildProfilePhotoFields(uploadedUrl, { updatedAt: now, ...(extraPrimary || {}) }),
+    { merge: true }
+  );
+
+  const secondaries = (['users', 'drivers', 'supervisors'] as const).filter(
+    (c) => c !== primary
+  );
+  await Promise.all(
+    secondaries.map(async (col) => {
+      try {
+        if (col === 'users' && primary === 'drivers') {
+          await setDoc(
+            doc(db, col, uid),
+            buildProfilePhotoFields(uploadedUrl, { updatedAt: now }),
+            { merge: true }
+          );
+          return;
+        }
+        const snap = await getDoc(doc(db, col, uid)).catch(() => null);
+        if (snap?.exists()) {
+          await setDoc(
+            doc(db, col, uid),
+            buildProfilePhotoFields(uploadedUrl, { updatedAt: now }),
+            { merge: true }
+          );
+        }
+      } catch {}
+    })
+  );
+}
+
 export async function uploadClientImageToStorage(
   uriOrDataUrl: string,
   storagePath: string,
@@ -134,27 +239,48 @@ export async function uploadClientImageToStorage(
   if (!uriOrDataUrl && !base64) return '';
   if (uriOrDataUrl && /^https?:\/\//i.test(uriOrDataUrl)) return uriOrDataUrl;
 
-  const cleanBase64 =
+  const cleanBase64 = (
     (base64 && base64.trim()) ||
-    (uriOrDataUrl.startsWith('data:') ? uriOrDataUrl.split(',')[1] || '' : '');
+    (uriOrDataUrl && uriOrDataUrl.startsWith('data:') ? uriOrDataUrl.split(',')[1] || '' : '')
+  ).replace(/\s+/g, '');
 
-  try {
-    const storageRef = ref(storage, storagePath);
-    if (cleanBase64) {
-      const bytes = base64ToUint8Array(cleanBase64);
-      await uploadBytes(storageRef, bytes, { contentType: 'image/jpeg' });
-    } else {
-      const blob = await uriToBlob(uriOrDataUrl);
-      await uploadBytes(storageRef, blob, { contentType: 'image/jpeg' });
+  const currentUser = auth.currentUser;
+  let idToken: string | null = null;
+  if (currentUser) {
+    idToken = await currentUser.getIdToken(false).catch(() => null);
+    if (!idToken) {
+      idToken = await currentUser.getIdToken(true).catch(() => null);
     }
-    return await getDownloadURL(storageRef);
-  } catch (err) {
-    if (cleanBase64 && cleanBase64.length <= 450000) {
-      console.warn('[Storage] Fallback a DataURL para foto de perfil cliente:', err);
-      return `data:image/jpeg;base64,${cleanBase64}`;
-    }
-    throw err;
   }
+
+  let lastError: any = null;
+
+  if (idToken && cleanBase64 && cleanBase64.length <= 3_500_000) {
+    try {
+      const url = await uploadViaBackendApi(cleanBase64, storagePath, idToken);
+      if (/^https?:\/\//i.test(url)) return url;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (idToken && uriOrDataUrl && !uriOrDataUrl.startsWith('data:')) {
+    try {
+      const url = await uploadLocalUriViaStorageRest(uriOrDataUrl, storagePath, idToken);
+      if (/^https?:\/\//i.test(url)) return url;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (cleanBase64 && cleanBase64.length <= 220_000) {
+    console.warn('[Storage] Fallback a DataURL para foto cliente:', lastError);
+    return `data:image/jpeg;base64,${cleanBase64}`;
+  }
+
+  throw new Error(
+    lastError?.message || 'No se pudo subir la imagen seleccionada. Verificá tu conexión.'
+  );
 }
 
 export default app;

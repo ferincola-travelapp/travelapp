@@ -364,6 +364,8 @@ export default function DashboardScreen() {
   const [driverPhotoUrl, setDriverPhotoUrl] = useState<string>(() =>
     resolveProfilePhotoUrl(auth.currentUser?.photoURL)
   );
+  const driverDocPhotoRef = useRef<string>('');
+  const userDocPhotoRef = useRef<string>('');
   const [savingVehicle, setSavingVehicle] = useState(false);
 
   const handlePickVehiclePhoto = () => {
@@ -381,7 +383,7 @@ export default function DashboardScreen() {
               mediaTypes: ['images'],
               allowsEditing: true,
               aspect: [16, 10],
-              quality: 0.45,
+              quality: 0.35,
               base64: true,
             });
             if (!res.canceled && res.assets?.[0]?.uri) {
@@ -406,7 +408,7 @@ export default function DashboardScreen() {
               mediaTypes: ['images'],
               allowsEditing: true,
               aspect: [16, 10],
-              quality: 0.45,
+              quality: 0.35,
               base64: true,
             });
             if (!res.canceled && res.assets?.[0]?.uri) {
@@ -540,14 +542,42 @@ export default function DashboardScreen() {
   useEffect(() => {
     if (!user?.uid) return;
 
-    getDoc(doc(db, 'users', user.uid))
-      .then((snap) => {
-        if (snap.exists()) {
-          const role = String(snap.data()?.role || '').toLowerCase();
-          setIsAdminUser(role === 'admin' || role === 'superadmin');
-        }
-      })
-      .catch(() => {});
+    const syncDriverPhoto = () => {
+      const merged = resolveProfilePhotoUrl(
+        driverDocPhotoRef.current,
+        userDocPhotoRef.current,
+        user?.photoURL
+      );
+      if (merged) {
+        setDriverPhotoUrl(merged);
+      }
+    };
+
+    const unsubUserDoc = onSnapshot(
+      doc(db, 'users', user.uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const uData = snap.data();
+        const role = String(uData?.role || uData?.rol || '').toLowerCase();
+        setIsAdminUser(
+          Boolean(
+            uData?.isAdmin === true ||
+              uData?.is_owner === true ||
+              ['admin', 'super_admin', 'superadmin', 'admin_global'].includes(role)
+          )
+        );
+        userDocPhotoRef.current = resolveProfilePhotoUrl(
+          uData.photoURL,
+          uData.photoUrl,
+          uData.profilePhotoUrl,
+          uData.profilePhoto,
+          uData.avatar,
+          uData.avatarUrl
+        );
+        syncDriverPhoto();
+      },
+      () => {}
+    );
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -581,35 +611,16 @@ export default function DashboardScreen() {
       if (snap.exists()) {
         const dData = snap.data();
         setDriverProfile(dData);
-        const resolvedDriverPhoto = resolveProfilePhotoUrl(
+        driverDocPhotoRef.current = resolveProfilePhotoUrl(
           dData.photoUrl,
           dData.photoURL,
           dData.profilePhotoUrl,
           dData.profilePhoto,
           dData.avatar,
           dData.avatarUrl,
-          dData.documents?.profilePhoto,
-          user?.photoURL
+          dData.documents?.profilePhoto
         );
-        if (resolvedDriverPhoto) {
-          setDriverPhotoUrl(resolvedDriverPhoto);
-        } else {
-          getDoc(doc(db, 'users', user.uid))
-            .then((uSnap) => {
-              if (!uSnap.exists()) return;
-              const uData = uSnap.data();
-              const fallback = resolveProfilePhotoUrl(
-                uData.photoURL,
-                uData.photoUrl,
-                uData.profilePhotoUrl,
-                uData.profilePhoto,
-                uData.avatar,
-                uData.avatarUrl
-              );
-              if (fallback) setDriverPhotoUrl(fallback);
-            })
-            .catch(() => {});
-        }
+        syncDriverPhoto();
         if (dData.isSuspended) {
           setIsOnline(false);
           setDoc(
@@ -681,6 +692,7 @@ export default function DashboardScreen() {
 
     return () => {
       unsub();
+      unsubUserDoc();
       unsubDriverDoc();
       unsubActive();
       unsubVehicles();
@@ -1714,7 +1726,11 @@ export default function DashboardScreen() {
           <Animated.View style={[styles.drawerView, { transform: [{ translateX: slideMenuAnim }] }]}>
             <View style={styles.drawerHeader}>
               <TravelCabLogo size={42} textColor={Colors.white} isAccentColor={false} />
-              <View style={styles.drawerUserSection}>
+              <TouchableOpacity
+                style={styles.drawerUserSection}
+                onPress={() => handleMenuNavigation('Profile')}
+                activeOpacity={0.8}
+              >
                 <View style={styles.drawerAvatar}>
                   {driverPhotoUrl ? (
                     <Image
@@ -1731,7 +1747,7 @@ export default function DashboardScreen() {
                   <Text style={styles.drawerUserName} numberOfLines={1}>{user.displayName || 'Conductor'}</Text>
                   <Text style={styles.drawerUserSub}>Socio Verificado</Text>
                 </View>
-              </View>
+              </TouchableOpacity>
             </View>
 
             <ScrollView contentContainerStyle={styles.drawerMenuItems}>

@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking, Image, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking, Image, ActivityIndicator, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
-import { auth, db, uploadClientImageToStorage, resolveProfilePhotoUrl } from '../lib/firebase';
+import { auth, db, uploadClientImageToStorage, resolveProfilePhotoUrl, syncProfilePhotoAcrossCollections } from '../lib/firebase';
 import { Colors } from '../lib/constants';
 import { doc, onSnapshot, collection, query, where, deleteDoc, setDoc } from 'firebase/firestore';
 import { deleteUser, updateProfile } from 'firebase/auth';
@@ -83,26 +83,28 @@ export default function ProfileScreen() {
       );
       if (!uploadedUrl) throw new Error('No se obtuvo URL de imagen');
       setPhotoUrl(uploadedUrl);
-      if (auth.currentUser && /^https?:\/\//i.test(uploadedUrl)) {
-        await updateProfile(auth.currentUser, { photoURL: uploadedUrl }).catch(() => {});
-      }
-      await setDoc(
-        doc(db, 'users', user.uid),
-        {
-          photoURL: uploadedUrl,
-          photoUrl: uploadedUrl,
-          profilePhotoUrl: uploadedUrl,
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
+      await syncProfilePhotoAcrossCollections(user.uid, uploadedUrl, 'users');
       Alert.alert('¡Foto Actualizada!', 'Tu foto de perfil se guardó correctamente.');
-    } catch {
-      Alert.alert('Error', 'No se pudo guardar la foto de perfil. Intentá nuevamente.');
+    } catch (err: any) {
+      Alert.alert(
+        'Error al guardar foto',
+        err?.message || 'No se pudo guardar la foto de perfil. Intentá nuevamente.'
+      );
     } finally {
       setUploadingPhoto(false);
     }
   };
+
+  useEffect(() => {
+    if (!user?.uid || Platform.OS !== 'android') return;
+    ImagePicker.getPendingResultAsync()
+      .then((res) => {
+        if (res && !('code' in res) && !res.canceled && res.assets?.[0]) {
+          saveSelectedProfileAsset(res.assets[0]);
+        }
+      })
+      .catch(() => {});
+  }, [user?.uid]);
 
   const handlePickProfilePhoto = () => {
     if (uploadingPhoto) return;
@@ -119,7 +121,7 @@ export default function ProfileScreen() {
               mediaTypes: ['images'],
               allowsEditing: true,
               aspect: [1, 1],
-              quality: 0.45,
+              quality: 0.35,
               base64: true,
             });
             if (!result.canceled && result.assets?.[0]) {
@@ -142,7 +144,7 @@ export default function ProfileScreen() {
               mediaTypes: ['images'],
               allowsEditing: true,
               aspect: [1, 1],
-              quality: 0.45,
+              quality: 0.35,
               base64: true,
             });
             if (!result.canceled && result.assets?.[0]) {

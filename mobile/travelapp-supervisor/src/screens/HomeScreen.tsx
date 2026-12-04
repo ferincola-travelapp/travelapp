@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { signOut } from 'firebase/auth';
-import { doc, deleteDoc } from 'firebase/firestore';
+import { doc, deleteDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { clearSupervisorPushToken } from '../lib/notificationsService';
 import {
@@ -54,15 +54,77 @@ export default function HomeScreen({ navigation }: any) {
 
   const [drivers, setDrivers] = useState<DriverItem[]>([]);
   const [loadingProfile, setLoadingProfile] = useState(true);
+  const supDocPhotoRef = useRef<string>('');
+  const userDocPhotoRef = useRef<string>('');
 
-  // 1. Cargar perfil real del supervisor
+  // 1. Cargar perfil real del supervisor + escuchar foto de perfil en tiempo real
   useEffect(() => {
     let isMounted = true;
+    const pickValidPhoto = (...candidates: unknown[]) =>
+      candidates
+        .find((c): c is string => typeof c === 'string' && /^(https?:\/\/|data:image\/)/i.test(c.trim()))
+        ?.trim() || '';
+
+    const applySyncedPhoto = () => {
+      if (!isMounted) return;
+      const merged = pickValidPhoto(
+        supDocPhotoRef.current,
+        userDocPhotoRef.current,
+        auth.currentUser?.photoURL
+      );
+      if (merged) {
+        setSupervisor((prev) => (prev.photoUrl === merged ? prev : { ...prev, photoUrl: merged }));
+      }
+    };
+
+    const uid = auth.currentUser?.uid || '';
+    const unsubUser = uid
+      ? onSnapshot(
+          doc(db, 'users', uid),
+          (snap) => {
+            if (!snap.exists()) return;
+            const uData = snap.data();
+            userDocPhotoRef.current = pickValidPhoto(
+              uData.photoURL,
+              uData.photoUrl,
+              uData.profilePhotoUrl,
+              uData.profilePhoto,
+              uData.avatar,
+              uData.avatarUrl
+            );
+            applySyncedPhoto();
+          },
+          () => {}
+        )
+      : () => {};
+
+    const unsubSup = uid
+      ? onSnapshot(
+          doc(db, 'supervisors', uid),
+          (snap) => {
+            if (!snap.exists()) return;
+            const sData = snap.data();
+            supDocPhotoRef.current = pickValidPhoto(
+              sData.photoURL,
+              sData.photoUrl,
+              sData.profilePhotoUrl,
+              sData.profilePhoto,
+              sData.avatar,
+              sData.avatarUrl
+            );
+            applySyncedPhoto();
+          },
+          () => {}
+        )
+      : () => {};
+
     (async () => {
       try {
         const prof = await getOrInitSupervisorProfile();
         if (prof && isMounted) {
+          if (prof.photoUrl) supDocPhotoRef.current = prof.photoUrl;
           setSupervisor(prof);
+          applySyncedPhoto();
         }
       } catch (err: any) {
         if (err?.message === 'SUPERVISOR_PENDING') {
@@ -89,6 +151,8 @@ export default function HomeScreen({ navigation }: any) {
 
     return () => {
       isMounted = false;
+      unsubUser();
+      unsubSup();
     };
   }, []);
 

@@ -7,7 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile } from 'firebase/auth';
 import { collection, doc, getDoc, setDoc, addDoc, Timestamp } from 'firebase/firestore';
-import { auth, db, uploadDriverImageToStorage } from '../lib/firebase';
+import { auth, db, uploadDriverImageToStorage, buildProfilePhotoFields } from '../lib/firebase';
 import { Colors } from '../lib/constants';
 import { TravelCabLogo, TravelAppLogo } from '../components/BrandLogos';
 import { Ionicons } from '@expo/vector-icons';
@@ -144,7 +144,7 @@ export default function LoginScreen() {
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.45,
+        quality: 0.35,
         base64: true,
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
@@ -167,7 +167,7 @@ export default function LoginScreen() {
       const res = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.45,
+        quality: 0.35,
         base64: true,
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
@@ -385,13 +385,7 @@ export default function LoginScreen() {
         name: fullName,
         email: cleanEmail,
         phone: regPhone.trim(),
-        ...(uploadedProfilePhoto
-          ? {
-              photoUrl: uploadedProfilePhoto,
-              photoURL: uploadedProfilePhoto,
-              profilePhotoUrl: uploadedProfilePhoto,
-            }
-          : {}),
+        ...(uploadedProfilePhoto ? buildProfilePhotoFields(uploadedProfilePhoto) : {}),
         vehiclePhotoUrl: uploadedVehiclePhoto,
         registrationType,
         taxIdNumber,

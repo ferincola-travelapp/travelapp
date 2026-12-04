@@ -301,7 +301,7 @@ export default function CompleteProfileScreen() {
               const result = await ImagePicker.launchCameraAsync({
                 mediaTypes: ['images'],
                 allowsEditing: true,
-                quality: 0.45,
+                quality: 0.35,
                 base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {
@@ -327,7 +327,7 @@ export default function CompleteProfileScreen() {
               const result = await ImagePicker.launchImageLibraryAsync({
                 mediaTypes: ['images'],
                 allowsEditing: true,
-                quality: 0.45,
+                quality: 0.35,
                 base64: true,
               });
               if (!result.canceled && result.assets && result.assets[0]) {
