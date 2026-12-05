@@ -87,9 +87,16 @@ function matchesFilters(data: Record<string, any>, filters?: BroadcastFilters): 
   return true;
 }
 
+function isValidExpoToken(token: unknown): token is string {
+  return (
+    typeof token === 'string' &&
+    (token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken['))
+  );
+}
+
 function collectTokens(data: Record<string, any>, out: string[]) {
-  if (data.pushToken && typeof data.pushToken === 'string') out.push(data.pushToken);
-  if (data.expoPushToken && typeof data.expoPushToken === 'string' && data.expoPushToken !== data.pushToken) {
+  if (isValidExpoToken(data.pushToken)) out.push(data.pushToken);
+  if (isValidExpoToken(data.expoPushToken) && data.expoPushToken !== data.pushToken) {
     out.push(data.expoPushToken);
   }
 }
@@ -101,14 +108,27 @@ export async function resolveAudienceRecipients(
   authToken?: string
 ): Promise<{
   pushTokens: string[];
+  tokenGroups: string[][];
   targetUserIds: string[];
   manyChatSubscriberIds: string[];
   targetedCount: number;
 }> {
-  const pushTokens: string[] = [];
+  const clientTokens: string[] = [];
+  const driverTokens: string[] = [];
+  const supervisorTokens: string[] = [];
   const targetUserIds: string[] = [];
   let manyChatSubscriberIds: string[] = [];
   let targetedCount = 0;
+
+  const buildGroups = () => {
+    const dedup = (arr: string[]) => Array.from(new Set(arr.filter(isValidExpoToken)));
+    const cGroup = dedup(clientTokens);
+    const dGroup = dedup(driverTokens);
+    const sGroup = dedup(supervisorTokens);
+    const tokenGroups = [cGroup, dGroup, sGroup].filter((g) => g.length > 0);
+    const pushTokens = Array.from(new Set([...cGroup, ...dGroup, ...sGroup]));
+    return { pushTokens, tokenGroups };
+  };
 
   if (audience === 'specific' && specificIds.length > 0) {
     manyChatSubscriberIds = specificIds;
@@ -118,14 +138,23 @@ export async function resolveAudienceRecipients(
     for (const id of specificIds) {
       try {
         const uDoc = await adminAwareGetDoc('users', id, authToken);
-        if (uDoc.exists) collectTokens(uDoc.data() || {}, pushTokens);
+        if (uDoc.exists) {
+          const uData = uDoc.data() || {};
+          collectTokens(uData, clientTokens);
+          if (isValidExpoToken(uData.supervisorPushToken)) {
+            supervisorTokens.push(uData.supervisorPushToken);
+          }
+        }
         const dDoc = await adminAwareGetDoc('drivers', id, authToken);
-        if (dDoc.exists) collectTokens(dDoc.data() || {}, pushTokens);
+        if (dDoc.exists) collectTokens(dDoc.data() || {}, driverTokens);
+        const sDoc = await adminAwareGetDoc('supervisors', id, authToken);
+        if (sDoc.exists) collectTokens(sDoc.data() || {}, supervisorTokens);
       } catch (err) {
         console.warn('[Broadcast] Error fetching token for specific id:', id, err);
       }
     }
-    return { pushTokens, targetUserIds, manyChatSubscriberIds, targetedCount };
+    const { pushTokens, tokenGroups } = buildGroups();
+    return { pushTokens, tokenGroups, targetUserIds, manyChatSubscriberIds, targetedCount };
   }
 
   try {
@@ -136,7 +165,7 @@ export async function resolveAudienceRecipients(
         if (audience === 'segmented' && !matchesFilters(data, filters)) return;
         targetedCount++;
         targetUserIds.push(d.id);
-        collectTokens(data, pushTokens);
+        collectTokens(data, clientTokens);
       });
     }
 
@@ -145,7 +174,7 @@ export async function resolveAudienceRecipients(
       dSnap.docs.forEach((d) => {
         targetedCount++;
         targetUserIds.push(d.id);
-        collectTokens(d.data() || {}, pushTokens);
+        collectTokens(d.data() || {}, driverTokens);
       });
     }
   } catch (e) {
@@ -174,11 +203,13 @@ export async function resolveAudienceRecipients(
     }
   }
 
-  return { pushTokens, targetUserIds, manyChatSubscriberIds, targetedCount };
+  const { pushTokens, tokenGroups } = buildGroups();
+  return { pushTokens, tokenGroups, targetUserIds, manyChatSubscriberIds, targetedCount };
 }
 
 export async function sendExpoPushNotifications({
   tokens,
+  tokenGroups,
   title,
   message,
   soundAlert = 'default',
@@ -186,40 +217,54 @@ export async function sendExpoPushNotifications({
   data = {},
 }: {
   tokens: string[];
+  tokenGroups?: string[][];
   title: string;
   message: string;
   soundAlert?: string;
   category?: string;
   data?: Record<string, any>;
-}): Promise<{ sent: number; failed: number }> {
-  const validTokens = Array.from(new Set(tokens)).filter(
-    (t) => typeof t === 'string' && (t.startsWith('ExponentPushToken[') || t.startsWith('ExpoPushToken['))
+}): Promise<{ sent: number; failed: number; ticketIds: string[]; errors: string[] }> {
+  const validTokens = Array.from(new Set(tokens)).filter(isValidExpoToken);
+
+  const normalizedGroups = (
+    tokenGroups && tokenGroups.length > 0
+      ? tokenGroups.map((g) => Array.from(new Set(g)).filter(isValidExpoToken)).filter((g) => g.length > 0)
+      : validTokens.length > 0
+      ? [validTokens]
+      : []
   );
 
-  if (validTokens.length === 0) {
-    return { sent: 0, failed: 0 };
+  if (normalizedGroups.length === 0) {
+    return { sent: 0, failed: 0, ticketIds: [], errors: [] };
   }
+
+  const channelId =
+    category === 'safety'
+      ? 'safety_alerts'
+      : soundAlert === 'driver_alert'
+      ? 'driver_alerts'
+      : 'push_pop_alerts';
+
+  const formattedTitle =
+    title.startsWith('📢') || title.startsWith('🎁') || title.startsWith('⚠️') || title.startsWith('🚕') || title.startsWith('🚨')
+      ? title
+      : `📢 ${title}`;
 
   let sent = 0;
   let failed = 0;
+  const ticketIds: string[] = [];
+  const errors: string[] = [];
 
-  for (let i = 0; i < validTokens.length; i += 100) {
-    const batch = validTokens.slice(i, i + 100);
+  const sendChunk = async (batch: string[]) => {
     const messages = batch.map((to) => ({
       to,
       sound: soundAlert === 'none' ? null : 'default',
-      title: title.startsWith('📢') || title.startsWith('🎁') || title.startsWith('⚠️') ? title : `📢 ${title}`,
+      title: formattedTitle,
       body: message,
       data: { ...data, category, soundAlert },
       priority: 'high',
-      channelId:
-        category === 'safety'
-          ? 'safety_alerts'
-          : soundAlert === 'driver_alert'
-          ? 'driver_alerts'
-          : category === 'promo'
-          ? 'promos'
-          : 'trip_updates',
+      ttl: 86400,
+      channelId,
       _displayInForeground: true,
     }));
 
@@ -233,15 +278,67 @@ export async function sendExpoPushNotifications({
         },
         body: JSON.stringify(messages),
       });
-      if (response.ok) sent += batch.length;
-      else failed += batch.length;
-    } catch (e) {
+
+      const json: any = await response.json().catch(() => null);
+      const rawText = json ? JSON.stringify(json) : '';
+
+      if (
+        !response.ok &&
+        batch.length > 1 &&
+        rawText.includes('PUSH_TOO_MANY_EXPERIENCE_IDS')
+      ) {
+        console.warn('[Expo Push] Split cross-project batch due to PUSH_TOO_MANY_EXPERIENCE_IDS');
+        for (const singleToken of batch) {
+          await sendChunk([singleToken]);
+        }
+        return;
+      }
+
+      if (json && Array.isArray(json.data)) {
+        for (const ticket of json.data) {
+          if (ticket?.status === 'ok') {
+            sent++;
+            if (typeof ticket.id === 'string' && ticket.id) {
+              ticketIds.push(ticket.id);
+            }
+          } else {
+            failed++;
+            const errCode = ticket?.details?.error || 'ticket_error';
+            const errMsg = `${errCode}: ${ticket?.message || 'Error enviando ticket Expo'}`;
+            console.error('[Expo Push Ticket Error]:', errMsg);
+            errors.push(errMsg);
+          }
+        }
+        return;
+      }
+
+      if (!response.ok) {
+        failed += batch.length;
+        const apiErrs = Array.isArray(json?.errors)
+          ? json.errors.map((e: any) => `${e?.code || response.status}: ${e?.message || 'Error'}`)
+          : [`HTTP ${response.status}: ${rawText.slice(0, 180) || 'Expo Push API error'}`];
+        console.error('[Expo Push API Error]:', apiErrs);
+        errors.push(...apiErrs);
+      }
+    } catch (e: any) {
       console.error('[Expo Push Send Error]:', e);
       failed += batch.length;
+      errors.push(e?.message || 'Network error calling Expo Push API');
+    }
+  };
+
+  for (const group of normalizedGroups) {
+    for (let i = 0; i < group.length; i += 100) {
+      await sendChunk(group.slice(i, i + 100));
     }
   }
 
-  return { sent, failed };
+  return {
+    sent,
+    failed,
+    ticketIds,
+    errors: Array.from(new Set(errors)),
+  };
 }
 
 async function sendViaManyChatBroadcast(
@@ -296,6 +393,9 @@ export async function executeBroadcastDelivery(
 ): Promise<{
   stats: BroadcastCampaign['stats'];
   expoPushSent: number;
+  expoPushFailed: number;
+  expoPushErrors: string[];
+  expoTicketIds: string[];
   manyChatEnabled: boolean;
 }> {
   const {
@@ -312,7 +412,7 @@ export async function executeBroadcastDelivery(
     ctaTab,
   } = input;
 
-  const { pushTokens, targetUserIds, manyChatSubscriberIds, targetedCount } =
+  const { pushTokens, tokenGroups, targetUserIds, manyChatSubscriberIds, targetedCount } =
     await resolveAudienceRecipients(audience, specificIds, filters, authToken);
 
   // Create in-app notification document for live pop-ups inside mobile apps
@@ -360,10 +460,16 @@ export async function executeBroadcastDelivery(
     pushNotificationDocId = notifDoc.id;
   }
 
-  let expoPushStats = { sent: 0, failed: 0 };
+  let expoPushStats: { sent: number; failed: number; ticketIds: string[]; errors: string[] } = {
+    sent: 0,
+    failed: 0,
+    ticketIds: [],
+    errors: [],
+  };
   if ((channel === 'push' || channel === 'both') && pushTokens.length > 0) {
     expoPushStats = await sendExpoPushNotifications({
       tokens: pushTokens,
+      tokenGroups,
       title,
       message,
       soundAlert,
@@ -387,8 +493,11 @@ export async function executeBroadcastDelivery(
 
   const finalStats: BroadcastCampaign['stats'] = {
     targeted: targetedCount,
-    sent: expoPushStats.sent || manyChatStats.sent || (targetedCount > 0 ? targetedCount : 0),
-    delivered: targetedCount,
+    sent:
+      channel === 'internal'
+        ? targetedCount
+        : expoPushStats.sent + manyChatStats.sent,
+    delivered: expoPushStats.sent + manyChatStats.sent,
     read: 0,
   };
 
@@ -399,6 +508,9 @@ export async function executeBroadcastDelivery(
       status: 'sent',
       sentAt: Date.now(),
       stats: finalStats,
+      expoPushSent: expoPushStats.sent,
+      expoPushFailed: expoPushStats.failed,
+      ...(expoPushStats.errors.length > 0 ? { expoPushErrors: expoPushStats.errors } : {}),
     },
     authToken
   );
@@ -406,6 +518,9 @@ export async function executeBroadcastDelivery(
   return {
     stats: finalStats,
     expoPushSent: expoPushStats.sent,
+    expoPushFailed: expoPushStats.failed,
+    expoPushErrors: expoPushStats.errors,
+    expoTicketIds: expoPushStats.ticketIds,
     manyChatEnabled:
       Boolean(process.env.MANYCHAT_API_TOKEN) &&
       process.env.MANYCHAT_API_TOKEN !== 'TU_MANYCHAT_API_TOKEN_AQUI',

@@ -53,9 +53,21 @@ export async function setupDriverNotificationChannels() {
       lightColor: '#EF4444',
     });
 
+    await Notifications.setNotificationChannelAsync('push_pop_alerts', {
+      name: 'Avisos y PushPop Central',
+      importance: Notifications.AndroidImportance.MAX,
+      sound: 'default',
+      enableVibrate: true,
+      vibrationPattern: [0, 300, 150, 300],
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      lightColor: '#FF6B00',
+    });
+
     await Notifications.setNotificationChannelAsync('promos', {
       name: 'Comunicados de Flota',
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: Notifications.AndroidImportance.HIGH,
+      sound: 'default',
+      enableVibrate: true,
       lightColor: '#10B981',
     });
   }

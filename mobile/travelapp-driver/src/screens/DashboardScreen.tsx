@@ -11,6 +11,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import * as LocalAuthentication from 'expo-local-authentication';
+import * as Notifications from 'expo-notifications';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useNavigation } from '@react-navigation/native';
 import { signOut } from 'firebase/auth';
@@ -52,6 +53,7 @@ export default function DashboardScreen() {
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [driverProfile, setDriverProfile] = useState<any>(null);
   const lastPromptedTripIdRef = useRef<string | null>(null);
+  const handledPushResponseIdsRef = useRef<Set<string>>(new Set());
   const isApprovedDriver =
     isAdminUser ||
     (Boolean(driverProfile) &&
@@ -795,6 +797,52 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
       unsubNotifications?.();
+    };
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (!user?.uid) return;
+    const handleDriverNotificationResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const reqId = response.notification?.request?.identifier;
+      if (reqId) {
+        if (handledPushResponseIdsRef.current.has(reqId)) return;
+        handledPushResponseIdsRef.current.add(reqId);
+      }
+
+      const content = response.notification.request.content;
+      const data: any = content.data || {};
+      if (
+        data.broadcastId ||
+        data.inAppPopup ||
+        data.category === 'promo' ||
+        data.category === 'general'
+      ) {
+        if (typeof data.notificationId === 'string' && data.notificationId) {
+          AsyncStorage.getItem('travelapp_driver_seen_notifs_v1')
+            .then((raw) => {
+              const prev = raw ? JSON.parse(raw) : [];
+              const merged = Array.isArray(prev)
+                ? Array.from(new Set([...prev, data.notificationId])).slice(-50)
+                : [data.notificationId];
+              return AsyncStorage.setItem('travelapp_driver_seen_notifs_v1', JSON.stringify(merged));
+            })
+            .catch(() => {});
+        }
+        Alert.alert(
+          content.title || '📢 Aviso de Central',
+          content.body || 'Tenés un aviso de TravelApp.'
+        );
+      }
+    };
+
+    const sub = Notifications.addNotificationResponseReceivedListener(handleDriverNotificationResponse);
+    Notifications.getLastNotificationResponseAsync()
+      .then(handleDriverNotificationResponse)
+      .catch(() => {});
+
+    return () => {
+      sub.remove();
     };
   }, [user?.uid]);
 

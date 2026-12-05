@@ -61,8 +61,11 @@ export async function POST(req: NextRequest) {
       }
       if (usrSnap.exists) {
         const u = usrSnap.data() || {};
-        if (u.expoPushToken) tokens.push(u.expoPushToken);
-        if (u.pushToken) tokens.push(u.pushToken);
+        if (u.supervisorPushToken) tokens.push(u.supervisorPushToken);
+        else {
+          if (u.expoPushToken) tokens.push(u.expoPushToken);
+          if (u.pushToken) tokens.push(u.pushToken);
+        }
       }
     }
 
@@ -86,6 +89,7 @@ export async function POST(req: NextRequest) {
       ]);
       for (const d of [...adminFlagSnap.docs, ...superAdminSnap.docs]) {
         const u = d.data() || {};
+        if (u.supervisorPushToken) tokens.push(u.supervisorPushToken);
         if (u.expoPushToken) tokens.push(u.expoPushToken);
         if (u.pushToken) tokens.push(u.pushToken);
       }

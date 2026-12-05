@@ -1037,6 +1037,11 @@ function BroadcastPanel() {
         setSending(false);
         return;
       }
+      if (Array.isArray(data.expoPushErrors) && data.expoPushErrors.length > 0) {
+        alert(
+          `El PushPop in-app se guardó en Firestore (${data.expoPushSent ?? 0} push enviados, ${data.expoPushFailed ?? 0} fallidos), pero Expo Push reportó:\n${data.expoPushErrors.slice(0, 3).join('\n')}`
+        );
+      }
       setSent(true);
       setTimeout(() => {
         setSent(false);

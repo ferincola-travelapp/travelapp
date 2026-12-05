@@ -26,6 +26,16 @@ export async function registerSupervisorForPushNotificationsAsync(uid: string): 
     configureSupervisorNotifications();
 
     if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('push_pop_alerts', {
+        name: 'Avisos y PushPop Operativo',
+        importance: Notifications.AndroidImportance.MAX,
+        sound: 'default',
+        enableVibrate: true,
+        vibrationPattern: [0, 300, 150, 300],
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        lightColor: '#FF6B00',
+      });
+
       await Notifications.setNotificationChannelAsync('safety_alerts', {
         name: 'Emergencias y Pánico SOS',
         importance: Notifications.AndroidImportance.MAX,
@@ -64,7 +74,7 @@ export async function registerSupervisorForPushNotificationsAsync(uid: string): 
         ).catch(() => {}),
         setDoc(
           doc(db, 'users', uid),
-          { expoPushToken: token, pushToken: token, pushUpdatedAt: Date.now() },
+          { supervisorPushToken: token, supervisorPushUpdatedAt: Date.now() },
           { merge: true }
         ).catch(() => {}),
       ]);
@@ -87,7 +97,7 @@ export async function clearSupervisorPushToken(uid: string): Promise<void> {
     ).catch(() => {}),
     setDoc(
       doc(db, 'users', uid),
-      { expoPushToken: null, pushToken: null, pushUpdatedAt: Date.now() },
+      { supervisorPushToken: null, supervisorPushUpdatedAt: Date.now() },
       { merge: true }
     ).catch(() => {}),
   ]);

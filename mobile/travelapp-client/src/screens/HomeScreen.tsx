@@ -251,6 +251,7 @@ export default function HomeScreen() {
   const [ratingEarnedPoints, setRatingEarnedPoints] = useState(0);
 
   const seenPromoIdsRef = useRef<Set<string>>(new Set());
+  const handledPushResponseIdsRef = useRef<Set<string>>(new Set());
   const welcomePopupCheckedRef = useRef(false);
   const arrivingNotifiedPhaseRef = useRef<{ onWay?: boolean; inProgress?: boolean }>({});
   const deviationStartedAtRef = useRef<number | null>(null);
@@ -327,6 +328,59 @@ export default function HomeScreen() {
       registerForPushNotificationsAsync(user.uid);
     }, 1800);
 
+    const handleNotificationTapResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const reqId = response.notification?.request?.identifier;
+      if (reqId) {
+        if (handledPushResponseIdsRef.current.has(reqId)) return;
+        handledPushResponseIdsRef.current.add(reqId);
+      }
+
+      const content = response.notification.request.content;
+      const data: any = content.data || {};
+      if (response.actionIdentifier === ACTION_CONFIRM_OK) {
+        handleDeviationConfirmOk(data.safetyAlertId);
+      } else if (response.actionIdentifier === ACTION_REQUEST_HELP) {
+        handleDeviationRequestHelp(data.safetyAlertId);
+      } else if (data.category === 'driver_assigned' || data.type === 'driver_assigned') {
+        if (data.driver) {
+          setDriverDetails(data.driver);
+        }
+        setDriverAssignedModalVisible(true);
+      } else if (
+        data.category === 'promo' ||
+        data.inAppPopup ||
+        data.broadcastId ||
+        (content.title && content.body)
+      ) {
+        if (typeof data.notificationId === 'string' && data.notificationId) {
+          seenPromoIdsRef.current.add(data.notificationId);
+          AsyncStorage.getItem('travelapp_seen_promos_v1')
+            .then((raw) => {
+              const prev = raw ? JSON.parse(raw) : [];
+              const merged = Array.isArray(prev)
+                ? Array.from(new Set([...prev, data.notificationId])).slice(-50)
+                : [data.notificationId];
+              return AsyncStorage.setItem('travelapp_seen_promos_v1', JSON.stringify(merged));
+            })
+            .catch(() => {});
+        }
+        if (data.inAppPopup !== false) {
+          setActivePromo({
+            title: content.title || '📢 Novedad TravelApp',
+            message: content.body || '',
+            ctaLabel: data.ctaLabel || undefined,
+            ctaTab: data.ctaTab || undefined,
+          });
+          setPromoModalVisible(true);
+        } else if (data.ctaTab && ['home', 'experience', 'trips', 'rewards', 'profile'].includes(data.ctaTab)) {
+          setActiveTab(data.ctaTab);
+        }
+      } else if (data.ctaTab && ['home', 'experience', 'trips', 'rewards', 'profile'].includes(data.ctaTab)) {
+        setActiveTab(data.ctaTab);
+      }
+    };
+
     const fgSub = Notifications.addNotificationReceivedListener((notification) => {
       const content = notification.request.content;
       const data: any = content.data || {};
@@ -346,21 +400,11 @@ export default function HomeScreen() {
       }
     });
 
-    const respSub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data: any = response.notification.request.content.data || {};
-      if (response.actionIdentifier === ACTION_CONFIRM_OK) {
-        handleDeviationConfirmOk(data.safetyAlertId);
-      } else if (response.actionIdentifier === ACTION_REQUEST_HELP) {
-        handleDeviationRequestHelp(data.safetyAlertId);
-      } else if (data.category === 'driver_assigned' || data.type === 'driver_assigned') {
-        if (data.driver) {
-          setDriverDetails(data.driver);
-        }
-        setDriverAssignedModalVisible(true);
-      } else if (data.ctaTab && ['home', 'experience', 'trips', 'rewards', 'profile'].includes(data.ctaTab)) {
-        setActiveTab(data.ctaTab);
-      }
-    });
+    const respSub = Notifications.addNotificationResponseReceivedListener(handleNotificationTapResponse);
+
+    Notifications.getLastNotificationResponseAsync()
+      .then(handleNotificationTapResponse)
+      .catch(() => {});
 
     return () => {
       clearTimeout(pushTimer);

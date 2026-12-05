@@ -123,6 +123,9 @@ export async function POST(req: NextRequest) {
       campaignId: campaignDoc.id,
       stats: result.stats,
       expoPushSent: result.expoPushSent,
+      expoPushFailed: result.expoPushFailed,
+      expoPushErrors: result.expoPushErrors,
+      expoTicketIds: result.expoTicketIds,
       manyChatEnabled: result.manyChatEnabled,
     });
   } catch (error: any) {

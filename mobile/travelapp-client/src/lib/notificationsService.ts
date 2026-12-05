@@ -39,9 +39,19 @@ export async function setupNotificationChannelsAndCategories() {
       lightColor: '#0A2A5B',
     });
 
+    await Notifications.setNotificationChannelAsync('push_pop_alerts', {
+      name: 'Avisos y PushPop TravelApp',
+      importance: Notifications.AndroidImportance.MAX,
+      sound: 'default',
+      enableVibrate: true,
+      vibrationPattern: [0, 300, 150, 300],
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      lightColor: '#FF6B00',
+    });
+
     await Notifications.setNotificationChannelAsync('promos', {
       name: 'Promociones y Beneficios',
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: Notifications.AndroidImportance.HIGH,
       sound: 'default',
       enableVibrate: true,
       lightColor: '#FF6B00',
