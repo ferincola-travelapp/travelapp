@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
-import { doc, getDoc, setDoc, onSnapshot, collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, Timestamp, orderBy, limit, increment } from 'firebase/firestore';
+import { doc, getDoc, getDocFromServer, setDoc, onSnapshot, collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, Timestamp, orderBy, limit, increment } from 'firebase/firestore';
 import { updateProfile, deleteUser } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
@@ -251,6 +251,7 @@ export default function HomeScreen() {
   const [ratingEarnedPoints, setRatingEarnedPoints] = useState(0);
 
   const seenPromoIdsRef = useRef<Set<string>>(new Set());
+  const welcomePopupCheckedRef = useRef(false);
   const arrivingNotifiedPhaseRef = useRef<{ onWay?: boolean; inProgress?: boolean }>({});
   const deviationStartedAtRef = useRef<number | null>(null);
   const activeSafetyAlertIdRef = useRef<string | null>(null);
@@ -322,7 +323,9 @@ export default function HomeScreen() {
 
   useEffect(() => {
     if (!user?.uid) return;
-    registerForPushNotificationsAsync(user.uid);
+    const pushTimer = setTimeout(() => {
+      registerForPushNotificationsAsync(user.uid);
+    }, 1800);
 
     const fgSub = Notifications.addNotificationReceivedListener((notification) => {
       const content = notification.request.content;
@@ -360,6 +363,7 @@ export default function HomeScreen() {
     });
 
     return () => {
+      clearTimeout(pushTimer);
       fgSub.remove();
       respSub.remove();
     };
@@ -371,25 +375,35 @@ export default function HomeScreen() {
     let mounted = true;
     const checkInitialExperience = async () => {
       try {
-        const userSnap = await getDoc(doc(db, 'users', user.uid));
+        const welcomeSeenKey = `travelapp_welcome_popup_seen_${user.uid}`;
+        const localSeen = await AsyncStorage.getItem(welcomeSeenKey).catch(() => null);
+        const userSnap = await getDocFromServer(doc(db, 'users', user.uid));
         const uData: any = userSnap.exists() ? userSnap.data() : {};
         if (!mounted) return;
 
-        const existingPhoto = resolveProfilePhotoUrl(
-          uData.photoURL,
-          uData.photoUrl,
-          uData.profilePhotoUrl,
-          uData.profilePhoto,
-          uData.avatar,
-          uData.avatarUrl,
-          user.photoURL
-        );
         if (
-          expConfig.welcomePopup.enabled &&
-          !uData.hasSeenWelcomePopup &&
-          !existingPhoto
+          !welcomePopupCheckedRef.current &&
+          userSnap.exists() &&
+          !userSnap.metadata.fromCache &&
+          !userSnap.metadata.hasPendingWrites
         ) {
-          setWelcomePopupVisible(true);
+          welcomePopupCheckedRef.current = true;
+          const existingPhoto = resolveProfilePhotoUrl(
+            uData.photoURL,
+            uData.photoUrl,
+            uData.profilePhotoUrl,
+            uData.profilePhoto,
+            uData.avatar,
+            uData.avatarUrl,
+            user.photoURL,
+            userPhotoURL
+          );
+          if (uData.hasSeenWelcomePopup || uData.hasReceivedPhotoBonus || existingPhoto) {
+            setWelcomePopupVisible(false);
+            AsyncStorage.setItem(welcomeSeenKey, '1').catch(() => {});
+          } else if (localSeen !== '1' && expConfig.welcomePopup.enabled) {
+            setWelcomePopupVisible(true);
+          }
         }
 
         if (expConfig.tripCompletedRating.persistUntilRatedOrSkipped && uData.pendingRatingTripId) {
@@ -999,6 +1013,10 @@ export default function HomeScreen() {
           if (resolvedPhoto) {
             setUserPhotoURL(resolvedPhoto);
           }
+          if (resolvedPhoto || data.hasSeenWelcomePopup || data.hasReceivedPhotoBonus) {
+            setWelcomePopupVisible(false);
+            AsyncStorage.setItem(`travelapp_welcome_popup_seen_${user.uid}`, '1').catch(() => {});
+          }
         }
       }, () => {});
       return unsubProfile;
@@ -1080,6 +1098,8 @@ export default function HomeScreen() {
         throw new Error('No se obtuvo URL de imagen');
       }
       setUserPhotoURL(uploadedUrl);
+      setWelcomePopupVisible(false);
+      AsyncStorage.setItem(`travelapp_welcome_popup_seen_${user.uid}`, '1').catch(() => {});
 
       await syncProfilePhotoAcrossCollections(user.uid, uploadedUrl, 'users', {
         hasSeenWelcomePopup: true,
@@ -6233,6 +6253,7 @@ export default function HomeScreen() {
         onCompleteProfile={async () => {
           setWelcomePopupVisible(false);
           if (user?.uid) {
+            AsyncStorage.setItem(`travelapp_welcome_popup_seen_${user.uid}`, '1').catch(() => {});
             await setDoc(doc(db, 'users', user.uid), { hasSeenWelcomePopup: true }, { merge: true }).catch(() => {});
           }
           setActiveTab('profile');
@@ -6241,6 +6262,7 @@ export default function HomeScreen() {
         onDismiss={async () => {
           setWelcomePopupVisible(false);
           if (user?.uid) {
+            AsyncStorage.setItem(`travelapp_welcome_popup_seen_${user.uid}`, '1').catch(() => {});
             await setDoc(doc(db, 'users', user.uid), { hasSeenWelcomePopup: true }, { merge: true }).catch(() => {});
           }
         }}
