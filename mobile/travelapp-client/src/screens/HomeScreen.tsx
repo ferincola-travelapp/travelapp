@@ -942,6 +942,8 @@ export default function HomeScreen() {
   // Datos de TravelApp Experience - Viajes Contratados
   const [hasPurchasedOrganizedTrip, setHasPurchasedOrganizedTrip] = useState(false);
   const [contractedTrip, setContractedTrip] = useState<any | null>(null);
+  const isTesterOpenTripUser = (user?.email || '').trim().toLowerCase() === 'tester@travelapp.ar';
+  const canAccessOrganizedTrip = hasPurchasedOrganizedTrip || isTesterOpenTripUser;
   const [experienceMainTab, setExperienceMainTab] = useState<'travelapp' | 'buses' | 'experience' | 'trip'>('travelapp');
   const [busTicketCode, setBusTicketCode] = useState('');
   const [busTicketDest, setBusTicketDest] = useState('');
@@ -1283,7 +1285,29 @@ export default function HomeScreen() {
             setGroupMessages(msgs);
           }, () => {});
         } else {
-          setContractedTrip(null);
+          if (isTesterOpenTripUser) {
+            setContractedTrip({
+              id: `trip_tester_${user.uid}`,
+              userId: user.uid,
+              destination: 'Mi Viaje · Sin salida asignada aún',
+              dates: 'Próxima salida a confirmar',
+              imageUrl: 'https://images.unsplash.com/photo-1583037189850-1921ae7c6c22?q=80&w=800&auto=format&fit=crop',
+              coordinator: {
+                name: 'Coordinación TravelApp',
+                phone: '+5493812000712',
+                avatar: 'https://ui-avatars.com/api/?name=TravelApp&background=0A2A5B&color=ffffff&size=200&bold=true',
+              },
+              services: ['Tu itinerario, vouchers y servicios contratados aparecerán acá en tiempo real desde Firebase.'],
+              itinerary: [],
+              payment: { totalAmount: 0, paidAmount: 0, currency: 'USD' },
+              recommendations: 'Cuando confirmes tu reserva o se cargue tu viaje grupal en Firebase, todos los detalles se sincronizarán automáticamente.',
+              optionalExcursions: [],
+              passengers: [user?.displayName || 'Travis TravelApp'],
+              photos: [],
+            });
+          } else {
+            setContractedTrip(null);
+          }
           setExcursionsList([]);
           setGroupMessages([]);
         }
@@ -4074,7 +4098,7 @@ export default function HomeScreen() {
               >
                 <Ionicons name="compass" size={15} color={experienceMainTab === 'trip' ? Colors.white : Colors.textSecondary} />
                 <Text style={[styles.segmentText, experienceMainTab === 'trip' && styles.segmentTextActive]} numberOfLines={1}>Mi viaje</Text>
-                {!hasPurchasedOrganizedTrip && (
+                {!canAccessOrganizedTrip && (
                   <Ionicons name="lock-closed" size={12} color={experienceMainTab === 'trip' ? Colors.white : Colors.textMuted} style={{ marginLeft: 2 }} />
                 )}
               </TouchableOpacity>
@@ -4408,15 +4432,15 @@ export default function HomeScreen() {
                             'Consultar Experiencia',
                             `¿Querés hablar con un asesor o consultarle a Travis AI sobre "${item.title}"?`,
                             [
-                              { text: 'Preguntar a Travis', onPress: () => {
-                                setExperienceMainTab('trip');
-                                setActiveTripSubTab('itinerary');
-                                if (!hasPurchasedOrganizedTrip) {
-                                  Alert.alert("Acceso Restringido", "Este sector exclusivo se habilitará una vez que realices la reserva de tu viaje.");
-                                } else {
-                                  setTravisQuery(`¿Qué excursiones recomiendan hacer en Mendoza en un viaje de 5 días?`);
-                                }
-                              }},
+                                { text: 'Preguntar a Travis', onPress: () => {
+                                  setExperienceMainTab('trip');
+                                  setActiveTripSubTab('itinerary');
+                                  if (!canAccessOrganizedTrip) {
+                                    Alert.alert("Acceso Restringido", "Este sector exclusivo se habilitará una vez que realices la reserva de tu viaje.");
+                                  } else {
+                                    setTravisQuery(`¿Qué excursiones recomiendan hacer en Mendoza en un viaje de 5 días?`);
+                                  }
+                                }},
                               { text: 'Chatear con Asesor', onPress: () => {
                                 navigation.navigate('Chat');
                               }},
@@ -4437,7 +4461,7 @@ export default function HomeScreen() {
             {/* SECCIÓN B: MI EXPERIENCIA */}
             {experienceMainTab === 'trip' && (
               <View style={{ width: '100%' }}>
-                {!hasPurchasedOrganizedTrip || !contractedTrip ? (
+                {!canAccessOrganizedTrip || !contractedTrip ? (
                   <View style={styles.lockedTripContainer}>
                     <View style={styles.lockIconCircle}>
                       <Ionicons name="lock-closed" size={32} color={Colors.accent} />
@@ -4592,17 +4616,17 @@ export default function HomeScreen() {
                             <View style={styles.paymentProgRow}>
                               <Text style={styles.paymentProgLabel}>Saldo Abonado</Text>
                               <Text style={styles.paymentProgValue}>
-                                {contractedTrip.payment.currency} ${contractedTrip.payment.paidAmount} / ${contractedTrip.payment.totalAmount}
+                                {contractedTrip.payment?.currency || 'USD'} ${contractedTrip.payment?.paidAmount ?? 0} / ${contractedTrip.payment?.totalAmount ?? 0}
                               </Text>
                             </View>
                             <View style={styles.progressBarBg}>
                               <View style={[
-                                styles.progressBarFill, 
-                                { width: `${(contractedTrip.payment.paidAmount / contractedTrip.payment.totalAmount) * 100}%` }
+                                styles.progressBarFill,
+                                { width: `${(contractedTrip.payment?.totalAmount ?? 0) > 0 ? Math.min(100, ((contractedTrip.payment?.paidAmount ?? 0) / contractedTrip.payment.totalAmount) * 100) : 0}%` }
                               ]} />
                             </View>
                             <Text style={styles.remainingBalanceText}>
-                              Saldo Restante a pagar: {contractedTrip.payment.currency} ${contractedTrip.payment.totalAmount - contractedTrip.payment.paidAmount}
+                              Saldo Restante a pagar: {contractedTrip.payment?.currency || 'USD'} ${Math.max(0, (contractedTrip.payment?.totalAmount ?? 0) - (contractedTrip.payment?.paidAmount ?? 0))}
                             </Text>
                           </View>
                         </View>
@@ -4749,7 +4773,7 @@ export default function HomeScreen() {
             <Text style={styles.tabHeaderTitle}>Mis Viajes y Actividad</Text>
             <Text style={styles.tabHeaderDesc}>Listado de traslados urbanos e interurbanos y tus canjes del ecosistema.</Text>
             
-            {hasPurchasedOrganizedTrip && contractedTrip && (
+            {canAccessOrganizedTrip && contractedTrip && (
               <View style={styles.upcomingExperienceCard}>
                 <Image source={{ uri: contractedTrip.imageUrl }} style={styles.upcomingExperienceImg} />
                 <View style={styles.upcomingExperienceOverlay} />
