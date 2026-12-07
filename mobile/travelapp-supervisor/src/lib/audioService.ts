@@ -1,8 +1,20 @@
 import * as Speech from 'expo-speech';
-import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import { Vibration } from 'react-native';
 
-let activeAudioPlayer: AudioPlayer | null = null;
+type ExpoAudioModule = typeof import('expo-audio');
+let cachedExpoAudio: ExpoAudioModule | null | undefined;
+
+function getExpoAudio(): ExpoAudioModule | null {
+  if (cachedExpoAudio !== undefined) return cachedExpoAudio;
+  try {
+    cachedExpoAudio = require('expo-audio') as ExpoAudioModule;
+  } catch {
+    cachedExpoAudio = null;
+  }
+  return cachedExpoAudio;
+}
+
+let activeAudioPlayer: any = null;
 
 function stopActiveRemoteAudio(): void {
   if (activeAudioPlayer) {
@@ -16,17 +28,21 @@ function stopActiveRemoteAudio(): void {
 
 export async function playRemoteAudioUrl(audioUrl?: string): Promise<boolean> {
   if (!audioUrl || !audioUrl.trim().startsWith('http')) return false;
+  const expoAudio = getExpoAudio();
+  if (!expoAudio) return false;
   try {
     stopActiveRemoteAudio();
-    await setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldPlayInBackground: false,
-    }).catch(() => {});
+    await expoAudio
+      .setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: false,
+      })
+      .catch(() => {});
 
-    const player = createAudioPlayer({ uri: audioUrl.trim() });
+    const player = expoAudio.createAudioPlayer({ uri: audioUrl.trim() });
     activeAudioPlayer = player;
 
-    const sub = player.addListener('playbackStatusUpdate', (status) => {
+    const sub = player.addListener('playbackStatusUpdate', (status: any) => {
       if (status.didJustFinish) {
         try {
           sub.remove();
