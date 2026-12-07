@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   Share,
   Alert,
+  Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -409,6 +410,38 @@ export default function HomeScreen({ navigation }: any) {
           <View style={styles.menuTextContainer}>
             <Text style={styles.menuTitle}>Centro de Mensajería</Text>
             <Text style={styles.menuSubtitle}>Enviar avisos broadcast a tu flota</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
+        </TouchableOpacity>
+
+        <Text style={styles.sectionTitle}>Legales & Privacidad</Text>
+
+        <TouchableOpacity
+          style={styles.menuRow}
+          onPress={() => Linking.openURL('https://travelapp.ar/terminos/travelcab').catch(() => {})}
+          activeOpacity={0.8}
+        >
+          <View style={[styles.menuIconContainer, { backgroundColor: '#F1F5F9' }]}>
+            <Ionicons name="document-text-outline" size={22} color="#0A2A5B" />
+          </View>
+          <View style={styles.menuTextContainer}>
+            <Text style={styles.menuTitle}>Términos y Condiciones</Text>
+            <Text style={styles.menuSubtitle}>Condiciones de uso de TravelCab Flota</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.menuRow}
+          onPress={() => Linking.openURL('https://travelapp.ar/privacidad/travelcab').catch(() => {})}
+          activeOpacity={0.8}
+        >
+          <View style={[styles.menuIconContainer, { backgroundColor: '#F1F5F9' }]}>
+            <Ionicons name="lock-closed-outline" size={22} color="#0A2A5B" />
+          </View>
+          <View style={styles.menuTextContainer}>
+            <Text style={styles.menuTitle}>Política de Privacidad</Text>
+            <Text style={styles.menuSubtitle}>Protección de datos personales (Ley 25.326)</Text>
           </View>
           <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
         </TouchableOpacity>

@@ -600,7 +600,20 @@ export default function LoginScreen() {
         </TouchableOpacity>
 
         {/* Footer del Ecosistema */}
-        <View style={{ alignItems: 'center', marginTop: 24, gap: 4 }}>
+        <View style={{ alignItems: 'center', marginTop: 24, gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 }}>
+            <TouchableOpacity onPress={() => Linking.openURL('https://travelapp.ar/terminos/conductores').catch(() => {})}>
+              <Text style={{ fontSize: 12, fontFamily: 'Quicksand-SemiBold', color: Colors.primary, textDecorationLine: 'underline' }}>
+                Términos y Condiciones
+              </Text>
+            </TouchableOpacity>
+            <Text style={{ fontSize: 12, color: '#94A3B8' }}>·</Text>
+            <TouchableOpacity onPress={() => Linking.openURL('https://travelapp.ar/privacidad/conductores').catch(() => {})}>
+              <Text style={{ fontSize: 12, fontFamily: 'Quicksand-SemiBold', color: Colors.primary, textDecorationLine: 'underline' }}>
+                Política de Privacidad
+              </Text>
+            </TouchableOpacity>
+          </View>
           <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Bold', color: '#94A3B8', textTransform: 'uppercase', letterSpacing: 0.5 }}>
             Miembro del ecosistema
           </Text>

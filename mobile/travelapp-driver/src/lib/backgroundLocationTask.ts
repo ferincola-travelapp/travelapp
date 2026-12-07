@@ -97,16 +97,18 @@ export async function syncBackgroundDriverContext(ctx: DriverBgContext | null): 
   } catch {}
 }
 
-export async function startDriverBackgroundLocation(): Promise<boolean> {
+export async function startDriverBackgroundLocation(allowSystemPrompt = false): Promise<boolean> {
   try {
     const fg = await Location.getForegroundPermissionsAsync();
     if (fg.status !== 'granted') {
+      if (!allowSystemPrompt) return false;
       const reqFg = await Location.requestForegroundPermissionsAsync();
       if (reqFg.status !== 'granted') return false;
     }
 
     const bg = await Location.getBackgroundPermissionsAsync();
     if (bg.status !== 'granted') {
+      if (!allowSystemPrompt) return false;
       const reqBg = await Location.requestBackgroundPermissionsAsync();
       if (reqBg.status !== 'granted') return false;
     }

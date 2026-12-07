@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 export default function HomeScreen({ navigation }: any) {
@@ -129,6 +129,37 @@ export default function HomeScreen({ navigation }: any) {
         <View style={styles.menuTextContainer}>
           <Text style={styles.menuTitle}>Mercado Pago OAuth & CBU</Text>
           <Text style={styles.menuSubtitle}>Configurar split automático instantáneo</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color="#64748B" />
+      </TouchableOpacity>
+
+      {/* Legales */}
+      <Text style={styles.sectionTitle}>Legales & Privacidad</Text>
+
+      <TouchableOpacity 
+        style={styles.menuRow}
+        onPress={() => Linking.openURL('https://travelapp.ar/terminos/afiliados').catch(() => {})}
+      >
+        <View style={styles.menuIconContainer}>
+          <Ionicons name="document-text-outline" size={22} color="#0A2A5B" />
+        </View>
+        <View style={styles.menuTextContainer}>
+          <Text style={styles.menuTitle}>Términos y Condiciones</Text>
+          <Text style={styles.menuSubtitle}>Condiciones del Programa de Afiliados</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color="#64748B" />
+      </TouchableOpacity>
+
+      <TouchableOpacity 
+        style={styles.menuRow}
+        onPress={() => Linking.openURL('https://travelapp.ar/privacidad/afiliados').catch(() => {})}
+      >
+        <View style={styles.menuIconContainer}>
+          <Ionicons name="lock-closed-outline" size={22} color="#0A2A5B" />
+        </View>
+        <View style={styles.menuTextContainer}>
+          <Text style={styles.menuTitle}>Política de Privacidad</Text>
+          <Text style={styles.menuSubtitle}>Protección de datos personales (Ley 25.326)</Text>
         </View>
         <Ionicons name="chevron-forward" size={20} color="#64748B" />
       </TouchableOpacity>

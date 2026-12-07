@@ -1,7 +1,8 @@
-export type BusinessUnitKey =
+﻿export type BusinessUnitKey =
   | "ecosistema"
   | "experience"
   | "travelcab"
+  | "conductores"
   | "rewards"
   | "afiliados"
   | "lunaviajera";
@@ -42,7 +43,7 @@ export const COMPANY_LEGAL_INFO = {
   telefonoOficial: "0810-220-0018",
   whatsappOficial: "+54 9 381 200-0712",
   whatsappUrl: "https://wa.me/5493812000712",
-  ultimaActualizacion: "22 de noviembre de 2026",
+  ultimaActualizacion: "7 de diciembre de 2026",
   aaipLeyendaAcceso:
     "El titular de los datos personales tiene la facultad de ejercer el derecho de acceso a los mismos en forma gratuita a intervalos no inferiores a seis meses, salvo que se acredite un interés legítimo al efecto conforme lo establecido en el artículo 14, inciso 3 de la Ley N.º 25.326.",
   aaipLeyendaOrganoControl:
@@ -117,111 +118,127 @@ export const LEGAL_UNITS: Record<BusinessUnitKey, BusinessUnitLegalProfile> = {
   ecosistema: {
     key: "ecosistema",
     slug: "ecosistema",
-    aliases: ["travelapp", "ecosistema", "ota", "travelmarket", "buses", "pasajes"],
-    name: "TravelApp Ecosistema & TravelMarket",
-    shortName: "TravelApp (OTA & Buses)",
-    tagline: "Turismo emisivo, paquetes turísticos, salidas grupales y boletería oficial de micros.",
+    aliases: ["travelapp", "ecosistema", "ota", "travelmarket", "buses", "pasajes", "usuarios"],
+    name: "TravelApp Ecosistema Unificado (Usuarios & Pasajeros)",
+    shortName: "TravelApp (Ecosistema)",
+    tagline: "Términos y Política de Privacidad unificados para usuarios de TravelApp, Experience, Rewards, Afiliados y TravelCab.",
     domain: "travelapp.ar",
     homeHref: "/landing/ecosistema",
     accentColor: "#0A2A5B",
     contactEmail: COMPANY_LEGAL_INFO.emailOficial,
     privacySummary:
-      "Protección de datos personales de viajeros, compradores de paquetes turísticos, usuarios de boletería de micros, postulantes de RRHH y usuarios de Travis IA en travelapp.ar.",
+      "Política de privacidad unificada del ecosistema (TravelApp, Experience, Rewards, Afiliados y TravelCab Pasajeros), incluyendo tratamiento estricto de datos sensibles de la Ficha de Viaje/Salud, documentos de identidad, grupo familiar y geolocalización.",
     termsSummary:
-      "Condiciones generales de contratación de paquetes emisivos, salidas grupales acompañadas, servicios turísticos y boletería oficial de micros en travelapp.ar.",
+      "Condiciones generales unificadas para usuarios y pasajeros de TravelApp (OTA y Boletería de Micros), Experience, Rewards, cupones de Afiliados y TravelCab Movilidad.",
     privacySections: [
       {
         id: "responsable",
-        title: "1. Responsable del Tratamiento",
+        title: "1. Responsable del Tratamiento y Alcance Unificado del Ecosistema",
         paragraphs: [
-          `El responsable de las bases de datos y del tratamiento de los datos personales recolectados a través de travelapp.ar, sus subdominios, aplicaciones móviles y canales oficiales es ${COMPANY_LEGAL_INFO.razonSocial}, CUIT ${COMPANY_LEGAL_INFO.cuit}, con domicilio fiscal y legal en ${COMPANY_LEGAL_INFO.domicilioFiscal}, teléfono ${COMPANY_LEGAL_INFO.telefonoOficial} y correo electrónico oficial ${COMPANY_LEGAL_INFO.emailOficial}.`,
-          "La presente Política de Privacidad aplica al portal institucional TravelApp, al catálogo TravelMarket (Turismo Emisivo), a la sección de Boletería Oficial de Micros (/buses) y a las gestiones comerciales, de atención al cliente y postulaciones laborales realizadas dentro de la plataforma.",
+          `El responsable de las bases de datos y del tratamiento de los datos personales recolectados en todo el ecosistema digital es ${COMPANY_LEGAL_INFO.razonSocial}, CUIT ${COMPANY_LEGAL_INFO.cuit}, con domicilio legal y fiscal en ${COMPANY_LEGAL_INFO.domicilioFiscal}, teléfono ${COMPANY_LEGAL_INFO.telefonoOficial}, correo electrónico oficial ${COMPANY_LEGAL_INFO.emailOficial} y Legajo AAIP N.º ${COMPANY_LEGAL_INFO.rnbdResponsableLegajo}.`,
+          "La presente Política de Privacidad rige de forma unificada para todos los usuarios, viajeros y pasajeros que utilicen nuestras plataformas web y aplicaciones móviles (Android e iOS): TravelApp & TravelMarket (travelapp.ar y boletería /buses), TravelApp Experience (experience.travelapp.ar), TravelApp Rewards (rewards.travelapp.ar), uso de cupones/enlaces de TravelApp Afiliados (afiliados.travelapp.ar), TravelCab Pasajeros (travelcab.ar y app TravelApp Cliente) y Coordinación de Grupos.",
         ],
       },
       {
         id: "datos-recolectados",
-        title: "2. Datos Personales que Recolectamos",
+        title: "2. Datos Personales Recolectados (Incluyendo Ficha de Cliente / Ficha de Viaje)",
         paragraphs: [
-          "Según los servicios que utilice, recolectamos únicamente los datos personales necesarios para gestionar su cuenta, sus reservas y las obligaciones legales aplicables:",
+          "Según los servicios del ecosistema que utilice, recolectamos únicamente los datos personales necesarios para gestionar su cuenta, su Ficha de Viaje, sus reservas y las obligaciones legales aplicables:",
         ],
         bullets: [
-          "Datos identificativos y de contacto: nombre y apellido, DNI o pasaporte, CUIT/CUIL, fecha de nacimiento, correo electrónico, número de teléfono y WhatsApp, domicilio y fotografía de perfil opcional.",
-          "Datos de reserva y viaje: destino, fechas, acompañantes, preferencias de alojamiento/transporte, número de boleto de micro para acreditación de puntos Rewards y requerimientos especiales de viaje.",
-          "Datos de pago y facturación: comprobantes de pago, identificadores de transacción y datos fiscales para emisión de facturas ante ARCA. TravelApp S.A.S. no almacena datos completos de tarjetas de crédito o débito, los cuales son procesados directamente por pasarelas certificadas (Mercado Pago, Nave Banco Galicia y Central de Pasajes).",
-          "Datos de comunicaciones y soporte: mensajes enviados a través de WhatsApp, webchat, Instagram, Messenger y llamadas telefónicas atendidas mediante central Anura Cloud PBX (las cuales pueden ser registradas y/o grabadas con fines de calidad y respaldo operativo).",
-          "Datos de postulaciones laborales (Trabajá con Nosotros): nombre, contacto, motivación, enlaces profesionales y Currículum Vitae adjunto cuando el usuario se postula voluntariamente a búsquedas de Recursos Humanos.",
-          "Datos técnicos y cookies: dirección IP, tipo de dispositivo, preferencias de moneda (ARS/USD), sesión de autenticación y consentimiento de cookies, detallados en nuestra Política de Cookies (/politica-de-cookies).",
+          "Datos identificativos y documentación oficial (con respaldo digital): nombre y apellido, tipo y número de documento (DNI, Pasaporte u otro), número y fecha de vencimiento de pasaporte, fecha de nacimiento, género, nacionalidad, ocupación, fotografía de perfil opcional y fotografías digitales del DNI (frente y dorso) y/o Pasaporte cargadas voluntariamente en la Ficha de Cliente para emitir pasajes, check-in y trámites migratorios.",
+          "Datos de contacto, domicilio y facturación (ARCA): correo electrónico, teléfono/WhatsApp, domicilio completo (calle, altura, departamento, ciudad, provincia y código postal), condición fiscal (Consumidor Final, Responsable Inscripto, Monotributista o Exento), CUIT/CUIL y razón social para facturación electrónica.",
+          "Grupo familiar, acompañantes y menores de edad: nombre completo, parentesco, DNI/Pasaporte, vencimiento de pasaporte, fecha de nacimiento, género y requerimientos dietarios de acompañantes. Cuando el usuario registre datos de menores de edad, declara ejercer la responsabilidad parental o tutela legal y otorga consentimiento expreso exclusivamente para la emisión de pasajes, reservas hoteleras, seguros de asistencia al viajero y controles migratorios.",
+          "Preferencias de viaje VIP, reservas y Rewards: preferencias de asiento, habitación, programa y número de viajero frecuente, historial de compras en TravelMarket y Experience, número de boleto de micro para acreditación de puntos y movimientos/canjes QR en TravelApp Rewards.",
+          "Geolocalización (GPS en primer plano) y permisos de dispositivo (TravelCab y App Móvil): ubicación precisa del dispositivo únicamente mientras la aplicación está en uso para identificar punto de origen, mostrar móviles cercanos, calcular rutas y seguir el traslado en tiempo real; acceso a cámara y galería (escaneo QR de vehículos/comercios y carga de documentos); notificaciones push; y autenticación biométrica local (Face ID / Huella), la cual es procesada exclusivamente por el sistema operativo de su dispositivo sin enviarse ni almacenarse en nuestros servidores.",
+          "Datos de pago, comunicaciones y postulaciones: comprobantes e identificadores de transacción (TravelApp S.A.S. no almacena datos completos de tarjetas, procesados por Mercado Pago, Nave Banco Galicia y Central de Pasajes), mensajes omnicanal con Travis IA y soporte (WhatsApp, webchat, Instagram, Messenger y llamadas vía Anura Cloud PBX), postulaciones laborales (CV) y cookies técnicas/analíticas (/politica-de-cookies).",
+        ],
+      },
+      {
+        id: "datos-sensibles-salud",
+        title: "3. Tratamiento Especial de Datos Sensibles (Ficha Médica, Salud y Emergencias)",
+        paragraphs: [
+          "En la sección Salud & Seguridad de la Ficha de Cliente / Ficha de Viaje, el usuario puede optar por informar datos catalogados como sensibles por el artículo 2 de la Ley N.º 25.326: alergias, condiciones médicas preexistentes, notas médicas, restricciones dietarias o alimentarias, requerimientos de asistencia de movilidad o accesibilidad, cobertura de seguro médico o asistencia al viajero (compañía aseguradora) y contacto de emergencia (nombre, teléfono y parentesco).",
+          "CONSENTIMIENTO EXPRESO Y FINALIDAD ESTRICTA: Conforme el artículo 7 de la Ley N.º 25.326, la carga de estos datos sensibles es estrictamente voluntaria y no condiciona el acceso básico a la plataforma. Se recolectan únicamente con el consentimiento expreso del titular y con la finalidad exclusiva de adaptar prestaciones turísticas o de transporte (menús especiales, asistencia en aeropuertos o traslados), emitir pólizas de asistencia al viajero y asistir al pasajero ante emergencias médicas.",
+          "RESGUARDO REFORZADO Y PROHIBICIÓN DE USO COMERCIAL: Los datos sensibles de salud cuentan con cifrado en tránsito (HTTPS/TLS) y controles estrictos de acceso basado en roles (RBAC). Bajo ninguna circunstancia serán utilizados para fines publicitarios, perfilado comercial ni cedidos a terceros ajenos a la prestación asistencial o turística contratada (pudiendo comunicarse únicamente a aseguradoras médicas, prestadores turísticos/aerolíneas o coordinadores asignados cuando sea indispensable para su atención o seguridad).",
         ],
       },
       {
         id: "finalidades",
-        title: "3. Finalidades del Tratamiento y Base Legal",
+        title: "4. Finalidades del Tratamiento y Base Legal",
         paragraphs: [
-          "Tratamos sus datos personales sobre la base de su consentimiento libre, expreso e informado (art. 5 Ley N.º 25.326), la ejecución de contratos de servicios turísticos y de transporte, y el cumplimiento de obligaciones legales y tributarias:",
+          "Tratamos sus datos personales sobre la base de su consentimiento libre, expreso e informado (art. 5 Ley N.º 25.326), la ejecución de contratos turísticos, de experiencias y de intermediación en movilidad, y el cumplimiento de obligaciones legales y fiscales:",
         ],
         bullets: [
-          "Cotizar, reservar, emitir vouchers y coordinar paquetes turísticos emisivos, salidas grupales acompañadas, traslados, alojamientos y seguros de asistencia al viajero.",
-          "Facilitar el acceso a la Boletería Oficial de Micros de larga distancia operada junto a Central de Pasajes y validar boletos para la acreditación de puntos TravelApp Rewards.",
-          "Facturar servicios ante ARCA, procesar reembolsos, gestionar solicitudes del Botón de Arrepentimiento y prevenir fraudes.",
-          "Brindar atención omnicanal 24/7 mediante Travis IA y asesores humanos, así como enviar avisos operativos sobre itinerarios, horarios o cambios de servicio.",
-          "Evaluar candidatos que envían su Currículum Vitae en procesos de selección de personal.",
-          "Remitir comunicaciones comerciales o promocionales únicamente cuando el usuario lo haya consentido o exista relación comercial previa, ofreciendo siempre un mecanismo sencillo de baja (art. 27 Ley N.º 25.326).",
+          "Cotizar, reservar, emitir vouchers y coordinar paquetes emisivos, salidas grupales acompañadas, experiencias receptivas, pasajes de micro (Central de Pasajes) y seguros de asistencia al viajero.",
+          "Conectar solicitudes de traslado en TravelCab con Conductores Independientes cercanos, brindar seguimiento en vivo, chat en viaje y monitoreo de seguridad 24/7.",
+          "Gestionar su Travel Wallet, acreditar y validar canjes QR de Puntos TravelApp Rewards y aplicar descuentos por códigos de Afiliados/Embajadores.",
+          "Emitir comprobantes fiscales ante ARCA, procesar reembolsos, atender solicitudes del Botón de Arrepentimiento, prevenir fraudes y brindar asistencia omnicanal 24/7 mediante Travis IA y asesores humanos.",
+          "Enviar comunicaciones promocionales únicamente cuando exista consentimiento o relación comercial previa, garantizando siempre un mecanismo simple y gratuito de baja (art. 27 Ley N.º 25.326).",
         ],
       },
       {
         id: "cesion-datos",
-        title: "4. Destinatarios y Cesión de Datos a Prestadores Turísticos",
+        title: "5. Destinatarios y Cesión Estrictamente Necesaria de Datos",
         paragraphs: [
-          `TravelApp S.A.S. no vende ni comercializa bases de datos personales. Sus datos únicamente podrán ser comunicados o cedidos en la medida estrictamente necesaria para ejecutar los servicios contratados a operadores mayoristas, aerolíneas, empresas de transporte terrestre, hoteles, compañías de asistencia al viajero, aseguradoras, procesadores de pago (Mercado Pago, Nave Banco Galicia) y autoridades competentes cuando medie requerimiento legal.`,
+          `TravelApp S.A.S. no vende, alquila ni comercializa bases de datos personales. Sus datos únicamente podrán ser comunicados en la medida estrictamente necesaria para ejecutar los servicios solicitados a operadores mayoristas, aerolíneas, hoteles, empresas de ómnibus, compañías de asistencia al viajero, conductores independientes asignados en TravelCab (limitado a nombre, origen/destino y contacto canalizado durante el viaje activo), comercios adheridos a Rewards (validación de canje QR), pasarelas de pago (Mercado Pago, Nave Banco Galicia y Central de Pasajes) y autoridades competentes cuando medie obligación legal o requerimiento judicial.`,
         ],
       },
       ...COMMON_PRIVACY_TAIL_SECTIONS,
     ],
     termsSections: [
       {
-        id: "objeto-identificacion",
-        title: "1. Identificación del Titular y Objeto",
+        id: "objeto-alcance-unificado",
+        title: "1. Identificación del Titular y Alcance Unificado del Ecosistema",
         paragraphs: [
-          `Los presentes Términos y Condiciones regulan el acceso, navegación y contratación de productos y servicios turísticos ofrecidos a través de travelapp.ar, TravelMarket (/marketplace) y la Boletería Oficial de Micros (/buses), operados por ${COMPANY_LEGAL_INFO.razonSocial}, CUIT ${COMPANY_LEGAL_INFO.cuit}, con domicilio en ${COMPANY_LEGAL_INFO.domicilioFiscal}.`,
-          "El acceso o contratación de cualquier servicio implica la lectura y aceptación plena de estos Términos y Condiciones, de la Política de Privacidad y de las condiciones particulares informadas en cada paquete, salida grupal o pasaje antes de confirmar la compra.",
+          `Los presentes Términos y Condiciones regulan de manera unificada el acceso, registro y uso por parte de usuarios, viajeros y pasajeros de todas las plataformas web y aplicaciones móviles operadas por ${COMPANY_LEGAL_INFO.razonSocial}, CUIT ${COMPANY_LEGAL_INFO.cuit}, con domicilio legal y fiscal en ${COMPANY_LEGAL_INFO.domicilioFiscal}:`,
+        ],
+        bullets: [
+          "TravelApp & TravelMarket (travelapp.ar, /marketplace y Boletería Oficial de Micros /buses): paquetes turísticos emisivos, salidas grupales acompañadas y pasajes de ómnibus.",
+          "TravelApp Experience (experience.travelapp.ar): excursiones, actividades receptivas y experiencias turísticas.",
+          "TravelApp Rewards (rewards.travelapp.ar): programa oficial de fidelización, Travel Wallet, Puntos Travel y canjes QR.",
+          "TravelApp Afiliados (afiliados.travelapp.ar): uso de cupones de descuento y enlaces promocionales de embajadores.",
+          "TravelCab Pasajeros (travelcab.ar y app TravelApp Cliente): intermediación tecnológica para movilidad urbana, Auto Rural Compartido (ARC) y traslados.",
         ],
       },
       {
-        id: "marco-turistico",
-        title: "2. Naturaleza de los Servicios Turísticos y Marco Legal Vigente",
+        id: "ota-buses-experience",
+        title: "2. TravelApp OTA, TravelMarket, Experience y Boletería de Micros",
         paragraphs: [
-          `${COMPANY_LEGAL_INFO.razonSocial} comercializa salidas grupales propias y actúa como intermediario comercial en la contratación de paquetes, alojamientos, pasajes, cruceros y servicios provistos por terceros operadores mayoristas, transportistas y hoteles, en el marco del Código Civil y Comercial de la Nación y la Ley N.º 24.240 de Defensa del Consumidor.`,
-          "En los servicios de terceros (aerolíneas, hoteles, operadores mayoristas y empresas de ómnibus), las condiciones de equipaje, cambios de horario, escalas, penalidades y reintegros se rigen además por las reglamentaciones del prestador efectivo y las normas aeronáuticas o de transporte terrestre aplicables, las cuales serán informadas de manera clara al viajero previo a la contratación.",
+          `${COMPANY_LEGAL_INFO.razonSocial} comercializa salidas grupales propias y actúa como intermediario comercial en la contratación de paquetes, alojamientos, cruceros, excursiones y servicios provistos por operadores mayoristas, aerolíneas, hoteles y prestadores locales, bajo el Código Civil y Comercial de la Nación y la Ley N.º 24.240 de Defensa del Consumidor.`,
+          "En la Boletería Oficial de Micros (/buses), la emisión de pasajes se realiza mediante integración oficial con Central de Pasajes; las condiciones de equipaje, cambios y devoluciones se rigen por la normativa de la CNRT y la empresa transportista elegida.",
+          "En TravelApp Experience, las actividades al aire libre o excursiones quedan sujetas a condiciones climáticas, cupos mínimos y horarios informados en cada voucher.",
         ],
       },
       {
-        id: "precios-pagos",
-        title: "3. Tarifas, Moneda, Impuestos y Medios de Pago",
+        id: "travelcab-pasajeros",
+        title: "3. TravelCab Pasajeros: Intermediación Tecnológica, Tarifas y Pagos",
         paragraphs: [
-          "Las tarifas se expresan en Pesos Argentinos (ARS) o Dólares Estadounidenses (USD), según el producto y moneda de origen del prestador, detallando los tributos, tasas e impuestos vigentes aplicables en la República Argentina al momento de la emisión.",
-          "Los pagos pueden efectuarse a través de Mercado Pago, Nave (Banco Galicia), transferencia bancaria u otros medios habilitados en cada oferta. Las señas abonadas congelan el cupo o tarifa únicamente en las condiciones expresamente informadas en el comprobante de reserva; los saldos impagos en moneda extranjera o sujetos a emisión aérea pueden variar hasta la emisión definitiva del ticket.",
+          "En la unidad TravelCab, TravelApp S.A.S. actúa exclusivamente como plataforma tecnológica de intermediación que conecta a Pasajeros con Conductores Independientes debidamente verificados. TravelApp S.A.S. no es empresa de transporte ni empleadora de los conductores.",
+          "Las tarifas mostradas en la aplicación antes de confirmar el viaje son determinadas por la plataforma sin opción de negociación, pudiendo ajustarse únicamente por demoras de espera superiores al período de cortesía, peajes o cambios de ruta solicitados por el pasajero. Los usuarios invitados pueden abonar en efectivo al conductor; los usuarios registrados pueden abonar en efectivo, transferencia, Mercado Pago o Puntos Rewards según disponibilidad.",
+          "El pasajero se compromete a mantener una conducta respetuosa, utilizar cinturón de seguridad, no transportar elementos ilícitos ni dañar el vehículo. Cancelaciones fuera del margen de tolerancia o inasistencia al punto de encuentro podrán generar cargos compensatorios.",
         ],
       },
       {
-        id: "boleteria-buses",
-        title: "4. Boletería Oficial de Micros (Central de Pasajes)",
+        id: "rewards-y-afiliados",
+        title: "4. Programa TravelApp Rewards y Cupones de Afiliados",
         paragraphs: [
-          "La comercialización de pasajes de ómnibus de larga distancia en /buses se realiza a través de la integración oficial con Central de Pasajes. El cobro, la emisión del E-Ticket y las políticas de devolución o cambio de pasajes de micro se rigen por las condiciones de Central de Pasajes y de la empresa transportista seleccionada, conforme la normativa de la CNRT.",
-          "El registro de boletos adquiridos en nuestra boletería para acreditar Puntos TravelApp Rewards está sujeto a verificación operativa y control anti-duplicado por número de boleto.",
+          "Los usuarios registrados acumulan Puntos Travel por reservas confirmadas, boletos de micro validados y traslados elegibles. Los puntos son personales, intransferibles, carecen de valor monetario fuera del ecosistema y no son canjeables por dinero en efectivo; su canje se valida presencialmente mediante código QR en comercios adheridos o dentro de las plataformas habilitadas.",
+          "Los cupones o enlaces de embajadores/afiliados aplican descuentos promocionales sujetos a vigencia, tope de uso y condiciones específicas de cada campaña, reservándose TravelApp S.A.S. la facultad de anular beneficios ante uso fraudulento o cuentas duplicadas.",
         ],
       },
       {
-        id: "cancelaciones-arrepentimiento",
-        title: "5. Cancelaciones, Documentación y Botón de Arrepentimiento",
+        id: "precios-documentacion-arrepentimiento",
+        title: "5. Precios, Documentación de Viaje y Botón de Arrepentimiento",
         paragraphs: [
-          "Conforme el artículo 34 de la Ley N.º 24.240, el artículo 1110 del Código Civil y Comercial de la Nación y la Resolución N.º 424/2020 de la Secretaría de Comercio Interior, el consumidor tiene derecho a revocar la aceptación de contrataciones efectuadas a distancia dentro de los diez (10) días corridos contados desde la celebración del contrato, sin costo ni penalidad, utilizando el Botón de Arrepentimiento disponible en el pie de página del sitio web.",
-          "Una vez enviada la solicitud de arrepentimiento, el sistema asigna un código de seguimiento y nuestro equipo responde dentro de las veinticuatro (24) horas hábiles gestionando la baja y el reembolso por el mismo medio de pago, salvo respecto de prestaciones ya consumidas o excepciones previstas legalmente. Fuera del plazo legal de arrepentimiento, las cancelaciones y no-show se regirán por la política particular informada en cada paquete o salida grupal.",
-          "Es exclusiva responsabilidad del pasajero contar con documentación personal y migratoria vigente (DNI, pasaporte, visas, permisos de menores y certificados sanitarios) exigida por las autoridades nacionales o extranjeras.",
+          "Las tarifas se expresan en Pesos Argentinos (ARS) o Dólares Estadounidenses (USD) detallando tributos vigentes. Es exclusiva responsabilidad del pasajero contar con documentación personal, sanitaria y migratoria vigente (DNI, pasaporte con vigencia mínima exigida, visas y autorizaciones de viaje para menores de edad) y verificar la veracidad de los datos cargados en su Ficha de Viaje.",
+          "Conforme el artículo 34 de la Ley N.º 24.240, el artículo 1110 del Código Civil y Comercial de la Nación y la Resolución SCI N.º 424/2020, el consumidor cuenta con el Botón de Arrepentimiento para revocar contrataciones a distancia dentro de los diez (10) días corridos desde la celebración del contrato, sin costo ni penalidad, siempre que el servicio no haya sido ya consumido o emitido bajo excepciones legales aplicables.",
         ],
       },
       ...COMMON_TERMS_TAIL_SECTIONS,
     ],
   },
+
 
   experience: {
     key: "experience",
@@ -321,10 +338,11 @@ export const LEGAL_UNITS: Record<BusinessUnitKey, BusinessUnitLegalProfile> = {
     ],
   },
 
+
   travelcab: {
     key: "travelcab",
     slug: "travelcab",
-    aliases: ["travelcab", "cab", "movilidad", "conductores", "choferes"],
+    aliases: ["travelcab", "cab", "movilidad", "pasajeros"],
     name: "TravelCab Movilidad",
     shortName: "TravelCab",
     tagline: "Plataforma de movilidad urbana, Auto Rural Compartido (ARC), traslados y gestión de flota.",
@@ -425,6 +443,173 @@ export const LEGAL_UNITS: Record<BusinessUnitKey, BusinessUnitLegalProfile> = {
     ],
   },
 
+  conductores: {
+    key: "conductores",
+    slug: "conductores",
+    aliases: ["conductores", "choferes", "driver", "travelcab-conductores"],
+    name: "TravelCab — Conductores Independientes",
+    shortName: "TravelCab Conductores",
+    tagline: "Acuerdo de uso de plataforma tecnológica para prestadores independientes de movilidad.",
+    domain: "travelcab.ar",
+    homeHref: "/landing/travelcab",
+    accentColor: "#FF5A19",
+    contactEmail: COMPANY_LEGAL_INFO.emailOficial,
+    privacySummary:
+      "Política de privacidad para Conductores Independientes de TravelCab (App TravelApp Conductor): geolocalización en primer y segundo plano, legajo documental, facturación y cesión a autoridades competentes.",
+    termsSummary:
+      "Términos y Condiciones de Uso de la Plataforma Tecnológica para Conductores Independientes (TravelCab): intermediación sin relación laboral, cobro directo y split, cuenta corriente semanal, membresía opcional, tarifas fijas y responsabilidad exclusiva del prestador.",
+    privacySections: [
+      {
+        id: "responsable-conductores",
+        title: "1. Responsable del Tratamiento y Alcance",
+        paragraphs: [
+          `El responsable del tratamiento de los datos personales recabados a través de la aplicación móvil TravelApp Conductor (ar.travelapp.driver), el sitio travelcab.ar y el panel de gestión es ${COMPANY_LEGAL_INFO.razonSocial}, CUIT ${COMPANY_LEGAL_INFO.cuit}, con domicilio legal y fiscal en ${COMPANY_LEGAL_INFO.domicilioFiscal}, correo oficial ${COMPANY_LEGAL_INFO.emailOficial} y Legajo AAIP N.º ${COMPANY_LEGAL_INFO.rnbdResponsableLegajo}.`,
+        ],
+      },
+      {
+        id: "datos-recolectados-conductores",
+        title: "2. Datos Personales, Documentación y Geolocalización (Background Location)",
+        paragraphs: [
+          "Para verificar su identidad, habilitar su cuenta como Prestador Independiente, liquidar operaciones y garantizar la seguridad vial, recolectamos y tratamos:",
+        ],
+        bullets: [
+          "Datos identificativos, fiscales y bancarios: nombre y apellido, DNI, fecha de nacimiento, domicilio, teléfono/WhatsApp, email, fotografía de perfil, CUIT/CUIL, constancia de inscripción ante ARCA, CBU/CVU, alias y vinculación OAuth de Mercado Pago para Split de Pagos.",
+          "Documentación habilitante del conductor y vehículo: Licencia de Conducir Profesional, Cédula Verde/Azul, RTO/VTV vigente, Póliza de Seguro Automotor Comercial de Transporte de Pasajeros y comprobante de pago al día, fotografías del vehículo, habilitación municipal/provincial (ej. SUTRAPA cuando corresponda), Certificado de Antecedentes Penales / Reincidencia y, cuando sea requerido por la normativa local, Certificado de Buena Conducta y Sanidad.",
+          "Geolocalización en primer y segundo plano: TravelApp Conductor recopila datos de ubicación GPS precisa incluso con la app en segundo plano o pantalla bloqueada, ÚNICAMENTE mientras el Conductor mantiene activado el estado 'En Línea' o durante un viaje en curso, para asignar solicitudes cercanas, calcular recorridos y tarifas, compartir ubicación en tiempo real con el pasajero asignado y operar el monitoreo satelital 24/7 y botón de pánico.",
+          "Registros operativos y de cumplimiento: horarios de conexión (control del tope máximo de 12 horas en 24 horas), tasas de aceptación y cancelación, trazas de recorridos, velocidades, calificaciones y movimientos de cuenta corriente o membresía.",
+        ],
+      },
+      {
+        id: "cesion-autoridades-conductores",
+        title: "3. Comunicación de Información a Municipalidades y Autoridades Competentes",
+        paragraphs: [
+          "El Conductor acepta y autoriza expresamente a TravelApp S.A.S. a compartir o informar de manera recurrente, periódica o extraordinaria, o ante cualquier requerimiento legal, administrativo o judicial, sus datos de identificación (nombre, apellido, DNI/CUIT), datos y dominio del vehículo, habilitaciones, tiempos de conexión, cantidad de viajes, recorridos y movimientos registrados ante Municipalidades, organismos reguladores de transporte, fuerzas de seguridad, ARCA o tribunales competentes.",
+        ],
+      },
+      ...COMMON_PRIVACY_TAIL_SECTIONS,
+    ],
+    termsSections: [
+      {
+        id: "naturaleza-intermediacion",
+        title: "1. Naturaleza de la Plataforma y Rol Exclusivo de Intermediación Tecnológica",
+        paragraphs: [
+          `${COMPANY_LEGAL_INFO.razonSocial} (CUIT ${COMPANY_LEGAL_INFO.cuit}, en adelante "TravelApp" o "TravelCab") es titular y operadora de la plataforma tecnológica TravelCab (sitio web y aplicación móvil TravelApp Conductor), cuyo único objeto es brindar un servicio de intermediación tecnológica y despacho digital que conecta solicitudes de traslado de usuarios/pasajeros con Conductores Independientes.`,
+          "TravelApp S.A.S. NO presta servicios de transporte de pasajeros, taxi, remís, transfer ni logística, NO posee flota propia de vehículos ni asume el carácter de empresa transportista. Cada traslado es contratado y ejecutado exclusivamente por el Conductor Independiente por su propia cuenta, orden, cargo y riesgo.",
+        ],
+      },
+      {
+        id: "inexistencia-relacion-laboral",
+        title: "2. Inexistencia de Relación Laboral, Dependencia, Sociedad o Franquicia",
+        paragraphs: [
+          "La aceptación de los presentes Términos configura exclusivamente un vínculo comercial autónomo de licencia de uso de plataforma tecnológica entre partes independientes. No existe relación de dependencia laboral (Ley N.º 20.744), subordinación técnica, jurídica ni económica, sociedad, mandato, representación, agencia ni franquicia entre TravelApp S.A.S. y el Conductor.",
+          "El Conductor no está sujeto a exclusividad alguna y conserva plena libertad para utilizar otras plataformas digitales o prestar servicios particulares por fuera de TravelCab. En caso de que el Conductor se vincule mediante el código de un Supervisor de Flota o propietario de vehículo, dicha relación privada es totalmente ajena a TravelApp S.A.S., no existiendo vínculo laboral ni solidaridad alguna respecto de TravelApp S.A.S.",
+        ],
+      },
+      {
+        id: "libertad-conexion-cancelaciones",
+        title: "3. Libertad de Conexión, Límite de Seguridad Vial (12 hs) y Penalidades por Cancelación",
+        paragraphs: [
+          "El Conductor decide libremente cuándo, dónde y por cuánto tiempo conectarse a la aplicación, sin obligación de cumplir horarios fijos, turnos mínimos ni volúmenes mínimos de viajes.",
+          "Por razones estrictas de seguridad vial y prevención de fatiga, el tiempo máximo de conexión operativa permitido en la plataforma es de doce (12) horas dentro de un período de veinticuatro (24) horas, pudiendo el sistema pausar o restringir nuevas asignaciones al alcanzarse dicho tope.",
+          "El Conductor tiene libertad para aceptar o rechazar solicitudes antes de confirmarlas. No obstante, una vez aceptado un viaje en cualquiera de sus modalidades (Movilidad Urbana, ARC o Traslado Programado / Transfer), el Conductor asume el compromiso de completarlo. La cancelación injustificada de viajes ya aceptados o una tasa de cancelación elevada dará lugar a penalidades operativas, restricción temporal de asignaciones o baja de la cuenta, salvo excepciones debidamente comprobables que ameriten la cancelación (emergencia médica, siniestro vial, falla mecánica grave o fuerza mayor acreditada).",
+        ],
+      },
+      {
+        id: "categorias-criterio-travelapp",
+        title: "4. Modalidades de Servicio y Criterio Exclusivo de Selección de TravelApp S.A.S.",
+        paragraphs: [
+          "La plataforma opera distintas modalidades de movilidad: (a) Movilidad Urbana (Standard, Premium, VIP); (b) Movilidad Interurbana / Auto Rural Compartido (ARC); y (c) Traslados o Transfer (Aeropuerto, Terminal, Corporativos y Programados).",
+          "La habilitación, permanencia, ascenso o remoción del Conductor en cada categoría o modalidad de servicio es facultad exclusiva y discrecional de TravelApp S.A.S., determinada según criterios internos de antigüedad y estado del vehículo, documentación vigente, evaluación de calidad, zona geográfica, tasa de cancelación y necesidades operativas, sin obligación de justificar decisiones ni garantizar cupos o volumen mínimo de demanda.",
+        ],
+      },
+      {
+        id: "tarifas-fijas-sin-negociacion",
+        title: "5. Tarifas Determinadas por la Plataforma (Sin Negociación)",
+        paragraphs: [
+          "Las tarifas de todos los viajes en sus distintas categorías y modalidades son calculadas y fijadas exclusivamente por la plataforma TravelCab conforme los cuadros tarifarios y parámetros algorítmicos vigentes. No se encuentra habilitada la negociación de tarifas entre Conductor y pasajero.",
+          "El Conductor se obliga a respetar y percibir exactamente el importe final indicado por la aplicación al concluir el trayecto (más peajes o adicionales válidos informados por la app cuando corresponda), quedando estrictamente prohibido exigir sumas superiores, cobrar recargos arbitrarios o pactar importes por fuera de la plataforma.",
+        ],
+      },
+      {
+        id: "cobros-directos-split",
+        title: "6. Modalidades de Cobro al Pasajero: Pago Directo y Split de Pagos (Mercado Pago)",
+        paragraphs: [
+          "El Conductor percibe el precio de sus servicios de transporte mediante las siguientes vías:",
+        ],
+        bullets: [
+          "Efectivo o transferencia directa: cuando el pasajero abona en efectivo o mediante transferencia directa a la cuenta bancaria/CBU/CVU/alias del Conductor, el cobro es percibido íntegramente y en forma directa por el Conductor, bajo su exclusiva responsabilidad.",
+          "Pagos digitales en plataforma (Mercado Pago Split): cuando el pasajero abona electrónicamente a través de la app y el Conductor tiene vinculada su cuenta de Mercado Pago mediante OAuth, los fondos se procesan mediante Split de Pagos automático, acreditándose directamente al Conductor la proporción correspondiente al traslado y reteniéndose la comisión tecnológica y/o saldos exigibles de Cuenta Corriente.",
+        ],
+      },
+      {
+        id: "cuenta-corriente-y-membresia",
+        title: "7. Cuenta Corriente (Comisión Semanal) y Membresía Opcional",
+        paragraphs: [
+          "Para remunerar a TravelApp S.A.S. por la licencia y uso de la plataforma tecnológica, el Conductor opera bajo el esquema de Cuenta Corriente por Comisión, o bien puede optar voluntariamente al momento del alta por el esquema de Membresía:",
+        ],
+        bullets: [
+          "Cuenta Corriente por Comisión: por cada viaje completado se devenga la comisión de intermediación vigente a favor de TravelApp S.A.S. Las comisiones correspondientes a viajes cobrados en efectivo o transferencia directa generan saldo deudor en la Cuenta Corriente del Conductor, cuya cancelación y liquidación es obligatoria con periodicidad SEMANAL.",
+          "Tope de crédito negativo y bloqueo automático: la Cuenta Corriente cuenta con un límite de crédito negativo asignado dinámicamente según el comportamiento de pagos del Conductor. Al alcanzarse dicho límite, la aplicación bloqueará automáticamente el ofrecimiento de viajes en efectivo/transferencia y habilitará únicamente viajes con pagos digitales (Mercado Pago) hasta saldar el crédito negativo. Si transcurrieran veinticuatro (24) horas sin aceptar viajes digitales ni cancelar el saldo adeudado, la cuenta será bloqueada preventivamente.",
+          "Membresía Opcional: a elección del Conductor al momento del alta (o habilitación comercial vigente), podrá contratar una Membresía semanal, quincenal o mensual con pago por adelantado. El monto abonado en concepto de Membresía NO es reembolsable bajo ninguna circunstancia (incluyendo falta de conexión, menor demanda o suspensión por incumplimiento).",
+          "Condiciones de la Membresía: la Membresía no impone límite de conexión (respetando el máximo de 12 horas diarias de seguridad vial), pero mantiene vigentes las penalidades por tasa de cancelación. Los servicios y categorías habilitados para operar bajo Membresía son definidos exclusivamente a criterio de TravelApp S.A.S.",
+        ],
+      },
+      {
+        id: "obligaciones-fiscales-facturacion",
+        title: "8. Responsabilidad Fiscal Exclusiva y Facturación al Pasajero (ARCA)",
+        paragraphs: [
+          "El Conductor es el único responsable de su situación tributaria, impositiva y previsional ante ARCA (Monotributo o Responsable Inscripto), organismos recaudadores provinciales (Ingresos Brutos) y municipales.",
+          "Queda expresamente establecido que el único sujeto obligado y habilitado a emitir factura o comprobante fiscal al pasajero por la prestación del servicio de transporte es el Conductor. TravelApp S.A.S. únicamente emitirá factura al Conductor por el importe correspondiente a la comisión de intermediación tecnológica o membresía abonada.",
+        ],
+      },
+      {
+        id: "documentacion-habilitante",
+        title: "9. Documentación Obligatoria, Habilitaciones y Seguros",
+        paragraphs: [
+          "Para acceder y permanecer activo en TravelCab, el Conductor debe presentar y mantener permanentemente vigentes, verídicos y cargados en la plataforma:",
+        ],
+        bullets: [
+          "Licencia de Conducir Profesional vigente acorde a la jurisdicción.",
+          "Cédula de Identificación del Automotor (Verde o Azul autorizada) y RTO/VTV vigente.",
+          "Póliza de Seguro Automotor Comercial vigente con cobertura específica para transporte de pasajeros y comprobante de pago al día.",
+          "Constancia de inscripción fiscal ante ARCA y habilitación municipal o provincial aplicable (como SUTRAPA o ente local correspondiente).",
+          "Certificado de Antecedentes Penales / Reincidencia y, cuando corresponda, Certificado de Buena Conducta y Sanidad.",
+        ],
+      },
+      {
+        id: "exclusion-responsabilidad-indemnidad",
+        title: "10. Exclusión Total de Responsabilidad e Indemnidad (Multas y Siniestros)",
+        paragraphs: [
+          "TravelApp S.A.S. queda expresamente excluida de toda responsabilidad civil, penal, administrativa, laboral, previsional y fiscal derivada de la actividad del Conductor. TravelApp S.A.S. no responde por multas de tránsito, infracciones, actas municipales o provinciales, secuestros o retenciones de vehículos, siniestros viales, daños a terceros o pasajeros, robos ni deficiencias o rechazos de cobertura de la compañía aseguradora del Conductor.",
+          "El Conductor se obliga a mantener totalmente indemne a TravelApp S.A.S., sus socios, administradores, empleados y supervisores frente a cualquier reclamo, demanda, multa, sanción administrativa o gasto legal (incluidos honorarios profesionales) originado por su conducción, su vehículo, su documentación o su relación con pasajeros y terceros.",
+        ],
+      },
+      {
+        id: "compartir-informacion-autoridades",
+        title: "11. Monitoreo y Facultad de Informar a Municipalidades y Organismos Públicos",
+        paragraphs: [
+          "El Conductor autoriza expresamente a TravelApp S.A.S. a registrar y almacenar su actividad operativa y a compartir libremente información de nombre y apellido, DNI/CUIT, vehículo y dominio, tiempos de conexión, recorridos, horarios y movimientos registrados con cualquier Municipalidad, autoridad de transporte, organismo fiscal o autoridad gubernamental o judicial que lo requiera, ya sea de manera recurrente, periódica, extraordinaria o mediante requerimiento legal específico.",
+        ],
+      },
+      {
+        id: "desactivacion-sin-causa",
+        title: "12. Suspensión, Desactivación y Rescisión Sin Expresión de Causa",
+        paragraphs: [
+          "Cualquiera de las partes podrá dar por terminada la relación comercial y solicitar o ejecutar la desactivación definitiva de la cuenta en cualquier momento, sin necesidad de expresión de causa, sin preaviso y sin derecho a indemnización alguna por lucro cesante, pérdida de clientela o daños derivados.",
+          "Asimismo, TravelApp S.A.S. podrá suspender o dar de baja la cuenta de forma inmediata ante documentación vencida o apócrifa, falta de pago de Cuenta Corriente vencido el plazo de 24 horas, manipulación de GPS o tarifas, tasa excesiva de cancelación, bajas calificaciones reiteradas o incidentes de seguridad.",
+        ],
+      },
+      {
+        id: "propiedad-ley-jurisdiccion-conductores",
+        title: "13. Propiedad Intelectual, Ley Aplicable y Jurisdicción Exclusiva",
+        paragraphs: [
+          `El software, marcas, isotipos y sistemas de TravelCab son propiedad exclusiva de ${COMPANY_LEGAL_INFO.razonSocial}. Se otorga al Conductor una licencia limitada, personal, revocable, no exclusiva e intransferible para operar la aplicación durante la vigencia de su habilitación.`,
+          `Estos Términos se rigen por las leyes de la República Argentina. Para toda controversia derivada de su validez, interpretación, cumplimiento o terminación, las partes se someten irrevocablemente a la jurisdicción exclusiva de los Tribunales Ordinarios de la ciudad de San Miguel de Tucumán, Provincia de Tucumán, renunciando expresamente a cualquier otro fuero o jurisdicción.`,
+        ],
+      },
+    ],
+  },
+
   rewards: {
     key: "rewards",
     slug: "rewards",
@@ -509,6 +694,7 @@ export const LEGAL_UNITS: Record<BusinessUnitKey, BusinessUnitLegalProfile> = {
     ],
   },
 
+
   afiliados: {
     key: "afiliados",
     slug: "afiliados",
@@ -589,6 +775,7 @@ export const LEGAL_UNITS: Record<BusinessUnitKey, BusinessUnitLegalProfile> = {
       ...COMMON_TERMS_TAIL_SECTIONS,
     ],
   },
+
 
   lunaviajera: {
     key: "lunaviajera",
@@ -672,12 +859,14 @@ export const LEGAL_UNITS: Record<BusinessUnitKey, BusinessUnitLegalProfile> = {
       ...COMMON_TERMS_TAIL_SECTIONS,
     ],
   },
+
 };
 
 export const BUSINESS_UNIT_ORDER: BusinessUnitKey[] = [
   "ecosistema",
   "experience",
   "travelcab",
+  "conductores",
   "rewards",
   "afiliados",
   "lunaviajera",

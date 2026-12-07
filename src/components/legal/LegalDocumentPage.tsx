@@ -35,6 +35,7 @@ const CMS_DOC_MAP: Record<BusinessUnitKey, { collectionName: string; docId: stri
   ecosistema: { collectionName: "cms", docId: "landing_ecosistema" },
   experience: { collectionName: "cms", docId: "landing_experience" },
   travelcab: { collectionName: "cms", docId: "landing_travelcab" },
+  conductores: { collectionName: "cms", docId: "landing_travelcab" },
   rewards: { collectionName: "cms", docId: "landing_rewards" },
   afiliados: { collectionName: "cms_blocks", docId: "landing_afiliados" },
   lunaviajera: { collectionName: "cms", docId: "landing_lunaviajera" },

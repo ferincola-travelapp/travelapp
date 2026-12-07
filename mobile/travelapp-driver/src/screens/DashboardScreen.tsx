@@ -72,6 +72,7 @@ export default function DashboardScreen() {
   // Taxímetro de viaje libre (Modo Taxi)
   const [taximeterVisible, setTaximeterVisible] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [showBgDisclosureModal, setShowBgDisclosureModal] = useState(false);
   const [taximeterStep, setTaximeterStep] = useState<'idle' | 'running' | 'summary'>('idle');
   const [taxiSeconds, setTaxiSeconds] = useState(0);
   const [taxiDistance, setTaxiDistance] = useState(0.0);
@@ -1022,6 +1023,13 @@ export default function DashboardScreen() {
           return Alert.alert('GPS Desactivado 📡', 'Por favor activá la Ubicación / GPS de tu teléfono para ponerte en línea.');
         }
 
+        const bgPerm = await Location.getBackgroundPermissionsAsync().catch(() => null);
+        const disclosureHandled = await AsyncStorage.getItem('travelapp_driver_bg_disclosure_v1').catch(() => null);
+        if (bgPerm?.status !== 'granted' && !disclosureHandled) {
+          setShowBgDisclosureModal(true);
+          return;
+        }
+
         setIsOnline(true);
       } catch (err) {
         console.warn("Error toggling online:", err);
@@ -1366,6 +1374,56 @@ export default function DashboardScreen() {
           </View>
         )}
       </View>
+
+      {/* MODAL DIVULGACIÓN DESTACADA UBICACIÓN EN SEGUNDO PLANO (GOOGLE PLAY) */}
+      <Modal
+        visible={showBgDisclosureModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowBgDisclosureModal(false)}
+      >
+        <View style={styles.qrModalOverlay}>
+          <View style={styles.qrModalCard}>
+            <View style={[styles.qrModalIconBox, { alignSelf: 'center', marginBottom: 12 }]}>
+              <Ionicons name="location" size={26} color="#0284C7" />
+            </View>
+            <Text style={{ fontSize: 18, fontFamily: 'Quicksand-Bold', color: '#0F172A', textAlign: 'center', marginBottom: 10 }}>
+              Uso de ubicación en segundo plano
+            </Text>
+            <Text style={{ fontSize: 14, fontFamily: 'Quicksand-Medium', color: '#334155', textAlign: 'center', lineHeight: 20, marginBottom: 12 }}>
+              TravelApp Conductor recopila datos de tu ubicación incluso cuando la app está cerrada o no está en uso (por ejemplo, mientras navegás con Waze o Google Maps) únicamente mientras estés en línea.
+            </Text>
+            <Text style={{ fontSize: 13, fontFamily: 'Quicksand-Medium', color: '#475569', textAlign: 'center', lineHeight: 19, marginBottom: 18 }}>
+              Esto permite asignarte solicitudes de viaje cercanas y compartir tu recorrido en tiempo real con el pasajero. Al desconectarte, el seguimiento se detiene.
+            </Text>
+            <TouchableOpacity
+              style={[styles.qrDoneButton, { marginBottom: 10 }]}
+              onPress={async () => {
+                setShowBgDisclosureModal(false);
+                await AsyncStorage.setItem('travelapp_driver_bg_disclosure_v1', 'accepted').catch(() => {});
+                await Location.requestBackgroundPermissionsAsync().catch(() => null);
+                setIsOnline(true);
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 15, fontFamily: 'Quicksand-Bold' }}>
+                Continuar y permitir
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{ paddingVertical: 10, width: '100%', alignItems: 'center' }}
+              onPress={async () => {
+                setShowBgDisclosureModal(false);
+                await AsyncStorage.setItem('travelapp_driver_bg_disclosure_v1', 'declined').catch(() => {});
+                setIsOnline(true);
+              }}
+            >
+              <Text style={{ color: '#64748B', fontSize: 14, fontFamily: 'Quicksand-SemiBold' }}>
+                Ahora no (solo con la app abierta)
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* MODAL MI CÓDIGO QR DE VENTANILLA */}
       <Modal

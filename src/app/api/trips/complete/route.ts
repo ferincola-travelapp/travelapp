@@ -88,8 +88,12 @@ export async function POST(req: NextRequest) {
         ? `Comisión Transferencia ${commissionPct}% · Viaje ${tripId.slice(0, 6)}`
         : `Comisión Efectivo ${commissionPct}% · Viaje ${tripId.slice(0, 6)}`;
     } else if (isMercadoPago && trip.mpSplitApplied) {
-      balanceDelta = 0;
-      txConcept = `Viaje MP Split liquidado al instante · Viaje ${tripId.slice(0, 6)}`;
+      const debtRecovered = Math.max(0, Number(trip.mpDebtRecovered || 0));
+      balanceDelta = debtRecovered;
+      txConcept =
+        debtRecovered > 0
+          ? `MP Split + Recupero de Saldo Negativo ($${debtRecovered.toLocaleString('es-AR')}) · Viaje ${tripId.slice(0, 6)}`
+          : `Viaje MP Split liquidado al instante · Viaje ${tripId.slice(0, 6)}`;
     } else {
       balanceDelta = driverNet;
       txConcept = `Crédito Viaje Digital (${commissionPct}% desc.) · Viaje ${tripId.slice(0, 6)}`;

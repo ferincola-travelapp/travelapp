@@ -15,6 +15,8 @@ const MENU_ITEMS = [
   { icon: 'star-outline', label: 'Mis rewards', route: 'Rewards' },
   { icon: 'time-outline', label: 'Historial de viajes', route: 'History' },
   { icon: 'chatbubbles-outline', label: 'Asistente Virtual (Travis AI)', route: 'Chat' },
+  { icon: 'document-text-outline', label: 'Términos y Condiciones', url: 'https://travelapp.ar/terminos' },
+  { icon: 'lock-closed-outline', label: 'Política de Privacidad', url: 'https://travelapp.ar/privacidad' },
 ];
 
 export default function ProfileScreen() {
@@ -323,6 +325,8 @@ export default function ProfileScreen() {
                   setSupportModalVisible(true);
                 } else if (item.action === 'safety') {
                   setSafetyModalVisible(true);
+                } else if ((item as any).url) {
+                  Linking.openURL((item as any).url).catch(() => {});
                 } else if (item.route) {
                   navigation.navigate(item.route);
                 }

@@ -13,8 +13,15 @@
       "bundleIdentifier": "ar.travelapp.client",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "UIBackgroundModes": ["remote-notification"],
-        "LSApplicationQueriesSchemes": ["mercadopago", "whatsapp", "tel", "mailto"],
+        "UIBackgroundModes": [
+          "remote-notification"
+        ],
+        "LSApplicationQueriesSchemes": [
+          "mercadopago",
+          "whatsapp",
+          "tel",
+          "mailto"
+        ],
         "NSCameraUsageDescription": "TravelApp necesita usar la cámara para escanear el código QR del chofer y capturar fotos de documentación.",
         "NSPhotoLibraryUsageDescription": "TravelApp necesita acceso a la galería para subir comprobantes y documentos.",
         "NSLocationWhenInUseUsageDescription": "TravelApp necesita tu ubicación para encontrarte en el mapa, mostrarte conductores cercanos y calcular la ruta de tu viaje.",
@@ -68,6 +75,14 @@
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
           "backgroundColor": "#0B192C"
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
         }
       ]
     ],

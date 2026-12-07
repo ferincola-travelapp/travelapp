@@ -237,9 +237,9 @@ const LANDING_DATA_FALLBACK = {
     description: "La red de movilidad urbana corporativa y particular más segura, confiable y moderna. Llevándote a donde necesitas estar, de la mejor manera posible.",
     copyright: "© 2026 TravelCab. Todos los derechos reservados. Una marca de TravelApp s.a.s.",
     legalLinks: [
-      { text: "Términos de Uso", url: "#" },
-      { text: "Política de Cookies", url: "#" },
-      { text: "Política de Privacidad", url: "#" }
+      { text: "Términos de Uso", url: "/terminos/travelcab" },
+      { text: "Política de Cookies", url: "/politica-de-cookies" },
+      { text: "Política de Privacidad", url: "/privacidad/travelcab" }
     ]
   }
 };
@@ -2752,25 +2752,33 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
               <h3 className="text-xl font-black text-tech-blue border-b border-slate-100 pb-3 flex items-center gap-2">
                 {legalModal.type === 'about' ? <Info className="h-6 w-6 text-vial-orange" /> : <Shield className="h-6 w-6 text-vial-orange" />}
                 {legalModal.type === 'about' && 'Quiénes Somos — TravelCab'}
-                {legalModal.type === 'terms' && 'Términos y Condiciones Generales'}
-                {legalModal.type === 'privacy' && 'Políticas de Privacidad'}
+                {legalModal.type === 'terms' && (viewMode === 'driver' ? 'Términos y Condiciones — Conductores Independientes' : 'Términos y Condiciones Generales')}
+                {legalModal.type === 'privacy' && (viewMode === 'driver' ? 'Políticas de Privacidad — Conductores' : 'Políticas de Privacidad')}
               </h3>
               <div className="text-xs text-slate-600 leading-relaxed space-y-4 whitespace-pre-line font-medium">
                 {legalModal.type === 'about' && (cmsData.legales?.quienesSomos || DEFAULT_CMS_DATA.legales.quienesSomos)}
                 {legalModal.type === 'terms' &&
-                  (cmsData.legales?.terminosCondiciones?.trim()?.length > 1000
-                    ? cmsData.legales.terminosCondiciones
-                    : DEFAULT_CMS_DATA.legales.terminosCondiciones)}
+                  (viewMode === 'driver'
+                    ? getDefaultTermsText('conductores')
+                    : (cmsData.legales?.terminosCondiciones?.trim()?.length > 1000
+                        ? cmsData.legales.terminosCondiciones
+                        : DEFAULT_CMS_DATA.legales.terminosCondiciones))}
                 {legalModal.type === 'privacy' &&
-                  (cmsData.legales?.politicasPrivacidad?.trim()?.length > 1200
-                    ? cmsData.legales.politicasPrivacidad
-                    : DEFAULT_CMS_DATA.legales.politicasPrivacidad)}
+                  (viewMode === 'driver'
+                    ? getDefaultPrivacyText('conductores')
+                    : (cmsData.legales?.politicasPrivacidad?.trim()?.length > 1200
+                        ? cmsData.legales.politicasPrivacidad
+                        : DEFAULT_CMS_DATA.legales.politicasPrivacidad))}
               </div>
             </div>
             <div className="pt-4 border-t border-slate-100 mt-4 flex flex-wrap items-center justify-between gap-3">
               {legalModal.type !== 'about' ? (
                 <Link
-                  href={legalModal.type === 'privacy' ? '/privacidad/travelcab' : '/terminos/travelcab'}
+                  href={
+                    legalModal.type === 'privacy'
+                      ? (viewMode === 'driver' ? '/privacidad/conductores' : '/privacidad/travelcab')
+                      : (viewMode === 'driver' ? '/terminos/conductores' : '/terminos/travelcab')
+                  }
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0a2a5b] hover:underline"
                 >
                   <span>Abrir página legal completa</span>

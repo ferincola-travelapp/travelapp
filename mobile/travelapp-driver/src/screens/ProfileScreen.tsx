@@ -418,6 +418,8 @@ export default function ProfileScreen() {
     { icon: 'document-text-outline', label: 'Documentación al día', action: () => setDocsModalVisible(true) },
     { icon: 'notifications-outline', label: 'Notificaciones', action: () => navigation.navigate('Notifications') },
     { icon: 'help-circle-outline', label: 'Soporte y ayuda', action: () => setSupportModalVisible(true) },
+    { icon: 'document-text-outline', label: 'Términos y Condiciones', action: () => Linking.openURL('https://travelapp.ar/terminos/conductores').catch(() => {}) },
+    { icon: 'lock-closed-outline', label: 'Política de Privacidad', action: () => Linking.openURL('https://travelapp.ar/privacidad/conductores').catch(() => {}) },
   ];
 
   return (

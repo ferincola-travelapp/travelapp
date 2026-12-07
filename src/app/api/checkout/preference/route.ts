@@ -158,9 +158,13 @@ export async function POST(req: NextRequest) {
     let sellerOAuthConnected = false;
     let driverCollectorId: string | null = null;
 
+    let pendingDriverDebt = 0;
     if (resolvedDriverId) {
       try {
-        const driverMp = await getValidDriverMpToken(resolvedDriverId);
+        const [driverMp, driverSnap] = await Promise.all([
+          getValidDriverMpToken(resolvedDriverId),
+          adminAwareGetDoc('drivers', resolvedDriverId, authRes.idToken).catch(() => null),
+        ]);
         if (
           driverMp.linked &&
           driverMp.accessToken &&
@@ -170,8 +174,12 @@ export async function POST(req: NextRequest) {
           sellerOAuthConnected = true;
           driverCollectorId = driverMp.collectorId;
         }
+        const rawBalance = Number(driverSnap?.exists ? driverSnap.data()?.currentCommissionBalance || 0 : 0);
+        if (rawBalance < 0) {
+          pendingDriverDebt = Math.abs(Math.round(rawBalance));
+        }
       } catch (err) {
-        console.warn('[MP Preference] No se pudo consultar token MP del conductor:', err);
+        console.warn('[MP Preference] No se pudo consultar token MP / saldo del conductor:', err);
       }
     }
 
@@ -227,10 +235,16 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const marketplaceFee =
+    const maxAllowedFee = Math.max(0, numAmount - 1);
+    const baseCommissionFee =
       sellerOAuthConnected && commissionPct > 0
-        ? Math.max(0, Math.min(numAmount - 1, Math.round(numAmount * (commissionPct / 100))))
+        ? Math.min(maxAllowedFee, Math.round(numAmount * (commissionPct / 100)))
         : 0;
+    const debtRecovered =
+      sellerOAuthConnected && pendingDriverDebt > 0
+        ? Math.max(0, Math.min(pendingDriverDebt, maxAllowedFee - baseCommissionFee))
+        : 0;
+    const marketplaceFee = sellerOAuthConnected ? baseCommissionFee + debtRecovered : 0;
 
     const tripSig = isTravelCab && tripId ? signTripCheckoutSig(String(tripId)) : '';
     const safeCustomCallback = isSafeRedirectUrl(callbackUrl, baseOrigin)
@@ -287,6 +301,8 @@ export async function POST(req: NextRequest) {
           driver_id: resolvedDriverId || undefined,
           split_applied: sellerOAuthConnected,
           commission_pct: commissionPct,
+          base_commission_fee: baseCommissionFee,
+          debt_recovered: debtRecovered,
           marketplace_fee: marketplaceFee,
         },
       };
@@ -322,6 +338,8 @@ export async function POST(req: NextRequest) {
               mpSplitApplied: sellerOAuthConnected,
               mpDriverCollectorId: driverCollectorId || null,
               mpCommissionPct: commissionPct,
+              mpBaseCommissionFee: baseCommissionFee,
+              mpDebtRecovered: debtRecovered,
               mpMarketplaceFee: marketplaceFee,
             }
           ).catch((tripErr) => {

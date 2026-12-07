@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  ActivityIndicator, KeyboardAvoidingView, Platform, Alert, ScrollView,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Alert, ScrollView, Linking,
 } from 'react-native';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile } from 'firebase/auth';
 import { auth } from '../lib/firebase';
@@ -235,6 +235,20 @@ export default function LoginScreen() {
                 </Text>
               </TouchableOpacity>
             )}
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, marginTop: 14 }}>
+              <TouchableOpacity onPress={() => Linking.openURL('https://travelapp.ar/terminos/ecosistema').catch(() => {})}>
+                <Text style={[styles.footerLinkText, { fontSize: 12, textDecorationLine: 'underline' }]}>
+                  Términos y Condiciones
+                </Text>
+              </TouchableOpacity>
+              <Text style={[styles.footerLinkText, { fontSize: 12 }]}>·</Text>
+              <TouchableOpacity onPress={() => Linking.openURL('https://travelapp.ar/privacidad/ecosistema').catch(() => {})}>
+                <Text style={[styles.footerLinkText, { fontSize: 12, textDecorationLine: 'underline' }]}>
+                  Política de Privacidad
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </ScrollView>

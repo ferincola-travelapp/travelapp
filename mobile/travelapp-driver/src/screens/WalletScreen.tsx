@@ -162,7 +162,10 @@ export default function WalletScreen() {
     if (!user?.uid) return;
     setLinkingMp(true);
     try {
-      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      let idToken = await auth.currentUser?.getIdToken(true).catch(() => null);
+      if (!idToken) {
+        idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      }
       if (!idToken) {
         Alert.alert('Sesión requerida', 'Volvé a iniciar sesión para vincular Mercado Pago.');
         return;
@@ -217,7 +220,10 @@ export default function WalletScreen() {
             if (!user?.uid) return;
             setUnlinkingMp(true);
             try {
-              const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+              let idToken = await auth.currentUser?.getIdToken(true).catch(() => null);
+              if (!idToken) {
+                idToken = await auth.currentUser?.getIdToken().catch(() => null);
+              }
               if (!idToken) {
                 throw new Error('auth_required');
               }

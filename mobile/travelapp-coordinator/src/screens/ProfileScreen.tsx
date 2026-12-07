@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { auth } from '../lib/firebase';
@@ -12,6 +12,8 @@ const MENU_ITEMS = [
   { icon: 'notifications-outline', label: 'Notificaciones', route: null },
   { icon: 'shield-checkmark-outline', label: 'Seguridad', route: null },
   { icon: 'help-circle-outline', label: 'Ayuda y soporte', route: 'Chat' },
+  { icon: 'document-text-outline', label: 'Términos y Condiciones', route: null, url: 'https://travelapp.ar/terminos/ecosistema' },
+  { icon: 'lock-closed-outline', label: 'Política de Privacidad', route: null, url: 'https://travelapp.ar/privacidad/ecosistema' },
 ];
 
 export default function ProfileScreen() {
@@ -74,7 +76,13 @@ export default function ProfileScreen() {
             <TouchableOpacity
               key={item.label}
               style={styles.menuItem}
-              onPress={() => item.route ? navigation.navigate(item.route) : null}>
+              onPress={() => {
+                if ((item as any).url) {
+                  Linking.openURL((item as any).url).catch(() => {});
+                } else if (item.route) {
+                  navigation.navigate(item.route);
+                }
+              }}>
               <View style={styles.menuIconWrap}>
                 <Ionicons name={item.icon as any} size={22} color={Colors.primary} />
               </View>

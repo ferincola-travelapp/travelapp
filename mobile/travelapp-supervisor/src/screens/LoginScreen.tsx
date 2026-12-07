@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  ActivityIndicator, KeyboardAvoidingView, Platform, Alert, ScrollView,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Alert, ScrollView, Linking,
 } from 'react-native';
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../lib/firebase';
@@ -163,6 +163,19 @@ export default function LoginScreen() {
                 Altas de inspectores gestionadas por Concorde 360
               </Text>
             )}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, marginTop: 12 }}>
+              <TouchableOpacity onPress={() => Linking.openURL('https://travelapp.ar/terminos/travelcab').catch(() => {})}>
+                <Text style={[styles.footerLinkText, { textDecorationLine: 'underline' }]}>
+                  Términos y Condiciones
+                </Text>
+              </TouchableOpacity>
+              <Text style={styles.footerLinkText}>·</Text>
+              <TouchableOpacity onPress={() => Linking.openURL('https://travelapp.ar/privacidad/travelcab').catch(() => {})}>
+                <Text style={[styles.footerLinkText, { textDecorationLine: 'underline' }]}>
+                  Política de Privacidad
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </ScrollView>

@@ -1,14 +1,61 @@
 import * as Speech from 'expo-speech';
+import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import { Vibration } from 'react-native';
 
 let isAlertPlaying = false;
 let alertSafetyTimer: ReturnType<typeof setTimeout> | null = null;
+let activeAudioPlayer: AudioPlayer | null = null;
+
+function stopActiveRemoteAudio(): void {
+  if (activeAudioPlayer) {
+    try {
+      activeAudioPlayer.pause();
+      activeAudioPlayer.remove();
+    } catch {}
+    activeAudioPlayer = null;
+  }
+}
+
+export async function playRemoteAudioUrl(audioUrl?: string, onFinished?: () => void): Promise<boolean> {
+  if (!audioUrl || !audioUrl.trim().startsWith('http')) return false;
+  try {
+    stopActiveRemoteAudio();
+    await setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: false,
+    }).catch(() => {});
+
+    const player = createAudioPlayer({ uri: audioUrl.trim() });
+    activeAudioPlayer = player;
+
+    const sub = player.addListener('playbackStatusUpdate', (status) => {
+      if (status.didJustFinish) {
+        try {
+          sub.remove();
+          player.remove();
+        } catch {}
+        if (activeAudioPlayer === player) {
+          activeAudioPlayer = null;
+        }
+        onFinished?.();
+      }
+    });
+
+    player.play();
+    return true;
+  } catch (err) {
+    console.warn('Error playing remote audio URL in driver:', err);
+    stopActiveRemoteAudio();
+    return false;
+  }
+}
 
 /**
  * Reproduce la alerta sonora fuerte y continua para el conductor cuando entra una nueva solicitud de viaje.
- * @param _customAudioUrl URL opcional
+ * @param spokenMessage Texto fallback TTS
+ * @param customAudioUrl URL de audio grabada (opcional)
  */
-export async function playTripRequestAlertSound(spokenMessage?: string): Promise<void> {
+export async function playTripRequestAlertSound(spokenMessage?: string, customAudioUrl?: string): Promise<void> {
   try {
     if (isAlertPlaying) return;
     isAlertPlaying = true;
@@ -20,9 +67,13 @@ export async function playTripRequestAlertSound(spokenMessage?: string): Promise
 
     // Vibración persistente de solicitud entrante
     Vibration.vibrate([0, 500, 200, 500, 200, 500], true);
+    Speech.stop();
+
+    if (customAudioUrl && (await playRemoteAudioUrl(customAudioUrl, () => { isAlertPlaying = false; }))) {
+      return;
+    }
 
     // Locución hablada sin mencionar monto (el precio dual se ve en pantalla)
-    Speech.stop();
     Speech.speak(
       spokenMessage && spokenMessage.trim()
         ? spokenMessage
@@ -54,6 +105,7 @@ export async function stopTripRequestAlertSound(): Promise<void> {
     }
     Vibration.cancel();
     Speech.stop();
+    stopActiveRemoteAudio();
   } catch (err) {
     console.log('Error stopping alert sound:', err);
   }
@@ -62,18 +114,21 @@ export async function stopTripRequestAlertSound(): Promise<void> {
 /**
  * Reproduce la locución de seguridad al iniciar el viaje (Cinturón de seguridad).
  * @param customText Texto personalizado configurado desde el Dashboard
- * @param _customAudioUrl URL de audio (opcional)
- * @param voiceGender 'female' | 'male' para entonación femenina o masculina
+ * @param customAudioUrl URL de audio (opcional)
+ * @param voiceGender 'female' | 'male' para entonación femenina o masculina (fallback TTS)
  */
 export async function playSeatbeltSafetyPrompt(
   customText?: string,
-  _customAudioUrl?: string,
+  customAudioUrl?: string,
   voiceGender: 'female' | 'male' = 'female'
 ): Promise<void> {
   try {
+    Speech.stop();
+    if (customAudioUrl && (await playRemoteAudioUrl(customAudioUrl))) {
+      return;
+    }
 
     const textToSpeak = customText || 'Por tu seguridad, es importante que te coloques el cinturón de seguridad y verifiques tu destino. ¡Buen viaje!';
-    Speech.stop();
     Speech.speak(textToSpeak, {
       language: 'es-AR',
       rate: 0.95,
@@ -85,13 +140,23 @@ export async function playSeatbeltSafetyPrompt(
 }
 
 /**
- * Reproduce una notificación hablada personalizada o alerta sonoro según lo enviado desde el Dashboard Web.
+ * Reproduce una notificación hablada personalizada o audio remoto según lo enviado desde el Dashboard Web.
  */
-export function playCustomVoiceNotification(text: string, voiceGender: 'female' | 'male' = 'female'): void {
+export async function playCustomVoiceNotification(
+  text: string,
+  voiceGender: 'female' | 'male' = 'female',
+  customAudioUrl?: string
+): Promise<void> {
   try {
-    if (!text) return;
+    if (!text && !customAudioUrl) return;
     Vibration.vibrate([0, 300, 150, 300]);
     Speech.stop();
+
+    if (customAudioUrl && (await playRemoteAudioUrl(customAudioUrl))) {
+      return;
+    }
+
+    if (!text) return;
     Speech.speak(text, {
       language: 'es-AR',
       rate: 1.0,
