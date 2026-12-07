@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "TravelApp",
+    "name": "TravelCab",
     "owner": "fer-travelapp",
     "slug": "travelapp-client",
     "scheme": "travelapp-client",
@@ -29,7 +29,7 @@
       }
     },
     "android": {
-      "versionCode": 9,
+      "versionCode": 10,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundColor": "#0B192C"
@@ -51,7 +51,7 @@
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "TravelApp necesita tu ubicación para mostrarte conductores cercanos y calcular rutas."
+          "locationWhenInUsePermission": "TravelCab necesita tu ubicación para mostrarte conductores cercanos y calcular rutas."
         }
       ],
       [
