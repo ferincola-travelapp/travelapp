@@ -1866,6 +1866,8 @@ export default function DashboardScreen() {
                 { label: 'Notificaciones', icon: 'notifications-outline', action: () => handleMenuNavigation('Notifications') },
                 { label: 'Asistencia', icon: 'help-circle-outline', action: () => { setMenuVisible(false); setSupportModalVisible(true); } },
                 { label: 'Información', icon: 'information-circle-outline', action: () => { setMenuVisible(false); setInfoModalVisible(true); } },
+                { label: 'Términos y Condiciones', icon: 'document-text-outline', action: () => { setMenuVisible(false); Linking.openURL('https://travelapp.ar/terminos/conductores').catch(() => {}); } },
+                { label: 'Política de Privacidad', icon: 'lock-closed-outline', action: () => { setMenuVisible(false); Linking.openURL('https://travelapp.ar/privacidad/conductores').catch(() => {}); } },
               ].map(item => (
                 <TouchableOpacity key={item.label} style={styles.drawerItem} onPress={item.action}>
                   <Ionicons name={item.icon as any} size={22} color={Colors.primary} />

@@ -5219,6 +5219,42 @@ export default function HomeScreen() {
                 <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
               </TouchableOpacity>
 
+              {/* Botón Términos y Condiciones */}
+              <TouchableOpacity
+                style={[styles.dossierLaunchBtn, { backgroundColor: '#0A2A5B', paddingHorizontal: 14, justifyContent: 'space-between' }]}
+                onPress={() => Linking.openURL('https://travelapp.ar/terminos').catch(() => {})}
+                activeOpacity={0.85}
+              >
+                <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="document-text-outline" size={22} color="#E2E8F0" />
+                </View>
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={[styles.dossierLaunchBtnText, { textAlign: 'left', fontSize: 14 }]}>Términos y Condiciones</Text>
+                  <Text style={{ color: '#94A3B8', fontSize: 11, fontFamily: Fonts.medium }}>
+                    Condiciones generales del ecosistema TravelApp
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
+              </TouchableOpacity>
+
+              {/* Botón Política de Privacidad */}
+              <TouchableOpacity
+                style={[styles.dossierLaunchBtn, { backgroundColor: '#0A2A5B', paddingHorizontal: 14, justifyContent: 'space-between' }]}
+                onPress={() => Linking.openURL('https://travelapp.ar/privacidad').catch(() => {})}
+                activeOpacity={0.85}
+              >
+                <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="lock-closed-outline" size={22} color="#E2E8F0" />
+                </View>
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={[styles.dossierLaunchBtnText, { textAlign: 'left', fontSize: 14 }]}>Política de Privacidad</Text>
+                  <Text style={{ color: '#94A3B8', fontSize: 11, fontFamily: Fonts.medium }}>
+                    Protección de datos personales (Ley 25.326)
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
+              </TouchableOpacity>
+
               {/* Cerrar Sesión */}
               <TouchableOpacity
                 style={styles.logoutBtn}
