@@ -272,6 +272,7 @@ export async function POST(req: NextRequest) {
                 branchId: '3',
                 branchName: 'TravelCab Movilidad',
                 businessUnit: 'TravelCab',
+                autoSourceKey: 'travelcab',
                 type: 'ingreso',
                 concept: matchedTripData?.mpSplitApplied
                   ? `Comisión Split Viaje ${matchedTripId}`
@@ -440,6 +441,14 @@ export async function POST(req: NextRequest) {
             {
               branchId: normalized.branchId || '3',
               branchName: normalized.branchName || 'Base Tucumán / NOA',
+              businessUnit:
+                normalized.businessUnit === 'lunaviajera'
+                  ? 'Luna Viajera'
+                  : 'TravelApp Experience',
+              autoSourceKey:
+                normalized.businessUnit === 'lunaviajera'
+                  ? 'lunaviajera'
+                  : 'experience',
               type: 'ingreso',
               concept: `Cobro MP ${normalized.reservationCode}`,
               category:

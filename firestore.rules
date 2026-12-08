@@ -616,6 +616,26 @@ service cloud.firestore {
       allow write: if isSupervisor() || isAdmin();
     }
 
+    // --- TESORERÍA DEL ECOSISTEMA, CUENTAS MAYORES, CENTROS DE COSTO Y ADMINISTRACIÓN ---
+    match /major_accounts/{accountId} {
+      allow read, write: if isAdmin();
+    }
+    match /cost_centers/{centerId} {
+      allow read, write: if isAdmin();
+    }
+    match /ecosystem_costs/{costId} {
+      allow read, write: if isAdmin();
+    }
+    match /bank_accounts/{accountId} {
+      allow read, write: if isAdmin();
+    }
+    match /audit_directory/{contactId} {
+      allow read, write: if isAdmin();
+    }
+    match /payment_orders/{orderId} {
+      allow read, write: if isAdmin();
+    }
+
     // --- FALLBACK EXPLÍCITO DENY-ALL ---
     match /{document=**} {
       allow read, write: if false;

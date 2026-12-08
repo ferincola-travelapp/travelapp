@@ -1,15 +1,18 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Wallet, Plus, ArrowDownCircle, ArrowUpCircle, Lock, Unlock } from 'lucide-react';
 import { collection, onSnapshot, addDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
+import { CostCenter, MajorAccount } from '@/lib/ecosystem-finance';
 
 interface CashMovement {
   id: string;
   branchId: string;
   branchName: string;
+  majorAccountName?: string;
+  costCenterName?: string;
   type: 'ingreso' | 'egreso';
   concept: string;
   amount: number;
@@ -17,16 +20,35 @@ interface CashMovement {
   createdAt: number;
 }
 
-export function CashBoxTab({ branches }: { branches: { id: string; name: string }[] }) {
+export function CashBoxTab({
+  branches,
+  majorAccounts = [],
+  costCenters = [],
+}: {
+  branches: { id: string; name: string }[];
+  majorAccounts?: MajorAccount[];
+  costCenters?: CostCenter[];
+}) {
   const { user } = useAuth();
   const [selectedBranch, setSelectedBranch] = useState('all');
   const [movements, setMovements] = useState<CashMovement[]>([]);
   const [branchId, setBranchId] = useState('');
+  const [majorAccountId, setMajorAccountId] = useState('');
+  const [costCenterId, setCostCenterId] = useState('');
   const [type, setType] = useState<'ingreso' | 'egreso'>('ingreso');
   const [concept, setConcept] = useState('');
   const [amount, setAmount] = useState('');
   const [saving, setSaving] = useState(false);
   const [cashSessions, setCashSessions] = useState<{ id: string; branchName: string; isOpen: boolean; openedBy?: string; closedBy?: string }[]>([]);
+
+  const activeMajors = useMemo(
+    () => majorAccounts.filter((m) => m.status !== 'archived'),
+    [majorAccounts]
+  );
+  const availableCenters = useMemo(
+    () => costCenters.filter((c) => c.status !== 'archived' && c.majorAccountId === majorAccountId),
+    [costCenters, majorAccountId]
+  );
 
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'cash_movements'), (snap) => {
@@ -37,10 +59,12 @@ export function CashBoxTab({ branches }: { branches: { id: string; name: string 
           id: d.id,
           branchId: data.branchId || '',
           branchName: data.branchName || 'Sin sucursal',
-          type: (data.type === 'egreso' ? 'egreso' : 'ingreso') as 'ingreso' | 'egreso',
-          concept: data.concept || '',
+          majorAccountName: data.majorAccountName || data.businessUnit || undefined,
+          costCenterName: data.costCenterName || undefined,
+          type: (String(data.type || '').toLowerCase() === 'egreso' ? 'egreso' : 'ingreso') as 'ingreso' | 'egreso',
+          concept: data.concept || data.description || '',
           amount: Number(data.amount || 0),
-          userEmail: data.userEmail || data.registeredBy || '',
+          userEmail: data.userEmail || data.registeredBy || data.actor || '',
           createdAt: ts,
         };
       });
@@ -72,9 +96,16 @@ export function CashBoxTab({ branches }: { branches: { id: string; name: string 
     setSaving(true);
     try {
       const targetBranch = branches.find((b) => b.id === branchId) || branches[0];
+      const selectedMajor = activeMajors.find((m) => m.id === majorAccountId);
+      const selectedCc = availableCenters.find((c) => c.id === costCenterId);
       await addDoc(collection(db, 'cash_movements'), {
         branchId: targetBranch?.id || 'general',
         branchName: targetBranch?.name || 'General',
+        majorAccountId: selectedMajor?.id || null,
+        majorAccountName: selectedMajor?.name || null,
+        businessUnit: selectedMajor?.name || null,
+        costCenterId: type === 'egreso' && selectedCc ? selectedCc.id : null,
+        costCenterName: type === 'egreso' && selectedCc ? selectedCc.name : null,
         type,
         concept: concept.trim(),
         amount: Number(amount),
@@ -151,7 +182,7 @@ export function CashBoxTab({ branches }: { branches: { id: string; name: string 
       </div>
 
       {/* Registrar movimiento */}
-      <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-5 gap-3 bg-white/75 border border-slate-200/90 rounded-xl p-4">
+      <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 bg-white/75 border border-slate-200/90 rounded-xl p-4">
         <select
           value={branchId}
           onChange={(e) => setBranchId(e.target.value)}
@@ -163,6 +194,33 @@ export function CashBoxTab({ branches }: { branches: { id: string; name: string 
             branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)
           )}
         </select>
+        <select
+          value={majorAccountId}
+          onChange={(e) => {
+            setMajorAccountId(e.target.value);
+            setCostCenterId('');
+          }}
+          className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 outline-none"
+        >
+          <option value="">Sin Cuenta Mayor</option>
+          {activeMajors.map((m) => (
+            <option key={m.id} value={m.id}>{m.name}</option>
+          ))}
+        </select>
+        {type === 'egreso' ? (
+          <select
+            value={costCenterId}
+            onChange={(e) => setCostCenterId(e.target.value)}
+            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 outline-none"
+          >
+            <option value="">Directo Unidad</option>
+            {availableCenters.map((c) => (
+              <option key={c.id} value={c.id}>CC: {c.name}</option>
+            ))}
+          </select>
+        ) : (
+          <div className="hidden lg:block" />
+        )}
         <select
           value={type}
           onChange={(e) => setType(e.target.value as 'ingreso' | 'egreso')}
@@ -177,7 +235,7 @@ export function CashBoxTab({ branches }: { branches: { id: string; name: string 
           onChange={(e) => setConcept(e.target.value)}
           placeholder="Concepto del movimiento"
           required
-          className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 outline-none"
+          className="lg:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 outline-none"
         />
         <div className="flex gap-2">
           <input
@@ -224,7 +282,14 @@ export function CashBoxTab({ branches }: { branches: { id: string; name: string 
                   <td className="py-3 px-4 text-slate-500">
                     {new Date(m.createdAt).toLocaleString('es-AR')}
                   </td>
-                  <td className="py-3 px-4 font-semibold text-[#0a2a5b]">{m.branchName}</td>
+                  <td className="py-3 px-4 font-semibold text-[#0a2a5b]">
+                    {m.branchName}
+                    {m.majorAccountName && (
+                      <span className="block text-[10px] font-semibold text-slate-400">
+                        {m.majorAccountName}{m.costCenterName ? ` / ${m.costCenterName}` : ''}
+                      </span>
+                    )}
+                  </td>
                   <td className="py-3 px-4 flex items-center gap-1.5">
                     {m.type === 'ingreso' ? (
                       <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-600" />

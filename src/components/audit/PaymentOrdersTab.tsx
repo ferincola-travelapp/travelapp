@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { KeyRound, CheckCircle2, Clock, Plus } from 'lucide-react';
 import { collection, onSnapshot, addDoc, updateDoc, doc, query, orderBy } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
+import { CostCenter, MajorAccount } from '@/lib/ecosystem-finance';
 
 interface PaymentOrder {
   id: string;
@@ -12,6 +13,10 @@ interface PaymentOrder {
   concept: string;
   amount: number;
   branchName: string;
+  majorAccountId?: string;
+  majorAccountName?: string;
+  costCenterId?: string;
+  costCenterName?: string;
   authorizedByEmail: string;
   authToken: string;
   status: 'pendiente' | 'pagada';
@@ -27,16 +32,35 @@ function generateSecureToken(): string {
   return out;
 }
 
-export function PaymentOrdersTab({ branches }: { branches: { id: string; name: string }[] }) {
+export function PaymentOrdersTab({
+  branches,
+  majorAccounts = [],
+  costCenters = [],
+}: {
+  branches: { id: string; name: string }[];
+  majorAccounts?: MajorAccount[];
+  costCenters?: CostCenter[];
+}) {
   const { user } = useAuth();
   const [orders, setOrders] = useState<PaymentOrder[]>([]);
   const [beneficiary, setBeneficiary] = useState('');
   const [concept, setConcept] = useState('');
   const [amount, setAmount] = useState('');
   const [branchName, setBranchName] = useState('');
+  const [majorAccountId, setMajorAccountId] = useState('');
+  const [costCenterId, setCostCenterId] = useState('');
   const [authorizedByEmail, setAuthorizedByEmail] = useState('');
   const [tokenInputs, setTokenInputs] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+
+  const activeMajors = useMemo(
+    () => majorAccounts.filter((m) => m.status !== 'archived'),
+    [majorAccounts]
+  );
+  const availableCenters = useMemo(
+    () => costCenters.filter((c) => c.status !== 'archived' && c.majorAccountId === majorAccountId),
+    [costCenters, majorAccountId]
+  );
 
   useEffect(() => {
     const q = query(collection(db, 'payment_orders'), orderBy('createdAt', 'desc'));
@@ -48,6 +72,10 @@ export function PaymentOrdersTab({ branches }: { branches: { id: string; name: s
           concept: d.data().concept || '',
           amount: Number(d.data().amount || 0),
           branchName: d.data().branchName || 'General',
+          majorAccountId: d.data().majorAccountId || undefined,
+          majorAccountName: d.data().majorAccountName || undefined,
+          costCenterId: d.data().costCenterId || undefined,
+          costCenterName: d.data().costCenterName || undefined,
           authorizedByEmail: d.data().authorizedByEmail || '',
           authToken: d.data().authToken || '',
           status: d.data().status === 'pagada' ? 'pagada' : 'pendiente',
@@ -64,11 +92,17 @@ export function PaymentOrdersTab({ branches }: { branches: { id: string; name: s
     setSaving(true);
     try {
       const token = generateSecureToken();
+      const selectedMajor = activeMajors.find((m) => m.id === majorAccountId);
+      const selectedCc = availableCenters.find((c) => c.id === costCenterId);
       await addDoc(collection(db, 'payment_orders'), {
         beneficiary: beneficiary.trim(),
         concept: concept.trim(),
         amount: Number(amount),
         branchName: branchName || branches[0]?.name || 'General',
+        majorAccountId: selectedMajor?.id || null,
+        majorAccountName: selectedMajor?.name || null,
+        costCenterId: selectedCc?.id || null,
+        costCenterName: selectedCc?.name || null,
         authorizedByEmail: authorizedByEmail.trim().toLowerCase() || user?.email || '',
         authToken: token,
         status: 'pendiente',
@@ -99,7 +133,13 @@ export function PaymentOrdersTab({ branches }: { branches: { id: string; name: s
     await addDoc(collection(db, 'transactions'), {
       date: Date.now(),
       concept: `Orden de Pago ${order.authToken}: ${order.beneficiary} - ${order.concept}`,
-      businessUnit: 'Administración',
+      kind: 'standard',
+      costCategory: 'operativo',
+      majorAccountId: order.majorAccountId || null,
+      majorAccountName: order.majorAccountName || 'Administración',
+      businessUnit: order.majorAccountName || 'Administración',
+      costCenterId: order.costCenterId || null,
+      costCenterName: order.costCenterName || null,
       type: 'egreso',
       amount: order.amount,
       currency: 'ARS',
@@ -119,7 +159,7 @@ export function PaymentOrdersTab({ branches }: { branches: { id: string; name: s
         </p>
       </div>
 
-      <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-white/75 border border-slate-200/90 rounded-xl p-4">
+      <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-white/75 border border-slate-200/90 rounded-xl p-4">
         <input
           type="text"
           value={beneficiary}
@@ -136,6 +176,29 @@ export function PaymentOrdersTab({ branches }: { branches: { id: string; name: s
           required
           className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
         />
+        <select
+          value={majorAccountId}
+          onChange={(e) => {
+            setMajorAccountId(e.target.value);
+            setCostCenterId('');
+          }}
+          className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
+        >
+          <option value="">Sin Cuenta Mayor</option>
+          {activeMajors.map((m) => (
+            <option key={m.id} value={m.id}>{m.name}</option>
+          ))}
+        </select>
+        <select
+          value={costCenterId}
+          onChange={(e) => setCostCenterId(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
+        >
+          <option value="">Directo Unidad (Sin CC)</option>
+          {availableCenters.map((c) => (
+            <option key={c.id} value={c.id}>CC: {c.name}</option>
+          ))}
+        </select>
         <input
           type="number"
           value={amount}
@@ -152,6 +215,17 @@ export function PaymentOrdersTab({ branches }: { branches: { id: string; name: s
           placeholder="Email responsable"
           className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
         />
+        <select
+          value={branchName}
+          onChange={(e) => setBranchName(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
+        >
+          {branches.length === 0 ? (
+            <option value="General">General</option>
+          ) : (
+            branches.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)
+          )}
+        </select>
         <button
           type="submit"
           disabled={saving}
@@ -186,7 +260,14 @@ export function PaymentOrdersTab({ branches }: { branches: { id: string; name: s
                     {o.status === 'pagada' ? 'Pagada' : 'Pendiente de Token'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-600 mt-0.5">{o.concept} · Sucursal: {o.branchName}</p>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {o.concept} · Sucursal: {o.branchName}
+                  {o.majorAccountName && (
+                    <span className="font-semibold text-[#0a2a5b]">
+                      {' '}· {o.majorAccountName}{o.costCenterName ? ` / ${o.costCenterName}` : ''}
+                    </span>
+                  )}
+                </p>
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   Responsable: {o.authorizedByEmail} · Token asignado:{' '}
                   <span className="font-mono font-bold text-[#0a2a5b]">{o.authToken}</span>

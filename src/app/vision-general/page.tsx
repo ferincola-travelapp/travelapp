@@ -46,6 +46,7 @@ import { UsersTab } from '@/components/vision-general/UsersTab';
 import { FiscalTab } from '@/components/vision-general/FiscalTab';
 import { StabilityAndMessages } from '@/components/vision-general/StabilityAndMessages';
 import { TravelCabManagement, TravelCabSection } from '@/components/vision-general/TravelCabManagement';
+import { EcosystemBalancesOverview } from '@/components/vision-general/EcosystemBalancesOverview';
 import { isCompleteTravelerProfile } from '@/lib/directory-helpers';
 
 type TabKey = 'metricas' | 'sucursales' | 'usuarios' | 'fiscal' | 'cab_tarifas' | 'cab_servicio' | 'cab_categoria';
@@ -588,6 +589,9 @@ export default function VisionGeneralPage() {
                   <p className="text-[11px] text-slate-400 mt-0.5">Viajes + Reservas confirmadas</p>
                 </div>
               </div>
+
+              {/* Saldos en vivo por Unidad de Negocio (Tesorería del Ecosistema) */}
+              <EcosystemBalancesOverview />
 
               {/* Segmentación & Trazabilidad 360° (Acceso directo a CRM) */}
               <div className="rounded-xl border border-slate-200/90 bg-white/80 p-4 space-y-3">

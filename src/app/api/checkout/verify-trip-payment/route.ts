@@ -156,6 +156,9 @@ export async function GET(req: NextRequest) {
         true
       ).catch(() => {});
 
+      const alreadyPaidTrip =
+        trip.paymentStatus === 'paid' && String(trip.mpPaymentId || '') === mpIdStr;
+
       await adminAwareUpdateDoc('trips', tripId, {
         paymentStatus: 'paid',
         mpPaymentId: mpIdStr,
@@ -166,6 +169,45 @@ export async function GET(req: NextRequest) {
       }).catch((err) => {
         console.warn('[verify-trip-payment] Error actualizando trip:', err);
       });
+
+      if (!alreadyPaidTrip) {
+        const feeAmount = Number(
+          trip.mpMarketplaceFee ||
+            mpPayment?.fee_details?.find((f: any) => f.type === 'application_fee')?.amount ||
+            0
+        );
+        const nowTs = Date.now();
+        const nowIso = new Date(nowTs).toISOString();
+        await adminAwareSetDoc(
+          'cash_movements',
+          `mp_trip_${mpIdStr}`,
+          {
+            branchId: '3',
+            branchName: 'TravelCab Movilidad',
+            businessUnit: 'TravelCab',
+            autoSourceKey: 'travelcab',
+            type: 'ingreso',
+            concept: trip.mpSplitApplied
+              ? `Comisión Split Viaje ${tripId}`
+              : `Cobro Viaje TravelCab ${tripId}`,
+            category: trip.mpSplitApplied
+              ? 'Comisión Viaje TravelCab (Mercado Pago Split)'
+              : 'Cobro Viaje TravelCab (Mercado Pago)',
+            description: `Viaje ${tripId} · ${paymentMethodDetail}`,
+            amount: trip.mpSplitApplied && feeAmount > 0 ? feeAmount : paidAmount,
+            grossAmount: paidAmount,
+            currency: 'ARS',
+            source: 'mercadopago_ipn',
+            paymentId: mpIdStr,
+            tripId,
+            driverId: trip.driverId || null,
+            date: nowIso,
+            registeredAt: nowIso,
+            timestamp: nowTs,
+          },
+          true
+        ).catch(() => {});
+      }
 
       return NextResponse.json({
         ok: true,

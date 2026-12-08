@@ -33,6 +33,11 @@ import {
 } from 'recharts';
 import { db, auth } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
+import {
+  CostCenter,
+  CostClassification,
+  MajorAccount,
+} from '@/lib/ecosystem-finance';
 
 // 1. Flujo y Bancos (Solo Mercado Pago real + Cuentas Manuales en Firestore)
 export function RealFlowAndBanksTab() {
@@ -337,31 +342,57 @@ export function RealFlowAndBanksTab() {
   );
 }
 
-// 2. Libro Mayor con Usuario y Sucursal
+// 2. Libro Mayor con Usuario, Sucursal, Cuenta Mayor y Centro de Costo
 export function RealLedgerTab({
   transactions,
   branches,
+  majorAccounts = [],
+  costCenters = [],
 }: {
   transactions: any[];
   branches: { id: string; name: string }[];
+  majorAccounts?: MajorAccount[];
+  costCenters?: CostCenter[];
 }) {
   const { user } = useAuth();
   const [concept, setConcept] = useState('');
   const [type, setType] = useState<'ingreso' | 'egreso'>('ingreso');
-  const [businessUnit, setBusinessUnit] = useState('TravelCab');
+  const [majorAccountId, setMajorAccountId] = useState('');
+  const [costCenterId, setCostCenterId] = useState('');
+  const [costCategory, setCostCategory] = useState<CostClassification>('operativo');
   const [branchName, setBranchName] = useState('');
   const [amount, setAmount] = useState('');
+
+  const activeMajors = useMemo(
+    () => majorAccounts.filter((m) => m.status !== 'archived'),
+    [majorAccounts]
+  );
+  const filteredCenters = useMemo(
+    () =>
+      costCenters.filter(
+        (c) => c.status !== 'archived' && c.majorAccountId === majorAccountId
+      ),
+    [costCenters, majorAccountId]
+  );
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!concept.trim() || !amount) return;
+    const selectedMajor = activeMajors.find((m) => m.id === majorAccountId);
+    const selectedCc = filteredCenters.find((c) => c.id === costCenterId);
     await addDoc(collection(db, 'transactions'), {
       date: Date.now(),
       concept: concept.trim(),
-      businessUnit,
+      kind: 'standard',
+      majorAccountId: selectedMajor?.id || null,
+      majorAccountName: selectedMajor?.name || 'General',
+      businessUnit: selectedMajor?.name || 'General',
+      costCenterId: type === 'egreso' && selectedCc ? selectedCc.id : null,
+      costCenterName: type === 'egreso' && selectedCc ? selectedCc.name : null,
+      costCategory: type === 'ingreso' ? 'operativo' : costCategory,
       type,
       amount: Number(amount),
-      currency: 'ARS',
+      currency: selectedMajor?.currency || 'ARS',
       status: 'completado',
       userEmail: user?.email || 'sistema@travelapp.ar',
       branchName: branchName || branches[0]?.name || 'General',
@@ -374,40 +405,61 @@ export function RealLedgerTab({
     <div className="space-y-5">
       <div className="border-b border-slate-200/80 pb-4">
         <h2 className="text-lg font-bold text-[#0a2a5b]">Libro Mayor</h2>
-        <p className="text-xs text-slate-500">Registro contable completo con trazabilidad de usuario y sucursal.</p>
+        <p className="text-xs text-slate-500">
+          Registro contable completo con trazabilidad por Cuenta Mayor, Centro de Costo, usuario y sucursal.
+        </p>
       </div>
 
-      <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 bg-white/75 border border-slate-200/90 rounded-xl p-4">
+      <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 bg-white/75 border border-slate-200/90 rounded-xl p-4">
         <input
           type="text"
           value={concept}
           onChange={(e) => setConcept(e.target.value)}
           placeholder="Concepto"
           required
-          className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
+          className="lg:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
         />
         <select
-          value={businessUnit}
-          onChange={(e) => setBusinessUnit(e.target.value)}
+          value={majorAccountId}
+          onChange={(e) => {
+            setMajorAccountId(e.target.value);
+            setCostCenterId('');
+          }}
           className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
         >
-          <option value="TravelCab">TravelCab</option>
-          <option value="TravelApp">TravelApp</option>
-          <option value="TravelApp Experience">Experience</option>
-          <option value="TravelApp Rewards">Rewards</option>
-          <option value="Administración">Administración</option>
+          <option value="">Sin Cuenta Mayor / General</option>
+          {activeMajors.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
         </select>
-        <select
-          value={branchName}
-          onChange={(e) => setBranchName(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
-        >
-          {branches.length === 0 ? (
-            <option value="General">General</option>
-          ) : (
-            branches.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)
-          )}
-        </select>
+        {type === 'egreso' ? (
+          <select
+            value={costCenterId}
+            onChange={(e) => setCostCenterId(e.target.value)}
+            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
+          >
+            <option value="">Directo Unidad (Sin CC)</option>
+            {filteredCenters.map((c) => (
+              <option key={c.id} value={c.id}>
+                CC: {c.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <select
+            value={branchName}
+            onChange={(e) => setBranchName(e.target.value)}
+            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
+          >
+            {branches.length === 0 ? (
+              <option value="General">General</option>
+            ) : (
+              branches.map((b) => <option key={b.id} value={b.name}>{b.name}</option>)
+            )}
+          </select>
+        )}
         <select
           value={type}
           onChange={(e) => setType(e.target.value as 'ingreso' | 'egreso')}
@@ -416,6 +468,19 @@ export function RealLedgerTab({
           <option value="ingreso">Ingreso</option>
           <option value="egreso">Egreso</option>
         </select>
+        {type === 'egreso' ? (
+          <select
+            value={costCategory}
+            onChange={(e) => setCostCategory(e.target.value as CostClassification)}
+            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
+          >
+            <option value="operativo">Operativo</option>
+            <option value="fijo">Costo Fijo</option>
+            <option value="variable">Costo Variable</option>
+          </select>
+        ) : (
+          <div className="hidden lg:block" />
+        )}
         <div className="flex gap-2">
           <input
             type="number"
@@ -437,7 +502,7 @@ export function RealLedgerTab({
             <tr>
               <th className="py-3 px-4 font-bold">Fecha</th>
               <th className="py-3 px-4 font-bold">Concepto</th>
-              <th className="py-3 px-4 font-bold">Unidad</th>
+              <th className="py-3 px-4 font-bold">Cuenta Mayor / CC</th>
               <th className="py-3 px-4 font-bold">Sucursal</th>
               <th className="py-3 px-4 font-bold">Usuario</th>
               <th className="py-3 px-4 font-bold text-right">Monto</th>
@@ -449,20 +514,45 @@ export function RealLedgerTab({
                 <td colSpan={6} className="py-8 text-center text-slate-400">Sin movimientos registrados.</td>
               </tr>
             ) : (
-              transactions.map((t) => (
-                <tr key={t.id} className="hover:bg-slate-50/60">
-                  <td className="py-3 px-4 text-slate-500">
-                    {new Date(t.date || t.createdAt || Date.now()).toLocaleDateString('es-AR')}
-                  </td>
-                  <td className="py-3 px-4 font-semibold text-slate-800">{t.concept}</td>
-                  <td className="py-3 px-4 text-slate-600">{t.businessUnit || '-'}</td>
-                  <td className="py-3 px-4 font-semibold text-[#0a2a5b]">{t.branchName || 'General'}</td>
-                  <td className="py-3 px-4 text-slate-500">{t.userEmail || 'Sistema'}</td>
-                  <td className={`py-3 px-4 text-right font-bold ${t.type === 'ingreso' ? 'text-emerald-700' : 'text-red-600'}`}>
-                    {t.type === 'ingreso' ? '+' : '-'}${Number(t.amount || 0).toLocaleString('es-AR')}
-                  </td>
-                </tr>
-              ))
+              transactions.map((t) => {
+                const isInternal = t.kind === 'budget_allocation' || t.kind === 'budget_return';
+                const unitLabel = t.majorAccountName || t.businessUnit || 'General';
+                return (
+                  <tr key={t.id} className="hover:bg-slate-50/60">
+                    <td className="py-3 px-4 text-slate-500">
+                      {new Date(t.date || t.createdAt || Date.now()).toLocaleDateString('es-AR')}
+                    </td>
+                    <td className="py-3 px-4">
+                      <p className="font-semibold text-slate-800">{t.concept}</p>
+                      {t.costCategory && t.type === 'egreso' && !isInternal && (
+                        <span className="text-[10px] font-bold text-slate-400 uppercase">
+                          {t.costCategory}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-slate-600">
+                      <span className="font-semibold text-[#0a2a5b]">{unitLabel}</span>
+                      {t.costCenterName ? (
+                        <span className="text-slate-500"> / {t.costCenterName}</span>
+                      ) : null}
+                    </td>
+                    <td className="py-3 px-4 font-semibold text-[#0a2a5b]">{t.branchName || 'General'}</td>
+                    <td className="py-3 px-4 text-slate-500">{t.userEmail || 'Sistema'}</td>
+                    <td
+                      className={`py-3 px-4 text-right font-bold ${
+                        isInternal
+                          ? 'text-slate-500'
+                          : t.type === 'ingreso'
+                            ? 'text-emerald-700'
+                            : 'text-red-600'
+                      }`}
+                    >
+                      {isInternal ? '⇄ ' : t.type === 'ingreso' ? '+' : '-'}$
+                      {Number(t.amount || 0).toLocaleString('es-AR')}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
@@ -741,8 +831,14 @@ export function RealDirectoryTab() {
   );
 }
 
-// 5. Rentabilidad con selector de período y fechas
-export function RealProfitabilityTab({ transactions }: { transactions: any[] }) {
+// 5. Rentabilidad con selector de período, Cuenta Mayor y desglose Fijos/Variables
+export function RealProfitabilityTab({
+  transactions,
+  majorAccounts = [],
+}: {
+  transactions: any[];
+  majorAccounts?: MajorAccount[];
+}) {
   const [period, setPeriod] = useState<'quincenal' | 'mensual' | 'trimestral' | 'anual' | 'personalizado'>('mensual');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -763,21 +859,29 @@ export function RealProfitabilityTab({ transactions }: { transactions: any[] }) 
     }
 
     return transactions.filter((t) => {
+      if (t.kind === 'budget_allocation' || t.kind === 'budget_return' || t.kind === 'unit_transfer') {
+        return false;
+      }
       const ts = Number(t.date || t.createdAt || 0);
       return ts >= start && ts <= end;
     });
   }, [transactions, period, fromDate, toDate]);
 
   const byUnit = useMemo(() => {
-    const map: Record<string, { unit: string; ingresos: number; egresos: number }> = {};
+    const map: Record<string, { unit: string; ingresos: number; fijos: number; variables: number }> = {};
     filtered.forEach((t) => {
-      const unit = t.businessUnit || 'General';
-      if (!map[unit]) map[unit] = { unit, ingresos: 0, egresos: 0 };
-      if (t.type === 'ingreso') map[unit].ingresos += Number(t.amount || 0);
-      else map[unit].egresos += Number(t.amount || 0);
+      const matchedMajor = t.majorAccountId
+        ? majorAccounts.find((m) => m.id === t.majorAccountId)?.name
+        : undefined;
+      const unit = matchedMajor || t.majorAccountName || t.businessUnit || 'General';
+      if (!map[unit]) map[unit] = { unit, ingresos: 0, fijos: 0, variables: 0 };
+      const amt = Number(t.amount || 0);
+      if (t.type === 'ingreso') map[unit].ingresos += amt;
+      else if (t.costCategory === 'fijo') map[unit].fijos += amt;
+      else map[unit].variables += amt;
     });
     return Object.values(map);
-  }, [filtered]);
+  }, [filtered, majorAccounts]);
 
   const totalIng = filtered.filter((t) => t.type === 'ingreso').reduce((a, b) => a + Number(b.amount || 0), 0);
   const totalEgr = filtered.filter((t) => t.type !== 'ingreso').reduce((a, b) => a + Number(b.amount || 0), 0);
@@ -788,8 +892,8 @@ export function RealProfitabilityTab({ transactions }: { transactions: any[] }) 
         <div className="flex items-center gap-2">
           <BarChart2 className="w-5 h-5 text-[#0a2a5b]" />
           <div>
-            <h2 className="text-lg font-bold text-[#0a2a5b]">Rentabilidad</h2>
-            <p className="text-xs text-slate-500">Ingresos vs Egresos reales según período seleccionado.</p>
+            <h2 className="text-lg font-bold text-[#0a2a5b]">Rentabilidad por Cuenta Mayor</h2>
+            <p className="text-xs text-slate-500">Ingresos vs Costos Fijos y Variables reales según período seleccionado.</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -829,7 +933,7 @@ export function RealProfitabilityTab({ transactions }: { transactions: any[] }) 
           <p className="text-xl font-bold text-emerald-700 mt-1">${totalIng.toLocaleString('es-AR')}</p>
         </div>
         <div className="rounded-xl border border-slate-200/90 bg-white/80 p-4">
-          <p className="text-xs font-semibold text-slate-500">Egresos del Período</p>
+          <p className="text-xs font-semibold text-slate-500">Costos y Egresos del Período</p>
           <p className="text-xl font-bold text-red-600 mt-1">${totalEgr.toLocaleString('es-AR')}</p>
         </div>
         <div className="rounded-xl border border-slate-200/90 bg-white/80 p-4">
@@ -847,7 +951,8 @@ export function RealProfitabilityTab({ transactions }: { transactions: any[] }) 
             <Tooltip formatter={(v: any) => `$${Number(v || 0).toLocaleString('es-AR')}`} />
             <Legend />
             <Bar dataKey="ingresos" fill="#0a2a5b" radius={[4, 4, 0, 0]} name="Ingresos" />
-            <Bar dataKey="egresos" fill="#ff6b00" radius={[4, 4, 0, 0]} name="Egresos" />
+            <Bar dataKey="fijos" fill="#64748b" radius={[4, 4, 0, 0]} name="Costos Fijos" />
+            <Bar dataKey="variables" fill="#ff6b00" radius={[4, 4, 0, 0]} name="Var. / Operativos" />
           </BarChart>
         </ResponsiveContainer>
       </div>
