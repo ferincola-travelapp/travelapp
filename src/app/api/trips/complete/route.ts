@@ -6,7 +6,7 @@
 // =============================================================================
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/api-auth';
+import { requireAuth, requireDriverOrAdmin } from '@/lib/api-auth';
 import {
   getAdminDb,
   adminAwareGetDoc,
@@ -15,11 +15,130 @@ import {
 } from '@/lib/firebase-admin';
 
 export async function POST(req: NextRequest) {
-  const authRes = await requireAuth(req);
-  if (authRes.error) return authRes.error;
-
   try {
     const body = await req.json().catch(() => ({}));
+
+    // Modo Taxímetro Digital ("Viaje Libre"): crea el viaje y liquida comisión server-side
+    if (body?.mode === 'taximeter') {
+      const driverAuth = await requireDriverOrAdmin(req);
+      if (driverAuth.error) return driverAuth.error;
+
+      const driverId = driverAuth.user.uid;
+      const finalPrice = Number(body?.finalPrice || 0);
+      if (!finalPrice || Number.isNaN(finalPrice) || finalPrice <= 0) {
+        return NextResponse.json({ error: 'Importe válido de taxímetro requerido.' }, { status: 400 });
+      }
+
+      const driverSnap = await adminAwareGetDoc('drivers', driverId, driverAuth.idToken).catch(() => null);
+      const driverData = driverSnap?.exists ? driverSnap.data() || {} : {};
+      const commissionPct = Number(driverData.commissionPct ?? 15);
+      const commissionFee = Math.round(finalPrice * (commissionPct / 100));
+      const driverNet = Math.max(0, finalPrice - commissionFee);
+      const balanceDelta = -commissionFee;
+      const now = Date.now();
+      const tripId = `taxi_${now}_${driverId.slice(0, 6)}`;
+      const txConcept = `Comisión Taxímetro ${commissionPct}% · Viaje ${tripId.slice(0, 8)}`;
+
+      const tripPayload = {
+        driverId,
+        driverName: String(body?.driverName || driverData.name || 'Conductor'),
+        origin: String(body?.origin || 'Viaje Libre (Taxímetro)'),
+        destination: String(body?.destination || 'Destino finalizado por Taxímetro'),
+        distanceKm: Number(body?.distanceKm || 0),
+        durationMinutes: Number(body?.durationMinutes || 0),
+        estimatedPrice: finalPrice,
+        price: finalPrice,
+        finalPrice,
+        commissionPct,
+        commissionFee,
+        driverNetAmount: driverNet,
+        paymentMethod: 'Efectivo',
+        paymentStatus: 'paid',
+        channel: 'taximeter',
+        serviceType: 'taxi',
+        status: 'completed',
+        createdAt: now,
+        completedAt: now,
+        paidAt: now,
+        updatedAt: now,
+      };
+
+      const adminDb = getAdminDb();
+      if (adminDb) {
+        await adminDb.runTransaction(async (tx) => {
+          const tripRef = adminDb.collection('trips').doc(tripId);
+          const driverRef = adminDb.collection('drivers').doc(driverId);
+          const latestDriver = await tx.get(driverRef);
+          const d = latestDriver.exists ? latestDriver.data() || {} : {};
+
+          tx.set(tripRef, tripPayload);
+          if (latestDriver.exists) {
+            tx.update(driverRef, {
+              totalTrips: Number(d.totalTrips || 0) + 1,
+              currentCommissionBalance: Number(d.currentCommissionBalance || 0) + balanceDelta,
+              monthlyEarnings: Number(d.monthlyEarnings || 0) + finalPrice,
+              totalEarnings: Number(d.totalEarnings || 0) + finalPrice,
+              currentTripId: null,
+              updatedAt: now,
+            });
+          }
+          tx.set(driverRef.collection('transactions').doc(`trip_${tripId}`), {
+            type: 'commission_debit',
+            amount: balanceDelta,
+            grossFare: finalPrice,
+            commissionFee,
+            commissionPct,
+            paymentMethod: 'Efectivo',
+            concept: txConcept,
+            tripId,
+            createdAt: now,
+          });
+        });
+      } else {
+        await adminAwareSetDoc('trips', tripId, tripPayload, true);
+        if (driverSnap?.exists) {
+          await adminAwareUpdateDoc('drivers', driverId, {
+            totalTrips: Number(driverData.totalTrips || 0) + 1,
+            currentCommissionBalance:
+              Number(driverData.currentCommissionBalance || 0) + balanceDelta,
+            monthlyEarnings: Number(driverData.monthlyEarnings || 0) + finalPrice,
+            totalEarnings: Number(driverData.totalEarnings || 0) + finalPrice,
+            currentTripId: null,
+            updatedAt: now,
+          });
+          await adminAwareSetDoc(
+            `drivers/${driverId}/transactions`,
+            `trip_${tripId}`,
+            {
+              type: 'commission_debit',
+              amount: balanceDelta,
+              grossFare: finalPrice,
+              commissionFee,
+              commissionPct,
+              paymentMethod: 'Efectivo',
+              concept: txConcept,
+              tripId,
+              createdAt: now,
+            },
+            true
+          ).catch(() => {});
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        tripId,
+        finalPrice,
+        commissionFee,
+        commissionPct,
+        driverNet,
+        balanceDelta,
+      });
+    }
+
+    const authRes = await requireAuth(req);
+    if (authRes.error) return authRes.error;
+
     const tripId = String(body?.tripId || '').trim();
     if (!tripId) {
       return NextResponse.json({ error: 'tripId es requerido' }, { status: 400 });

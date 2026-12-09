@@ -127,7 +127,7 @@ export default function DriversListScreen({ route, navigation }: any) {
                         backgroundColor:
                           item.status === 'Inactivo'
                             ? 'rgba(239, 68, 68, 0.15)'
-                            : item.status === 'En Ruta'
+                            : item.status === 'En Ruta' || item.status === 'Pendiente'
                             ? 'rgba(245, 158, 11, 0.15)'
                             : 'rgba(16, 185, 129, 0.15)',
                       },
@@ -140,13 +140,13 @@ export default function DriversListScreen({ route, navigation }: any) {
                           color:
                             item.status === 'Inactivo'
                               ? '#EF4444'
-                              : item.status === 'En Ruta'
+                              : item.status === 'En Ruta' || item.status === 'Pendiente'
                               ? '#F59E0B'
                               : '#10B981',
                         },
                       ]}
                     >
-                      {item.status}
+                      {item.status === 'Pendiente' ? 'Pendiente Aprobación' : item.status}
                     </Text>
                   </View>
                   <TouchableOpacity

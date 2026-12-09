@@ -4,7 +4,7 @@ import {
   ActivityIndicator, Alert, Linking, RefreshControl, Platform
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, query, where, onSnapshot, doc, getDoc, updateDoc, runTransaction, Timestamp, orderBy } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, getDoc, updateDoc, runTransaction, Timestamp, limit } from 'firebase/firestore';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { db, auth } from '../lib/firebase';
@@ -46,6 +46,7 @@ export default function ScheduleScreen() {
   const [activeTab, setActiveTab] = useState<'my_trips' | 'pool'>('my_trips');
   const [myTrips, setMyTrips] = useState<ScheduledTrip[]>([]);
   const [poolTrips, setPoolTrips] = useState<ScheduledTrip[]>([]);
+  const [isApprovedDriver, setIsApprovedDriver] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -54,12 +55,25 @@ export default function ScheduleScreen() {
   const reminded15Min = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    if (!user?.uid) return;
+    const unsubDriver = onSnapshot(doc(db, 'drivers', user.uid), (snap) => {
+      const d = snap.data() || {};
+      const ok =
+        !d.isSuspended &&
+        (d.isApproved === true || ['Activo', 'active', 'approved'].includes(String(d.status || '')));
+      setIsApprovedDriver(ok);
+    }, () => {});
+    return () => unsubDriver();
+  }, [user?.uid]);
+
+  useEffect(() => {
     if (!user) return;
 
     // 1. Escuchar Mis Viajes Agendados
     const qMyTrips = query(
       collection(db, 'trips'),
-      where('driverId', '==', user.uid)
+      where('driverId', '==', user.uid),
+      limit(50)
     );
 
     const unsubMyTrips = onSnapshot(qMyTrips, (snap) => {
@@ -78,28 +92,34 @@ export default function ScheduleScreen() {
       setRefreshing(false);
     });
 
-    // 2. Escuchar Bolsa de Viajes Disponibles para Agendar
-    const qPool = query(
-      collection(db, 'trips'),
-      where('status', '==', 'searching')
-    );
-
-    const unsubPool = onSnapshot(qPool, (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as ScheduledTrip));
-      const scheduledPool = list.filter(t => 
-        (t.isScheduled === true || Boolean(t.scheduledDate || t.scheduledTime || t.scheduledDateTime) || t.serviceCategory === 'TRANSFER' || t.serviceCategory === 'ARC') &&
-        !t.driverId
+    // 2. Escuchar Bolsa de Viajes Disponibles para Agendar (solo choferes aprobados)
+    let unsubPool = () => {};
+    if (isApprovedDriver) {
+      const qPool = query(
+        collection(db, 'trips'),
+        where('status', 'in', ['searching', 'scheduled']),
+        limit(30)
       );
-      setPoolTrips(scheduledPool);
-    }, (err) => {
-      console.warn("Error fetching pool trips:", err);
-    });
+
+      unsubPool = onSnapshot(qPool, (snap) => {
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as ScheduledTrip));
+        const scheduledPool = list.filter(t =>
+          (t.isScheduled === true || t.status === 'scheduled' || Boolean(t.scheduledDate || t.scheduledTime || t.scheduledDateTime) || t.serviceCategory === 'TRANSFER' || t.serviceCategory === 'ARC') &&
+          !t.driverId
+        );
+        setPoolTrips(scheduledPool);
+      }, (err) => {
+        console.warn("Error fetching pool trips:", err);
+      });
+    } else {
+      setPoolTrips([]);
+    }
 
     return () => {
       unsubMyTrips();
       unsubPool();
     };
-  }, [user?.uid]);
+  }, [user?.uid, isApprovedDriver]);
 
   // Monitoreo periódico de alarmas (cada 30 seg)
   useEffect(() => {
@@ -199,7 +219,10 @@ export default function ScheduleScreen() {
           throw new Error('TRIP_NOT_FOUND');
         }
         const currentData = latestSnap.data();
-        if (currentData?.status !== 'searching' || currentData?.driverId) {
+        if (
+          (currentData?.status !== 'searching' && currentData?.status !== 'scheduled') ||
+          currentData?.driverId
+        ) {
           throw new Error('TRIP_ALREADY_TAKEN');
         }
         tx.update(tripRef, {
@@ -264,6 +287,7 @@ export default function ScheduleScreen() {
               Alert.alert('Viaje Liberado', 'El viaje fue devuelto a la bolsa de traslados.');
             } catch (err) {
               console.error("Error releasing trip:", err);
+              Alert.alert('No se pudo liberar', 'Verificá tu conexión o contactá a Central para reasignar este traslado.');
             }
           }
         }

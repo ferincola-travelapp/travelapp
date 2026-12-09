@@ -23,17 +23,34 @@ export default function MessagingScreen({ route, navigation }: any) {
   const [history, setHistory] = useState<AnnouncementItem[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [supervisorCode, setSupervisorCode] = useState('');
+  const [isAdminUser, setIsAdminUser] = useState(false);
 
   // Escuchar total de choferes en tiempo real y obtener supervisorCode
   useEffect(() => {
     const uid = auth.currentUser?.uid || '';
     if (uid) {
-      getDoc(doc(db, 'users', uid))
-        .then((snap) => {
-          const code = snap.data()?.supervisorCode || snap.data()?.referralCode || '';
-          if (code) setSupervisorCode(String(code).toUpperCase().trim());
-        })
-        .catch(() => {});
+      Promise.all([
+        getDoc(doc(db, 'supervisors', uid)).catch(() => null),
+        getDoc(doc(db, 'users', uid)).catch(() => null),
+      ]).then(([sSnap, uSnap]) => {
+        const uData = uSnap?.data() || {};
+        const sData = sSnap?.data() || {};
+        const role = String(uData.role || uData.rol || '').toLowerCase();
+        setIsAdminUser(
+          Boolean(
+            uData.isAdmin === true ||
+              uData.is_owner === true ||
+              ['admin', 'super_admin', 'superadmin', 'admin_global'].includes(role)
+          )
+        );
+        const code =
+          sData.supervisorCode ||
+          sData.referralCode ||
+          uData.supervisorCode ||
+          uData.referralCode ||
+          '';
+        if (code) setSupervisorCode(String(code).toUpperCase().trim());
+      });
     }
     const unsub = subscribeToRealFleet(uid, (drivers) => {
       setTotalDrivers(drivers.length);
@@ -118,6 +135,14 @@ export default function MessagingScreen({ route, navigation }: any) {
         setBroadcastText('');
         Alert.alert('Comunicado Editado', 'El aviso fue actualizado en tiempo real para toda la flota.');
       } else {
+        if (!supervisorCode && !isAdminUser) {
+          Alert.alert(
+            'Código no configurado',
+            'Tu cuenta aún no tiene un código de flota asignado. Actualizá tu perfil en Inicio antes de enviar comunicados.'
+          );
+          setSending(false);
+          return;
+        }
         await addDoc(collection(db, 'fleet_announcements'), {
           text: trimmed,
           supervisorId: uid,

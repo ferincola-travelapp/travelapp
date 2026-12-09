@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, query, where, getDocs, doc, getDoc, limit } from 'firebase/firestore';
+import { collection, query, where, orderBy, getDocs, doc, getDoc, limit } from 'firebase/firestore';
 import { useNavigation } from '@react-navigation/native';
 import { db, auth } from '../lib/firebase';
 import { Colors } from '../lib/constants';
@@ -29,6 +29,7 @@ export default function HistoryScreen() {
           collection(db, 'trips'),
           where('driverId', '==', user.uid),
           where('status', '==', 'completed'),
+          orderBy('createdAt', 'desc'),
           limit(50)
         );
         const snap = await getDocs(q);

@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
-import { doc, onSnapshot, collection, addDoc, query, where, limit, Timestamp } from 'firebase/firestore';
+import { doc, onSnapshot, collection, addDoc, query, where, orderBy, limit, Timestamp } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
 import { API_BASE_URL, Colors } from '../lib/constants';
 
@@ -29,6 +29,9 @@ export default function WalletScreen() {
   const [expenseAmount, setExpenseAmount] = useState('');
 
   const [loadingData, setLoadingData] = useState(true);
+  const [driverCbuAlias, setDriverCbuAlias] = useState('');
+  const [withdrawals, setWithdrawals] = useState<any[]>([]);
+  const [requestingWithdrawal, setRequestingWithdrawal] = useState(false);
 
   // Estado de vinculación Mercado Pago OAuth (Split de Pagos)
   const [mpLinked, setMpLinked] = useState(false);
@@ -57,6 +60,7 @@ export default function WalletScreen() {
         if (typeof data.commissionPct === 'number') setDriverCommissionPct(data.commissionPct);
         if (typeof data.maxNegativeBalance === 'number') setMaxNegativeBalance(data.maxNegativeBalance);
         if (typeof data.currentCommissionBalance === 'number') setCurrentCommissionBalance(data.currentCommissionBalance);
+        if (data.cbuCvu || data.cbuAlias) setDriverCbuAlias(String(data.cbuCvu || data.cbuAlias || ''));
 
         setMpLinked(Boolean(data.mpLinked || data.mercadoPagoLinked || data.mpStatus === 'active'));
         setMpEmail(data.mpDriverEmail || data.mercadoPagoEmail || '');
@@ -71,6 +75,7 @@ export default function WalletScreen() {
       collection(db, 'trips'),
       where('driverId', '==', user.uid),
       where('status', '==', 'completed'),
+      orderBy('createdAt', 'desc'),
       limit(100)
     );
     const unsubTrips = onSnapshot(qTrips, (snap) => {
@@ -123,17 +128,72 @@ export default function WalletScreen() {
       setExpenses(list);
     });
 
+    const qWithdrawals = query(
+      collection(db, 'withdrawal_requests'),
+      where('driverId', '==', user.uid),
+      limit(20)
+    );
+    const unsubWithdrawals = onSnapshot(
+      qWithdrawals,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a: any, b: any) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        setWithdrawals(list);
+      },
+      () => {}
+    );
+
     return () => {
       unsubDriver();
       unsubTrips();
       unsubExpenses();
+      unsubWithdrawals();
     };
   }, [user?.uid, driverCommissionPct]);
 
   const grossEarnings = cashEarnings + digitalEarnings + rewardsEarnings;
   const totalExpenses = expenses.reduce((acc, curr) => acc + Number(curr.amount || 0), 0);
   const netEarnings = grossEarnings - commissionPaid - totalExpenses;
-  const isOverNegativeLimit = currentCommissionBalance < maxNegativeBalance;
+  const normalizedNegativeLimit = -Math.abs(Number(maxNegativeBalance || 10000));
+  const isOverNegativeLimit = currentCommissionBalance < normalizedNegativeLimit;
+  const pendingWithdrawalTotal = withdrawals
+    .filter((w) => w.status === 'pending')
+    .reduce((acc, w) => acc + Number(w.amount || 0), 0);
+  const availableCreditToWithdraw = Math.max(0, currentCommissionBalance - pendingWithdrawalTotal);
+
+  const handleRequestWithdrawal = async () => {
+    if (!user?.uid) return;
+    if (availableCreditToWithdraw <= 0) {
+      return Alert.alert(
+        'Sin saldo disponible',
+        'No tenés saldo positivo disponible para retirar (los cobros por MP Split ya se acreditan al instante en tu cuenta).'
+      );
+    }
+    if (!driverCbuAlias.trim()) {
+      return Alert.alert('CBU / Alias requerido', 'Ingresá tu CBU, CVU o Alias para recibir la transferencia.');
+    }
+    setRequestingWithdrawal(true);
+    try {
+      await addDoc(collection(db, 'withdrawal_requests'), {
+        driverId: user.uid,
+        driverName: user.displayName || 'Conductor',
+        driverEmail: user.email || '',
+        amount: availableCreditToWithdraw,
+        cbuAlias: driverCbuAlias.trim(),
+        status: 'pending',
+        createdAt: Timestamp.now(),
+      });
+      Alert.alert(
+        'Solicitud Enviada',
+        `Se registró tu pedido de transferencia por $${availableCreditToWithdraw.toLocaleString('es-AR')} ARS a ${driverCbuAlias.trim()}.`
+      );
+    } catch {
+      Alert.alert('Error', 'No se pudo registrar la solicitud de retiro. Intentá nuevamente.');
+    } finally {
+      setRequestingWithdrawal(false);
+    }
+  };
 
   const handleAddExpense = async () => {
     const amt = parseFloat(expenseAmount);
@@ -190,10 +250,9 @@ export default function WalletScreen() {
         );
         return;
       }
-      const canOpen = await Linking.canOpenURL(data.url).catch(() => true);
-      if (canOpen) {
+      try {
         await Linking.openURL(data.url);
-      } else {
+      } catch {
         Alert.alert('Error', 'No se pudo abrir el navegador para autorizar Mercado Pago.');
       }
     } catch (err) {
@@ -393,7 +452,7 @@ export default function WalletScreen() {
             </View>
             <View style={{ alignItems: 'flex-end' }}>
               <Text style={styles.commSub}>Límite máximo permitido:</Text>
-              <Text style={styles.commLimit}>${maxNegativeBalance.toLocaleString('es-AR')} ARS</Text>
+              <Text style={styles.commLimit}>${normalizedNegativeLimit.toLocaleString('es-AR')} ARS</Text>
             </View>
           </View>
 
@@ -445,6 +504,76 @@ export default function WalletScreen() {
           <Text style={styles.settlementInfoText}>
             Los viajes abonados por Mercado Pago se dividen automáticamente en tu cuenta vinculada al instante. Los viajes canjeados con Puntos Rewards se liquidan en pesos ($ ARS) a tu CBU/CVU registrado.
           </Text>
+        </View>
+
+        {/* Solicitud de Retiro de Saldo a Favor */}
+        <View style={styles.commissionCard}>
+          <View style={styles.commHeader}>
+            <Ionicons name="cash-outline" size={20} color="#059669" />
+            <Text style={styles.commTitle}>Retiro de Saldo a Favor</Text>
+          </View>
+          <Text style={styles.commSub}>
+            Disponible para transferir (viajes sin Split o Rewards):{' '}
+            <Text style={{ fontWeight: '800', color: '#059669' }}>
+              ${availableCreditToWithdraw.toLocaleString('es-AR')} ARS
+            </Text>
+          </Text>
+          <TextInput
+            style={{
+              backgroundColor: Colors.background,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: Colors.border,
+              paddingHorizontal: 12,
+              paddingVertical: 9,
+              fontSize: 13,
+              color: Colors.textPrimary,
+            }}
+            placeholder="CBU, CVU o Alias bancario"
+            placeholderTextColor={Colors.textMuted}
+            value={driverCbuAlias}
+            onChangeText={setDriverCbuAlias}
+            autoCapitalize="none"
+          />
+          <TouchableOpacity
+            style={{
+              backgroundColor: availableCreditToWithdraw > 0 ? '#059669' : '#94A3B8',
+              borderRadius: 12,
+              paddingVertical: 11,
+              alignItems: 'center',
+            }}
+            disabled={requestingWithdrawal}
+            onPress={handleRequestWithdrawal}
+          >
+            <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+              {requestingWithdrawal ? 'Enviando solicitud...' : 'Solicitar Retiro por Transferencia'}
+            </Text>
+          </TouchableOpacity>
+          {withdrawals.slice(0, 3).map((w) => (
+            <View
+              key={w.id}
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                paddingTop: 6,
+                borderTopWidth: 1,
+                borderTopColor: '#F1F5F9',
+              }}
+            >
+              <Text style={{ fontSize: 11, color: Colors.textSecondary }}>
+                ${Number(w.amount || 0).toLocaleString('es-AR')} → {w.cbuAlias}
+              </Text>
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: '700',
+                  color: w.status === 'approved' ? '#059669' : w.status === 'rejected' ? Colors.danger : '#D97706',
+                }}
+              >
+                {w.status === 'approved' ? 'Pagado' : w.status === 'rejected' ? 'Rechazado' : 'En Proceso'}
+              </Text>
+            </View>
+          ))}
         </View>
 
         {/* Gestor de Control de Gastos Diarios */}

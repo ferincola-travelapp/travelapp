@@ -21,6 +21,7 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [acceptedRegTerms, setAcceptedRegTerms] = useState(false);
   const [savedDriver, setSavedDriver] = useState<{ email: string; name?: string } | null>(null);
 
   // Cargar correo recordado del conductor (sin almacenar contraseñas en AsyncStorage)
@@ -301,6 +302,12 @@ export default function LoginScreen() {
       return Alert.alert(
         'Documentación Requerida',
         'Por favor adjuntá tu Licencia de Conducir y Certificado de Reincidencia. Buena Conducta y Sanidad son opcionales.'
+      );
+    }
+    if (!acceptedRegTerms) {
+      return Alert.alert(
+        'Consentimiento Requerido',
+        'Por favor aceptá los Términos y Condiciones y la Política de Privacidad para continuar con tu registro.'
       );
     }
     setSubmittingReg(true);
@@ -1134,6 +1141,45 @@ export default function LoginScreen() {
                       </Text>
                     </View>
                   </View>
+
+                  <TouchableOpacity
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                      marginTop: 14,
+                      padding: 12,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: acceptedRegTerms ? '#0A2A5B' : '#CBD5E1',
+                      backgroundColor: acceptedRegTerms ? '#F0F9FF' : '#F8FAFC',
+                    }}
+                    onPress={() => setAcceptedRegTerms((prev) => !prev)}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons
+                      name={acceptedRegTerms ? 'checkbox' : 'square-outline'}
+                      size={22}
+                      color={acceptedRegTerms ? '#0A2A5B' : '#64748B'}
+                    />
+                    <Text style={{ flex: 1, fontSize: 11, color: Colors.textSecondary, lineHeight: 16 }}>
+                      Acepto los{' '}
+                      <Text
+                        style={{ fontWeight: '700', color: '#0A2A5B', textDecorationLine: 'underline' }}
+                        onPress={() => Linking.openURL('https://travelapp.ar/terminos/conductores').catch(() => {})}
+                      >
+                        Términos y Condiciones
+                      </Text>{' '}
+                      y la{' '}
+                      <Text
+                        style={{ fontWeight: '700', color: '#0A2A5B', textDecorationLine: 'underline' }}
+                        onPress={() => Linking.openURL('https://travelapp.ar/privacidad/conductores').catch(() => {})}
+                      >
+                        Política de Privacidad
+                      </Text>{' '}
+                      de TravelApp Conductor.
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               )}
 

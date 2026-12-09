@@ -24,9 +24,9 @@
       }
     },
     "android": {
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
+        "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundColor": "#0F172A"
       },
       "package": "ar.travelapp.supervisor",
@@ -54,7 +54,13 @@
       }
     },
     "plugins": [
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-foreground.png",
+          "color": "#0A2A5B"
+        }
+      ],
       "expo-font",
       [
         "expo-splash-screen",

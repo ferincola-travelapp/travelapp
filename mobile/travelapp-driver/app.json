@@ -32,7 +32,7 @@
       }
     },
     "android": {
-      "versionCode": 9,
+      "versionCode": 10,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundColor": "#FFFFFF"
@@ -48,27 +48,38 @@
         "android.permission.FOREGROUND_SERVICE_LOCATION",
         "VIBRATE",
         "android.permission.POST_NOTIFICATIONS"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#0A2A5B"
+        }
+      ],
       [
         "expo-location",
         {
           "locationWhenInUsePermission": "TravelApp Conductor necesita tu ubicación para conectarte y guiarte durante los viajes.",
           "locationAlwaysAndWhenInUsePermission": "TravelApp Conductor necesita tu ubicación en segundo plano mientras estás en línea para compartir tu recorrido con los pasajeros aunque abras Waze o Google Maps.",
           "isAndroidBackgroundLocationEnabled": true,
-          "isAndroidForegroundServiceEnabled": true
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true
         }
       ],
       [
         "expo-image-picker",
         {
           "photosPermission": "TravelApp Conductor necesita acceso a la galería para adjuntar documentación.",
-          "cameraPermission": "TravelApp Conductor necesita acceso a la cámara para tomar fotos de tu vehículo y documentación."
+          "cameraPermission": "TravelApp Conductor necesita acceso a la cámara para tomar fotos de tu vehículo y documentación.",
+          "microphonePermission": false
         }
       ],
       "expo-font",

@@ -2909,10 +2909,9 @@ export default function HomeScreen() {
         return;
       }
 
-      const canOpen = await Linking.canOpenURL(checkoutUrl).catch(() => true);
-      if (canOpen) {
+      try {
         await Linking.openURL(checkoutUrl);
-      } else {
+      } catch {
         Alert.alert('Error', 'No se pudo abrir Mercado Pago en este dispositivo.');
       }
     } catch (err) {

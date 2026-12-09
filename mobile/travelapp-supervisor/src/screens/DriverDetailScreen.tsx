@@ -10,6 +10,9 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  Modal,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -28,6 +31,7 @@ export default function DriverDetailScreen({ route, navigation }: any) {
   const [rtoExpiry, setRtoExpiry] = useState(initialDriver?.rtoExpiry || '');
   const [savingDocs, setSavingDocs] = useState(false);
   const [togglingStatus, setTogglingStatus] = useState(false);
+  const [zoomedDoc, setZoomedDoc] = useState<{ label: string; uri: string } | null>(null);
 
   if (!driver) {
     return (
@@ -169,12 +173,17 @@ export default function DriverDetailScreen({ route, navigation }: any) {
   };
 
   return (
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
     <ScrollView
       style={styles.container}
       contentContainerStyle={[
         styles.content,
         { paddingTop: Math.max(insets.top + 10, 24), paddingBottom: Math.max(insets.bottom + 28, 40) },
       ]}
+      keyboardShouldPersistTaps="handled"
     >
       <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
         <Ionicons name="arrow-back" size={20} color="#0A2A5B" />
@@ -344,6 +353,8 @@ export default function DriverDetailScreen({ route, navigation }: any) {
           {[
             { key: 'driverLicense', label: 'Licencia de Conducir' },
             { key: 'criminalRecord', label: 'Antecedentes / Reincidencia' },
+            { key: 'conductCert', label: 'Certificado de Buena Conducta' },
+            { key: 'healthCert', label: 'Certificado de Buena Salud' },
             { key: 'cedula', label: 'Cédula del Vehículo' },
             { key: 'rto', label: 'RTO / VTV' },
             { key: 'seguro', label: 'Póliza de Seguro' },
@@ -351,14 +362,19 @@ export default function DriverDetailScreen({ route, navigation }: any) {
             const uri = driver.documents?.[docItem.key];
             if (!uri || typeof uri !== 'string') return null;
             return (
-              <View key={docItem.key} style={{ marginBottom: 12 }}>
-                <Text style={styles.inputLabel}>{docItem.label}</Text>
+              <TouchableOpacity
+                key={docItem.key}
+                style={{ marginBottom: 12 }}
+                activeOpacity={0.85}
+                onPress={() => setZoomedDoc({ label: docItem.label, uri })}
+              >
+                <Text style={styles.inputLabel}>{docItem.label} (tocar para ampliar)</Text>
                 <Image
                   source={{ uri }}
                   style={{ width: '100%', height: 150, borderRadius: 10, backgroundColor: '#0F172A' }}
                   resizeMode="cover"
                 />
-              </View>
+              </TouchableOpacity>
             );
           })}
         </View>
@@ -462,6 +478,54 @@ export default function DriverDetailScreen({ route, navigation }: any) {
         )}
       </TouchableOpacity>
     </ScrollView>
+
+      <Modal
+        visible={!!zoomedDoc}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setZoomedDoc(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(2, 6, 23, 0.94)',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 12,
+            }}
+          >
+            <Text style={{ color: '#F8FAFC', fontSize: 16, fontWeight: '700', flex: 1 }}>
+              {zoomedDoc?.label || 'Documento'}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setZoomedDoc(null)}
+              style={{
+                backgroundColor: 'rgba(255,255,255,0.12)',
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderRadius: 10,
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Cerrar</Text>
+            </TouchableOpacity>
+          </View>
+          {zoomedDoc?.uri ? (
+            <Image
+              source={{ uri: zoomedDoc.uri }}
+              style={{ width: '100%', height: '76%', borderRadius: 12 }}
+              resizeMode="contain"
+            />
+          ) : null}
+        </View>
+      </Modal>
+    </KeyboardAvoidingView>
   );
 }
 

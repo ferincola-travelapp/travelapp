@@ -479,14 +479,25 @@ export default function ActiveTripScreen() {
         }
 
         if (!backendOk) {
+          const isCashTrip =
+            !trip?.paymentMethod ||
+            String(trip.paymentMethod).toLowerCase() === 'efectivo';
           try {
             await updateDoc(doc(db, 'trips', tripId), {
               status: 'completed',
               completedAt: Timestamp.now(),
               finalPrice,
+              ...(isCashTrip ? { paymentStatus: 'paid', paidAt: Timestamp.now() } : {}),
               updatedAt: Timestamp.now(),
             });
           } catch {}
+          if (driverUid) {
+            setDoc(
+              doc(db, 'drivers', driverUid),
+              { currentTripId: null, updatedAt: Timestamp.now() },
+              { merge: true }
+            ).catch(() => {});
+          }
           Alert.alert(
             'Sincronización pendiente',
             'El viaje finalizó, pero hubo demora sincronizando tu liquidación con el servidor. Revisá tu billetera en unos minutos.'

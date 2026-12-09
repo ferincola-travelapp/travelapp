@@ -32,6 +32,7 @@ import {
 
 interface DriverPanicAlert {
   id: string;
+  type?: string;
   driverId?: string;
   driverName?: string;
   driverPhone?: string;
@@ -45,7 +46,8 @@ interface DriverPanicAlert {
   origin?: string;
   destination?: string;
   driverLocation?: { latitude: number; longitude: number };
-  createdAt?: number;
+  location?: { latitude: number; longitude: number };
+  createdAt?: any;
 }
 
 export function SupervisorPanicOverlay() {
@@ -99,57 +101,110 @@ export function SupervisorPanicOverlay() {
     if (!user?.uid) return;
 
     const supUid = user.uid;
-    const q = isAdminUser
-      ? query(
-          collection(db, 'safety_alerts'),
-          where('status', 'in', ['driver_panic_active', 'active'])
-        )
-      : query(
-          collection(db, 'safety_alerts'),
-          where('supervisorId', '==', supUid),
-          where('status', 'in', ['driver_panic_active', 'active'])
-        );
+    const alertBuckets: Record<string, Map<string, DriverPanicAlert>> = {};
+    const unsubs: Array<() => void> = [];
 
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list: DriverPanicAlert[] = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<DriverPanicAlert, 'id'>) }))
-          .filter((a) => {
-            if (isAdminUser) return true;
-            const alertSupId = String(a.supervisorId || '').trim();
-            const alertSupCode = String(a.supervisorCode || '').toUpperCase().trim();
-            return (
-              (supUid && alertSupId === supUid) ||
-              (supervisorCode && alertSupCode === supervisorCode)
-            );
-          })
-          .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+    const toMs = (val: any) =>
+      typeof val?.toMillis === 'function' ? val.toMillis() : Number(val || 0);
 
-        setAlerts(list);
+    const handleCombinedAlerts = () => {
+      const merged = new Map<string, DriverPanicAlert>();
+      Object.values(alertBuckets).forEach((bucket) => {
+        bucket.forEach((a, id) => merged.set(id, a));
+      });
+      const list = Array.from(merged.values()).sort(
+        (a, b) => toMs(b.createdAt) - toMs(a.createdAt)
+      );
+      setAlerts(list);
 
-        if (list.length > 0) {
-          const newest = list[0];
-          if (!alertedIdsRef.current.has(newest.id)) {
-            alertedIdsRef.current.add(newest.id);
-            setMuted(false);
+      if (list.length > 0) {
+        const newest = list[0];
+        if (!alertedIdsRef.current.has(newest.id)) {
+          alertedIdsRef.current.add(newest.id);
+          setMuted(false);
 
-            if (AppState.currentState !== 'active') {
-              presentSupervisorSafetyNotification({
-                title: '🚨 BOTÓN DE PÁNICO · CONDUCTOR',
-                body: `${newest.driverName || 'Conductor'} (${newest.vehiclePlate || 'S/D'}) activó emergencia SOS.`,
-                data: { alertId: newest.id, type: 'driver_panic' },
-              });
-            }
+          if (AppState.currentState !== 'active') {
+            const isDeviation = newest.type === 'route_deviation';
+            presentSupervisorSafetyNotification({
+              title: isDeviation
+                ? '⚠️ DESVÍO DE RECORRIDO DETECTADO'
+                : '🚨 BOTÓN DE PÁNICO · CONDUCTOR',
+              body: isDeviation
+                ? `${newest.driverName || 'Conductor'} se desvió de la ruta planificada.`
+                : `${newest.driverName || 'Conductor'} (${newest.vehiclePlate || 'S/D'}) activó emergencia SOS.`,
+              data: { alertId: newest.id, type: newest.type || 'driver_panic' },
+            });
           }
         }
-      },
-      (err) => {
-        console.warn('[SupervisorPanicOverlay] Snapshot error:', err);
       }
-    );
+    };
 
-    return () => unsub();
+    if (isAdminUser) {
+      const qAll = query(
+        collection(db, 'safety_alerts'),
+        where('status', 'in', ['driver_panic_active', 'active'])
+      );
+      unsubs.push(
+        onSnapshot(
+          qAll,
+          (snap) => {
+            const m = new Map<string, DriverPanicAlert>();
+            snap.docs.forEach((d) =>
+              m.set(d.id, { id: d.id, ...(d.data() as Omit<DriverPanicAlert, 'id'>) })
+            );
+            alertBuckets.all = m;
+            handleCombinedAlerts();
+          },
+          (err) => console.warn('[SupervisorPanicOverlay] Snapshot error:', err)
+        )
+      );
+    } else {
+      const qBySupId = query(
+        collection(db, 'safety_alerts'),
+        where('supervisorId', '==', supUid),
+        where('status', 'in', ['driver_panic_active', 'active'])
+      );
+      unsubs.push(
+        onSnapshot(
+          qBySupId,
+          (snap) => {
+            const m = new Map<string, DriverPanicAlert>();
+            snap.docs.forEach((d) =>
+              m.set(d.id, { id: d.id, ...(d.data() as Omit<DriverPanicAlert, 'id'>) })
+            );
+            alertBuckets.byId = m;
+            handleCombinedAlerts();
+          },
+          (err) => console.warn('[SupervisorPanicOverlay] byId error:', err)
+        )
+      );
+
+      if (supervisorCode) {
+        const qBySupCode = query(
+          collection(db, 'safety_alerts'),
+          where('supervisorCode', '==', supervisorCode),
+          where('status', 'in', ['driver_panic_active', 'active'])
+        );
+        unsubs.push(
+          onSnapshot(
+            qBySupCode,
+            (snap) => {
+              const m = new Map<string, DriverPanicAlert>();
+              snap.docs.forEach((d) =>
+                m.set(d.id, { id: d.id, ...(d.data() as Omit<DriverPanicAlert, 'id'>) })
+              );
+              alertBuckets.byCode = m;
+              handleCombinedAlerts();
+            },
+            (err) => console.warn('[SupervisorPanicOverlay] byCode error:', err)
+          )
+        );
+      }
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
   }, [user?.uid, isAdminUser, supervisorCode]);
 
   // Alarma sonora por voz + vibración mientras exista alerta activa sin silenciar
@@ -167,10 +222,13 @@ export function SupervisorPanicOverlay() {
 
     const triggerAlarmCycle = () => {
       const top = alerts[0];
+      const isDev = top?.type === 'route_deviation';
       Vibration.vibrate([0, 600, 200, 600, 200, 600]);
       Speech.stop();
       Speech.speak(
-        `Alerta crítica de pánico. El conductor ${top.driverName || 'asignado'} activó el botón SOS.`,
+        isDev
+          ? `Alerta de seguridad. El conductor ${top.driverName || 'asignado'} registró un desvío de recorrido.`
+          : `Alerta crítica de pánico. El conductor ${top.driverName || 'asignado'} activó el botón SOS.`,
         { language: 'es-AR', rate: 1.0, pitch: 1.05 }
       );
     };
@@ -191,8 +249,9 @@ export function SupervisorPanicOverlay() {
   if (alerts.length === 0) return null;
 
   const currentAlert = alerts[0];
-  const mapsUrl = currentAlert.driverLocation?.latitude
-    ? `https://maps.google.com/?q=${currentAlert.driverLocation.latitude},${currentAlert.driverLocation.longitude}`
+  const resolvedLoc = currentAlert.driverLocation || currentAlert.location;
+  const mapsUrl = resolvedLoc?.latitude
+    ? `https://maps.google.com/?q=${resolvedLoc.latitude},${resolvedLoc.longitude}`
     : null;
   const waPhone = normalizePhoneForWhatsApp(currentAlert.driverPhone || '');
 

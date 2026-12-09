@@ -15,7 +15,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { signOut } from 'firebase/auth';
-import { doc, deleteDoc, onSnapshot } from 'firebase/firestore';
+import { doc, deleteDoc, onSnapshot, setDoc, addDoc, collection } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { clearSupervisorPushToken } from '../lib/notificationsService';
 import {
@@ -191,17 +191,51 @@ export default function HomeScreen({ navigation }: any) {
           style: 'destructive',
           onPress: async () => {
             try {
-              const user = auth.currentUser;
-              if (user) {
-                const uid = user.uid;
-                await clearSupervisorPushToken(uid);
-                await user.delete();
-                await deleteDoc(doc(db, 'users', uid)).catch(() => {});
+              const current = auth.currentUser;
+              if (current) {
+                const uid = current.uid;
+                const now = Date.now();
+                await Promise.all([
+                  clearSupervisorPushToken(uid),
+                  setDoc(
+                    doc(db, 'users', uid),
+                    {
+                      deletionRequested: true,
+                      deletionRequestedAt: now,
+                      updatedAt: now,
+                    },
+                    { merge: true }
+                  ).catch(() => {}),
+                  setDoc(
+                    doc(db, 'supervisors', uid),
+                    {
+                      deletionRequested: true,
+                      deletionRequestedAt: now,
+                      updatedAt: now,
+                    },
+                    { merge: true }
+                  ).catch(() => {}),
+                  addDoc(collection(db, 'leads'), {
+                    type: 'derechos_arco_supresion',
+                    app: 'travelapp_supervisor',
+                    uid,
+                    email: current.email || '',
+                    createdAt: now,
+                  }).catch(() => {}),
+                ]);
+                await current.delete();
               }
             } catch (e: any) {
               Alert.alert(
                 'Seguridad de Cuenta',
-                'Para eliminar tu cuenta definitivamente, cerrá sesión, volvé a ingresar y repetí la operación.'
+                'Para eliminar tu cuenta definitivamente, cerrá sesión, volvé a ingresar y repetí la operación, o gestioná la baja desde nuestra web.',
+                [
+                  { text: 'Cerrar', style: 'cancel' },
+                  {
+                    text: 'Gestionar en Web',
+                    onPress: () => Linking.openURL('https://travelapp.ar/eliminacion-de-datos').catch(() => {}),
+                  },
+                ]
               );
             }
           },
@@ -445,10 +479,30 @@ export default function HomeScreen({ navigation }: any) {
           </View>
           <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
         </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.menuRow, { borderColor: '#FECACA', backgroundColor: '#FEF2F2' }]}
+          onPress={handleDeleteAccount}
+          activeOpacity={0.8}
+        >
+          <View style={[styles.menuIconContainer, { backgroundColor: '#FEE2E2' }]}>
+            <Ionicons name="trash-outline" size={22} color="#DC2626" />
+          </View>
+          <View style={styles.menuTextContainer}>
+            <Text style={[styles.menuTitle, { color: '#DC2626' }]}>Eliminar mi cuenta y datos</Text>
+            <Text style={styles.menuSubtitle}>Baja definitiva de cuenta y datos personales</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color="#DC2626" />
+        </TouchableOpacity>
       </View>
 
       {/* QR & Código Único Modal 100% REAL */}
-      <Modal visible={qrModalOpen} transparent animationType="fade">
+      <Modal
+        visible={qrModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setQrModalOpen(false)}
+      >
         <View style={styles.modalBg}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>

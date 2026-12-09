@@ -61,6 +61,9 @@ export default function DashboardScreen() {
       (driverProfile.isApproved === true ||
         ['Activo', 'active', 'approved'].includes(String(driverProfile.status || ''))));
 
+  const [driverCommBalance, setDriverCommBalance] = useState(0);
+  const [driverNegLimit, setDriverNegLimit] = useState(-10000);
+
   // Inactividad y Validación Biométrica
   const [lastActiveTime, setLastActiveTime] = useState(Date.now());
   const [showBiometricModal, setShowBiometricModal] = useState(false);
@@ -172,8 +175,18 @@ export default function DashboardScreen() {
       // 2. Rastreo GPS de alta precisión en tiempo real
       const startTaximeterGps = async () => {
         try {
-          const { status } = await Location.requestForegroundPermissionsAsync();
-          if (status === 'granted') {
+          const fgCheck = await Location.getForegroundPermissionsAsync();
+          let granted = fgCheck.status === 'granted';
+          if (!granted) {
+            const disclosureHandled = await AsyncStorage.getItem('travelapp_driver_bg_disclosure_v1').catch(() => null);
+            if (!disclosureHandled) {
+              setShowBgDisclosureModal(true);
+              return;
+            }
+            const reqFg = await Location.requestForegroundPermissionsAsync();
+            granted = reqFg.status === 'granted';
+          }
+          if (granted) {
             const currentPos = await Location.getCurrentPositionAsync({
               accuracy: Location.Accuracy.High,
             }).catch(() => null);
@@ -490,11 +503,11 @@ export default function DashboardScreen() {
     }
   }, [isOnline]);
 
-  // Obtener ubicación inicial con fallbacks de alta robustez
+  // Obtener ubicación inicial solo si ya cuenta con permiso (sin disparar diálogo OS antes del aviso destacado)
   useEffect(() => {
     const getInitialLocation = async () => {
       try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
+        const { status } = await Location.getForegroundPermissionsAsync();
         if (status !== 'granted') {
           setCurrentLocation({
             latitude: -26.82414,
@@ -590,6 +603,7 @@ export default function DashboardScreen() {
       collection(db, 'trips'),
       where('driverId', '==', user.uid),
       where('status', '==', 'completed'),
+      orderBy('createdAt', 'desc'),
       limit(50)
     );
 
@@ -614,6 +628,8 @@ export default function DashboardScreen() {
       if (snap.exists()) {
         const dData = snap.data();
         setDriverProfile(dData);
+        setDriverCommBalance(Number(dData.currentCommissionBalance ?? 0));
+        setDriverNegLimit(-Math.abs(Number(dData.maxNegativeBalance ?? 10000)));
         driverDocPhotoRef.current = resolveProfilePhotoUrl(
           dData.photoUrl,
           dData.photoURL,
@@ -861,6 +877,11 @@ export default function DashboardScreen() {
             const rejectedList = Array.isArray(data.rejectedBy) ? data.rejectedBy : [];
             if (rejectedList.includes(user.uid)) return false;
 
+            if (driverCommBalance < driverNegLimit) {
+              const pMethod = String(data.paymentMethod || 'Efectivo').toLowerCase();
+              if (!pMethod || pMethod === 'efectivo') return false;
+            }
+
             const createdMs =
               data.createdAt?.toMillis?.() ??
               (typeof data.createdAt === 'number' ? data.createdAt : 0);
@@ -891,12 +912,14 @@ export default function DashboardScreen() {
     }, (err) => console.warn("Pending trips error:", err));
 
     return () => unsubPending();
-  }, [isOnline, isApprovedDriver, user?.uid, currentLocation?.latitude, currentLocation?.longitude]);
+  }, [isOnline, isApprovedDriver, user?.uid, currentLocation?.latitude, currentLocation?.longitude, driverCommBalance, driverNegLimit]);
 
-  // Registrar Push Token del conductor y escuchar config dinámica de SOS
+  // Registrar Push Token del conductor (diferido para no colisionar con otros diálogos Android 13+) y escuchar config SOS
   useEffect(() => {
     if (!user?.uid) return;
-    registerDriverForPushNotificationsAsync(user.uid);
+    const pushTimer = setTimeout(() => {
+      registerDriverForPushNotificationsAsync(user.uid);
+    }, 1500);
     const unsubExp = onSnapshot(doc(db, 'system_config', 'driver_experience'), (snap) => {
       if (snap.exists()) {
         const p = snap.data()?.panicButton;
@@ -908,7 +931,10 @@ export default function DashboardScreen() {
         }
       }
     });
-    return () => unsubExp();
+    return () => {
+      clearTimeout(pushTimer);
+      unsubExp();
+    };
   }, [user?.uid]);
 
   // Enviar ubicación periódicamente cuando está online y sincronizar radar público permitido
@@ -1013,19 +1039,20 @@ export default function DashboardScreen() {
         return;
       }
       try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') {
-          return Alert.alert('Permisos Requeridos 📍', 'Necesitamos acceso a tu ubicación para conectarte a la flota.');
-        }
-
         const hasServices = await Location.hasServicesEnabledAsync().catch(() => false);
         if (!hasServices) {
           return Alert.alert('GPS Desactivado 📡', 'Por favor activá la Ubicación / GPS de tu teléfono para ponerte en línea.');
         }
 
+        const fgPerm = await Location.getForegroundPermissionsAsync().catch(() => null);
         const bgPerm = await Location.getBackgroundPermissionsAsync().catch(() => null);
         const disclosureHandled = await AsyncStorage.getItem('travelapp_driver_bg_disclosure_v1').catch(() => null);
-        if (bgPerm?.status !== 'granted' && !disclosureHandled) {
+
+        const needsDisclosure =
+          disclosureHandled !== 'accepted' &&
+          !(disclosureHandled === 'declined' && fgPerm?.status === 'granted');
+
+        if (fgPerm?.status !== 'granted' || (bgPerm?.status !== 'granted' && needsDisclosure)) {
           setShowBgDisclosureModal(true);
           return;
         }
@@ -1067,7 +1094,9 @@ export default function DashboardScreen() {
     if (type === 'emergency') {
       Linking.openURL('tel:911');
     } else if (type === 'whatsapp') {
-      Linking.openURL('mailto:soporte@travelapp.ar?subject=Soporte%20Conductor%20TravelCab').catch(() => {});
+      Linking.openURL('https://wa.me/5493812000712?text=Hola%20Soporte%20TravelCab%20Conductor').catch(() => {
+        Linking.openURL('mailto:soporte@travelapp.ar?subject=Soporte%20Conductor%20TravelCab').catch(() => {});
+      });
     } else if (type === 'travis') {
       Linking.openURL('https://travelapp.ar').catch(() => {});
     }
@@ -1394,15 +1423,44 @@ export default function DashboardScreen() {
               TravelApp Conductor recopila datos de tu ubicación incluso cuando la app está cerrada o no está en uso (por ejemplo, mientras navegás con Waze o Google Maps) únicamente mientras estés en línea.
             </Text>
             <Text style={{ fontSize: 13, fontFamily: 'Quicksand-Medium', color: '#475569', textAlign: 'center', lineHeight: 19, marginBottom: 18 }}>
-              Esto permite asignarte solicitudes de viaje cercanas y compartir tu recorrido en tiempo real con el pasajero. Al desconectarte, el seguimiento se detiene.
+              Esto permite asignarte solicitudes de viaje cercanas, compartir tu recorrido en tiempo real con el pasajero y mantener activo el monitoreo de seguridad y botón SOS. Al desconectarte, el seguimiento se detiene.
             </Text>
             <TouchableOpacity
               style={[styles.qrDoneButton, { marginBottom: 10 }]}
               onPress={async () => {
                 setShowBgDisclosureModal(false);
-                await AsyncStorage.setItem('travelapp_driver_bg_disclosure_v1', 'accepted').catch(() => {});
-                await Location.requestBackgroundPermissionsAsync().catch(() => null);
-                setIsOnline(true);
+                const fgRes = await Location.requestForegroundPermissionsAsync().catch(() => null);
+                if (fgRes?.status !== 'granted') {
+                  Alert.alert(
+                    'Permiso de Ubicación Requerido',
+                    'Necesitamos acceso a tu ubicación para conectarte a la flota TravelCab.',
+                    [
+                      { text: 'Cancelar', style: 'cancel' },
+                      { text: 'Abrir Ajustes', onPress: () => Linking.openSettings().catch(() => {}) },
+                    ]
+                  );
+                  return;
+                }
+                const bgRes = await Location.requestBackgroundPermissionsAsync().catch(() => null);
+                if (bgRes?.status === 'granted') {
+                  await AsyncStorage.setItem('travelapp_driver_bg_disclosure_v1', 'accepted').catch(() => {});
+                  setIsOnline(true);
+                } else {
+                  Alert.alert(
+                    'Ubicación en segundo plano no activada',
+                    'Para compartir tu ubicación mientras usás Waze o Google Maps, elegí "Permitir todo el tiempo" en Ajustes.',
+                    [
+                      {
+                        text: 'Seguir solo con app abierta',
+                        onPress: async () => {
+                          await AsyncStorage.setItem('travelapp_driver_bg_disclosure_v1', 'declined').catch(() => {});
+                          setIsOnline(true);
+                        },
+                      },
+                      { text: 'Abrir Ajustes', onPress: () => Linking.openSettings().catch(() => {}) },
+                    ]
+                  );
+                }
               }}
             >
               <Text style={{ color: '#FFFFFF', fontSize: 15, fontFamily: 'Quicksand-Bold' }}>
@@ -1413,8 +1471,11 @@ export default function DashboardScreen() {
               style={{ paddingVertical: 10, width: '100%', alignItems: 'center' }}
               onPress={async () => {
                 setShowBgDisclosureModal(false);
-                await AsyncStorage.setItem('travelapp_driver_bg_disclosure_v1', 'declined').catch(() => {});
-                setIsOnline(true);
+                const fgRes = await Location.requestForegroundPermissionsAsync().catch(() => null);
+                if (fgRes?.status === 'granted') {
+                  await AsyncStorage.setItem('travelapp_driver_bg_disclosure_v1', 'declined').catch(() => {});
+                  setIsOnline(true);
+                }
               }}
             >
               <Text style={{ color: '#64748B', fontSize: 14, fontFamily: 'Quicksand-SemiBold' }}>
@@ -1748,50 +1809,30 @@ export default function DashboardScreen() {
                         setSavingTaximeter(true);
                         let savedRemotely = false;
                         try {
-                          const activeVeh = vehicles.find(v => v.active) || vehicles[0];
-                          const vehDesc = activeVeh ? `${activeVeh.brand} (${activeVeh.plate})` : '';
-
-                          const tripRecord = {
-                            serviceType: 'MU Urbana',
-                            serviceCategory: 'MU',
-                            tripType: 'taximeter_free',
-                            status: 'completed',
-                            origin: 'Subida en Vía Pública (Taxímetro)',
-                            destination: 'Destino Final',
-                            price: taxiFare,
-                            finalPrice: taxiFare,
-                            estimatedPrice: taxiFare,
-                            distanceKm: Number(taxiDistance.toFixed(2)),
-                            estimatedDistanceKm: Number(taxiDistance.toFixed(2)),
-                            durationMinutes: Math.max(1, Math.round(taxiSeconds / 60)),
-                            estimatedDurationMins: Math.max(1, Math.round(taxiSeconds / 60)),
-                            passengerId: user?.uid || '',
-                            userId: user?.uid || '',
-                            driverId: user?.uid || '',
-                            driverName: user?.displayName || 'Conductor TravelCab',
-                            driverPhone: user?.phoneNumber || '',
-                            vehiclePlate: activeVeh?.plate || '',
-                            vehicleModel: activeVeh?.brand || '',
-                            driverVehicle: vehDesc,
-                            passengerName: freeTripPassengerName.trim() || 'Pasajero a Bordo',
-                            userName: freeTripPassengerName.trim() || 'Pasajero a Bordo',
-                            passengerPhone: freeTripPassengerPhone.trim() || '',
-                            passengerEmail: freeTripPassengerEmail.trim() || '',
-                            paymentMethod: 'Efectivo',
-                            paymentStatus: 'paid',
-                            createdAt: Timestamp.now(),
-                            completedAt: Timestamp.now(),
-                            breakdown: {
-                              baseFare: freeTripTariff.baseFare,
-                              distanceCost: Math.round(taxiDistance * freeTripTariff.pricePerKm),
-                              timeCost: Math.round((taxiSeconds / 60) * freeTripTariff.travelMinutePrice),
-                            },
-                          };
-
-                          await addDoc(collection(db, 'trips'), tripRecord);
-                          savedRemotely = true;
+                          const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+                          if (idToken) {
+                            const res = await fetch(`${API_BASE_URL}/api/trips/complete`, {
+                              method: 'POST',
+                              headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${idToken}`,
+                              },
+                              body: JSON.stringify({
+                                mode: 'taximeter',
+                                origin: 'Subida en Vía Pública (Taxímetro)',
+                                destination: freeTripPassengerName.trim()
+                                  ? `Destino Final · ${freeTripPassengerName.trim()}`
+                                  : 'Destino Final',
+                                finalPrice: taxiFare,
+                                distanceKm: Number(taxiDistance.toFixed(2)),
+                                durationMinutes: Math.max(1, Math.round(taxiSeconds / 60)),
+                                driverName: driverProfile?.name || user?.displayName || 'Conductor TravelCab',
+                              }),
+                            });
+                            savedRemotely = res.ok;
+                          }
                         } catch (err) {
-                          console.warn('Error guardando viaje de taxímetro en Firestore:', err);
+                          console.warn('Error liquidando viaje de taxímetro:', err);
                         } finally {
                           setSavingTaximeter(false);
                         }
@@ -1805,7 +1846,12 @@ export default function DashboardScreen() {
                         setFreeTripPassengerEmail('');
                         setFreeTripPassengerPhone('');
                         setFreeTripPassengerName('');
-                        Alert.alert('Viaje Finalizado 🚖', `Cobro de $${taxiFare} ARS registrado exitosamente.`);
+                        Alert.alert(
+                          'Viaje Finalizado 🚖',
+                          savedRemotely
+                            ? `Cobro de $${taxiFare} ARS registrado y liquidado en tu cuenta.`
+                            : `Cobro de $${taxiFare} ARS registrado localmente (sin conexión al servidor).`
+                        );
                       }}
                     >
                       <Ionicons name="checkmark-circle" size={24} color={Colors.white} style={{ marginRight: 8 }} />
@@ -1876,12 +1922,12 @@ export default function DashboardScreen() {
               ))}
             </ScrollView>
 
-            <View style={styles.drawerFooter}>
-              <TouchableOpacity style={styles.logoutBtn} onPress={() => { setMenuVisible(false); signOut(auth); }}>
+            <View style={[styles.drawerFooter, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
+              <TouchableOpacity style={styles.logoutBtn} onPress={handleSafeSignOut}>
                 <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
                 <Text style={styles.logoutText}>Cerrar Sesión</Text>
               </TouchableOpacity>
-              <Text style={styles.drawerVersion}>Versión 1.1</Text>
+              <Text style={styles.drawerVersion}>Versión 1.0.0</Text>
             </View>
           </Animated.View>
         </View>
@@ -2173,6 +2219,34 @@ export default function DashboardScreen() {
             <Text style={styles.biometricFooterText}>
               Verificación configurada cada {biometricTimeoutMinutes} min.
             </Text>
+
+            <TouchableOpacity
+              style={{
+                marginTop: 12,
+                paddingVertical: 10,
+                paddingHorizontal: 18,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                backgroundColor: '#F8FAFC',
+              }}
+              onPress={async () => {
+                setShowBiometricModal(false);
+                setIsOnline(false);
+                await stopDriverBackgroundLocation().catch(() => {});
+                const uid = auth.currentUser?.uid;
+                if (uid) {
+                  await Promise.all([
+                    setDoc(doc(db, 'drivers', uid), { isOnline: false, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {}),
+                    setDoc(doc(db, 'drivers_public', uid), { isOnline: false, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {}),
+                  ]);
+                }
+              }}
+            >
+              <Text style={{ fontSize: 13, fontFamily: 'Quicksand-Bold', color: '#475569' }}>
+                Pasar a Desconectado
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>

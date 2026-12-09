@@ -5,10 +5,11 @@ import { useNavigation } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { auth, db, uploadDriverImageToStorage, resolveProfilePhotoUrl, syncProfilePhotoAcrossCollections } from '../lib/firebase';
-import { doc, updateDoc, setDoc, onSnapshot, collection, query, where, limit } from 'firebase/firestore';
+import { doc, updateDoc, setDoc, onSnapshot, collection, query, where, orderBy, limit } from 'firebase/firestore';
 import { signOut, deleteUser } from 'firebase/auth';
 import { Colors } from '../lib/constants';
 import { clearDriverPushToken } from '../lib/notificationsService';
+import { stopDriverBackgroundLocation } from '../lib/backgroundLocationTask';
 
 export default function ProfileScreen() {
   const navigation = useNavigation<any>();
@@ -131,6 +132,7 @@ export default function ProfileScreen() {
       collection(db, 'trips'),
       where('driverId', '==', user.uid),
       where('status', '==', 'completed'),
+      orderBy('createdAt', 'desc'),
       limit(100)
     );
     const unsubTrips = onSnapshot(qTrips, (snap) => {
@@ -338,6 +340,7 @@ export default function ProfileScreen() {
         text: 'Salir',
         style: 'destructive',
         onPress: async () => {
+          await stopDriverBackgroundLocation().catch(() => {});
           const uid = auth.currentUser?.uid;
           if (uid) {
             await Promise.all([
@@ -364,6 +367,7 @@ export default function ProfileScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
+              await stopDriverBackgroundLocation().catch(() => {});
               const current = auth.currentUser;
               if (current) {
                 const uid = current.uid;
@@ -382,7 +386,14 @@ export default function ProfileScreen() {
             } catch (e: any) {
               Alert.alert(
                 'Reautenticación requerida',
-                'Por seguridad, cerrá sesión, volvé a ingresar y solicitá nuevamente la eliminación de tu cuenta, o escribinos a soporte@travelapp.ar.'
+                'Por seguridad, cerrá sesión, volvé a ingresar y solicitá nuevamente la eliminación de tu cuenta, o gestioná la baja desde nuestra web.',
+                [
+                  { text: 'Cerrar', style: 'cancel' },
+                  {
+                    text: 'Gestionar en Web',
+                    onPress: () => Linking.openURL('https://travelapp.ar/eliminacion-de-datos').catch(() => {}),
+                  },
+                ]
               );
             }
           },
@@ -400,7 +411,9 @@ export default function ProfileScreen() {
     } else if (type === 'email') {
       Linking.openURL('mailto:soporte@travelapp.ar?subject=Soporte%20Conductor%20TravelApp').catch(() => {});
     } else if (type === 'whatsapp') {
-      Linking.openURL('mailto:soporte@travelapp.ar?subject=Consulta%20Conductor%20TravelCab').catch(() => {});
+      Linking.openURL('https://wa.me/5493812000712?text=Hola%20Soporte%20TravelCab%20Conductor').catch(() => {
+        Linking.openURL('mailto:soporte@travelapp.ar?subject=Consulta%20Conductor%20TravelCab').catch(() => {});
+      });
     } else if (type === 'travis') {
       Linking.openURL('https://travelapp.ar').catch(() => {});
     }
@@ -551,7 +564,7 @@ export default function ProfileScreen() {
           <Ionicons name="trash-outline" size={18} color={Colors.textMuted} />
           <Text style={[styles.logoutText, { color: Colors.textMuted, fontSize: 12 }]}>Eliminar mi cuenta y datos</Text>
         </TouchableOpacity>
-        <Text style={styles.version}>TravelCab Conductor v1.0.0 — APK Producción 🟢</Text>
+        <Text style={styles.version}>TravelCab Conductor v1.0.0</Text>
       </ScrollView>
 
       {/* Modal de Edición de Vehículo */}

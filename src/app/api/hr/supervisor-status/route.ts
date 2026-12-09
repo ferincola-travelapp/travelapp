@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
 import {
+  getAdminAuth,
   adminAwareGetDoc,
   adminAwareGetDocs,
   adminAwareSetDoc,
@@ -123,6 +124,44 @@ export async function POST(req: NextRequest) {
         }
 
         await adminAwareUpdateDoc('users', syncedUserUid, userUpdate).catch(() => {});
+      } else {
+        const adminAuth = getAdminAuth();
+        const authUser = adminAuth
+          ? await adminAuth.getUserByEmail(supEmail).catch(() => null)
+          : null;
+        if (authUser?.uid) {
+          syncedUserUid = authUser.uid;
+          if (syncedUserUid !== supervisorId) {
+            await adminAwareSetDoc(
+              'supervisors',
+              syncedUserUid,
+              {
+                ...supData,
+                ...nextFields,
+                uid: syncedUserUid,
+                supervisorCode: code,
+                referralCode: code,
+              },
+              true
+            ).catch(() => {});
+          }
+          await adminAwareSetDoc(
+            'users',
+            syncedUserUid,
+            {
+              uid: syncedUserUid,
+              email: supEmail,
+              name: supData.fullName || supData.name || authUser.displayName || 'Supervisor',
+              phone: supData.phone || '',
+              role: action === 'approve' ? 'supervisor' : 'passenger',
+              isSupervisor: action === 'approve',
+              supervisorCode: code,
+              referralCode: code,
+              updatedAt: now,
+            },
+            true
+          ).catch(() => {});
+        }
       }
     }
 

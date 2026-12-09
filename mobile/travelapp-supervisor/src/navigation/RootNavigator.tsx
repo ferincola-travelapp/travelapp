@@ -55,6 +55,9 @@ export default function RootNavigator() {
         );
         await signOut(auth).catch(() => {});
         setAuthorizedProfile(null);
+      } else if (err?.message === 'SUPERVISOR_PENDING') {
+        setAuthorizedProfile(null);
+        setRoleError('Tu solicitud de Supervisor está pendiente de habilitación por RRHH / Administración Central.');
       } else {
         setAuthorizedProfile(null);
         setRoleError('No pudimos verificar tus permisos de Supervisor. Revisá tu conexión e intentá nuevamente.');

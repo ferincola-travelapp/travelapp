@@ -347,9 +347,19 @@ export default function TripRequestScreen() {
           throw new Error('TRIP_ALREADY_TAKEN');
         }
         const latestData = latestTripSnap.data();
-        if (latestData?.status !== 'searching' || latestData?.driverId) {
+        if (
+          (latestData?.status !== 'searching' && latestData?.status !== 'scheduled') ||
+          latestData?.driverId
+        ) {
           throw new Error('TRIP_ALREADY_TAKEN');
         }
+
+        const resolvedPaymentStatus =
+          latestData?.paymentStatus === 'paid'
+            ? 'paid'
+            : isRewards || isMercadoPago
+              ? 'awaiting_payment'
+              : 'pending';
 
         const updatePayload: any = {
           status: 'accepted',
@@ -369,7 +379,7 @@ export default function TripRequestScreen() {
           driverMpLinked: driverHasMpOAuth,
           acceptedAt: Timestamp.now(),
           updatedAt: Timestamp.now(),
-          paymentStatus: isRewards || isMercadoPago ? 'awaiting_payment' : 'pending',
+          paymentStatus: resolvedPaymentStatus,
         };
         if (trip?.pin) updatePayload.pin = trip.pin;
 

@@ -70,14 +70,27 @@ export async function POST(req: NextRequest) {
     }
 
     if (supervisorCode) {
-      const matchedSups = await adminAwareGetDocs(
-        'users',
-        { where: [['supervisorCode', '==', String(supervisorCode).toUpperCase().trim()]] }
-      ).catch(() => ({ empty: true, docs: [] }));
-      matchedSups.docs.forEach((d) => {
+      const cleanCode = String(supervisorCode).toUpperCase().trim();
+      const [matchedUsers, matchedSups] = await Promise.all([
+        adminAwareGetDocs('users', {
+          where: [['supervisorCode', '==', cleanCode]],
+        }).catch(() => ({ empty: true, docs: [] })),
+        adminAwareGetDocs('supervisors', {
+          where: [['supervisorCode', '==', cleanCode]],
+        }).catch(() => ({ empty: true, docs: [] })),
+      ]);
+
+      matchedUsers.docs.forEach((d) => {
         const u = d.data() || {};
+        if (u.supervisorPushToken) tokens.push(u.supervisorPushToken);
         if (u.expoPushToken) tokens.push(u.expoPushToken);
         if (u.pushToken) tokens.push(u.pushToken);
+      });
+      matchedSups.docs.forEach((d) => {
+        const s = d.data() || {};
+        if (s.supervisorPushToken) tokens.push(s.supervisorPushToken);
+        if (s.expoPushToken) tokens.push(s.expoPushToken);
+        if (s.pushToken) tokens.push(s.pushToken);
       });
     }
 

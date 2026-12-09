@@ -87,6 +87,19 @@ export function SupervisorsTab() {
         });
       }
 
+      // Sincronizar cuenta con users/{authUid} y supervisors/{authUid} si ya existe en Auth
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      if (token) {
+        await fetch('/api/hr/supervisor-status', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ supervisorId: supRef.id, action: 'approve' }),
+        }).catch(() => {});
+      }
+
       setFirstName('');
       setLastName('');
       setEmail('');

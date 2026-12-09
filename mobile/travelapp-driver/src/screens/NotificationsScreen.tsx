@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, ActivityIndicator } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { collection, query, orderBy, getDocs, where, limit, doc, getDoc } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
 import { Colors } from '../lib/constants';
+
+const NOTIF_PREFS_KEY = 'travelapp_driver_notif_prefs_v1';
 
 export default function NotificationsScreen() {
   const navigation = useNavigation<any>();
@@ -15,6 +18,30 @@ export default function NotificationsScreen() {
   const [prefTrips, setPrefTrips] = useState(true);
   const [prefOffers, setPrefOffers] = useState(true);
   const [prefSystem, setPrefSystem] = useState(true);
+
+  useEffect(() => {
+    AsyncStorage.getItem(NOTIF_PREFS_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.prefTrips === 'boolean') setPrefTrips(parsed.prefTrips);
+        if (typeof parsed.prefOffers === 'boolean') setPrefOffers(parsed.prefOffers);
+        if (typeof parsed.prefSystem === 'boolean') setPrefSystem(parsed.prefSystem);
+      })
+      .catch(() => {});
+  }, []);
+
+  const updatePref = (key: 'prefTrips' | 'prefOffers' | 'prefSystem', val: boolean) => {
+    const next = {
+      prefTrips: key === 'prefTrips' ? val : prefTrips,
+      prefOffers: key === 'prefOffers' ? val : prefOffers,
+      prefSystem: key === 'prefSystem' ? val : prefSystem,
+    };
+    if (key === 'prefTrips') setPrefTrips(val);
+    if (key === 'prefOffers') setPrefOffers(val);
+    if (key === 'prefSystem') setPrefSystem(val);
+    AsyncStorage.setItem(NOTIF_PREFS_KEY, JSON.stringify(next)).catch(() => {});
+  };
 
   useEffect(() => {
     const fetchNotifications = async () => {
@@ -40,6 +67,7 @@ export default function NotificationsScreen() {
             query(
               collection(db, 'notifications'),
               where('target', 'in', ['all', 'drivers']),
+              orderBy('createdAt', 'desc'),
               limit(25)
             )
           ).catch(() => null),
@@ -125,9 +153,9 @@ export default function NotificationsScreen() {
         <Text style={styles.sectionTitle}>Ajustes de alertas</Text>
         <View style={styles.card}>
           {[
-            { label: 'Solicitudes de viajes cercanos', val: prefTrips, set: setPrefTrips, desc: 'Avisar por sonido y pantalla cuando haya viajes libres.' },
-            { label: 'Bonos y promociones', val: prefOffers, set: setPrefOffers, desc: 'Notificar sobre multiplicadores de tarifas e incentivos.' },
-            { label: 'Actualizaciones del sistema', val: prefSystem, set: setPrefSystem, desc: 'Alertas de seguridad, cuenta y mantenimiento de la app.' },
+            { key: 'prefTrips' as const, label: 'Solicitudes de viajes cercanos', val: prefTrips, desc: 'Avisar por sonido y pantalla cuando haya viajes libres.' },
+            { key: 'prefOffers' as const, label: 'Bonos y promociones', val: prefOffers, desc: 'Notificar sobre multiplicadores de tarifas e incentivos.' },
+            { key: 'prefSystem' as const, label: 'Actualizaciones del sistema', val: prefSystem, desc: 'Alertas de seguridad, cuenta y mantenimiento de la app.' },
           ].map((item, index) => (
             <View key={item.label} style={[styles.prefRow, index > 0 && styles.prefBorder]}>
               <View style={{ flex: 1, paddingRight: 12 }}>
@@ -136,7 +164,7 @@ export default function NotificationsScreen() {
               </View>
               <Switch
                 value={item.val}
-                onValueChange={item.set}
+                onValueChange={(v) => updatePref(item.key, v)}
                 trackColor={{ false: Colors.border, true: Colors.accent + '60' }}
                 thumbColor={item.val ? Colors.accent : Colors.textMuted}
                 ios_backgroundColor={Colors.border}

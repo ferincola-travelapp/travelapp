@@ -26,10 +26,7 @@ export default function App() {
       try {
         const update = await Updates.checkForUpdateAsync();
         if (update.isAvailable) {
-          const fetched = await Updates.fetchUpdateAsync();
-          if (fetched.isNew) {
-            await Updates.reloadAsync();
-          }
+          await Updates.fetchUpdateAsync();
         }
       } catch (err) {
         console.log('OTA update check error:', err);
@@ -63,7 +60,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="auto" />
+      <StatusBar style="light" />
       <View style={{ flex: 1 }}>
         <RootNavigator />
 

@@ -39,7 +39,7 @@ export interface DriverItem {
   phone: string;
   vehicle: string;
   plate: string;
-  status: 'Activo' | 'En Ruta' | 'Inactivo';
+  status: 'Activo' | 'En Ruta' | 'Inactivo' | 'Pendiente';
   cashBalance: number;
   totalEarnings?: number;
   tripsMonth: number;
@@ -264,8 +264,13 @@ function mapDocToDriverItem(docId: string, d: any): DriverItem {
 
   const isOnline = Boolean(d.isOnline) && !Boolean(d.isSuspended);
   const hasActiveTrip = Boolean(d.currentTripId);
-  let status: 'Activo' | 'En Ruta' | 'Inactivo' = 'Inactivo';
-  if (isOnline) {
+  const isApprovedDoc = Boolean(
+    d.isApproved === true || ['Activo', 'active', 'approved'].includes(String(d.status || ''))
+  );
+  let status: 'Activo' | 'En Ruta' | 'Inactivo' | 'Pendiente' = 'Inactivo';
+  if (!isApprovedDoc && !Boolean(d.isSuspended)) {
+    status = 'Pendiente';
+  } else if (isOnline) {
     status = hasActiveTrip ? 'En Ruta' : 'Activo';
   }
 
@@ -360,7 +365,11 @@ export function subscribeToRealFleet(
     return () => {};
   }
 
-  const emitCombined = (buckets: Record<string, Map<string, DriverItem>>, isAdminUser: boolean) => {
+  const emitCombined = (
+    buckets: Record<string, Map<string, DriverItem>>,
+    _isAdminUser: boolean,
+    commissionRatePct: number = 10
+  ) => {
     const merged = new Map<string, DriverItem>();
     Object.values(buckets).forEach((bucket) => {
       bucket.forEach((item, id) => merged.set(id, item));
@@ -379,7 +388,8 @@ export function subscribeToRealFleet(
     });
 
     const companyFee = Math.round(fleetRevenueMonth * 0.15);
-    const supervisorCommission = isAdminUser ? Math.round(companyFee * 0.1) : Math.round(companyFee * 0.1);
+    const effectiveRate = Number.isFinite(commissionRatePct) && commissionRatePct > 0 ? commissionRatePct : 10;
+    const supervisorCommission = Math.round((companyFee * effectiveRate) / 100);
 
     onDriversUpdate(allList, {
       totalRecruited,
@@ -401,8 +411,13 @@ export function subscribeToRealFleet(
       const userData = uSnap?.exists() ? uSnap.data() : null;
       const supData = sSnap?.exists() ? sSnap.data() : null;
       const isAdminUser = hasAdminRole(userData);
+      const commissionRatePct = Number(supData?.commissionRate ?? userData?.commissionRate ?? 10);
       const resolvedCode = String(
-        userData?.supervisorCode || userData?.referralCode || supData?.supervisorCode || ''
+        supData?.supervisorCode ||
+          supData?.referralCode ||
+          userData?.supervisorCode ||
+          userData?.referralCode ||
+          ''
       )
         .toUpperCase()
         .trim();
@@ -418,7 +433,7 @@ export function subscribeToRealFleet(
               m.set(docSnap.id, mapDocToDriverItem(docSnap.id, docSnap.data()));
             });
             buckets.all = m;
-            emitCombined(buckets, true);
+            emitCombined(buckets, true, commissionRatePct);
           },
           (err) => {
             console.warn('Error escuchando drivers (admin):', err);
@@ -441,7 +456,7 @@ export function subscribeToRealFleet(
               m.set(docSnap.id, mapDocToDriverItem(docSnap.id, docSnap.data()));
             });
             buckets.byId = m;
-            emitCombined(buckets, false);
+            emitCombined(buckets, false, commissionRatePct);
           },
           (err) => console.warn('Error escuchando drivers por supervisorId:', err)
         )
@@ -461,7 +476,7 @@ export function subscribeToRealFleet(
                 m.set(docSnap.id, mapDocToDriverItem(docSnap.id, docSnap.data()));
               });
               buckets.byCode = m;
-              emitCombined(buckets, false);
+              emitCombined(buckets, false, commissionRatePct);
             },
             (err) => console.warn('Error escuchando drivers por supervisorCode:', err)
           )

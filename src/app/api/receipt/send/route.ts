@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { collection, addDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { adminAwareAddDoc } from '@/lib/firebase-admin';
 
 export async function POST(req: NextRequest) {
   try {
@@ -45,9 +44,9 @@ export async function POST(req: NextRequest) {
 
     console.log(`[RECEIPT API] Generando y enviando recibo digital ${receiptRecord.receiptNumber} a ${passengerEmail}...`);
 
-    // Guardar registro de auditoría en Firestore
+    // Guardar registro de auditoría en Firestore vía servidor autenticado
     try {
-      await addDoc(collection(db, 'receipts'), receiptRecord);
+      await adminAwareAddDoc('receipts', receiptRecord);
     } catch (dbErr) {
       console.warn('[RECEIPT API] No se pudo persistir en Firestore, continuando:', dbErr);
     }

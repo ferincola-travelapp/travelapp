@@ -28,8 +28,8 @@ export const GOOGLE_MAPS_KEY =
   process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || 'AIzaSyD4XIT5MNfECRy6wQe8BNgBb9pWC6lsr9U';
 
 export const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_BASE_URL || 'https://travelapp.ar';
+  process.env.EXPO_PUBLIC_API_BASE_URL || 'https://www.travelapp.ar';
 
 export const TRAVIS_WEBHOOK_URL =
-  process.env.EXPO_PUBLIC_TRAVIS_WEBHOOK_URL || 'https://travelapp.ar/api/travis-webhook';
+  process.env.EXPO_PUBLIC_TRAVIS_WEBHOOK_URL || 'https://www.travelapp.ar/api/travis-webhook';
 
