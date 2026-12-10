@@ -163,6 +163,7 @@ export default function AdministracionPage() {
           branches={branches}
           majorAccounts={majorAccounts}
           costCenters={costCenters}
+          bankAccounts={bankAccounts}
         />
       )}
 

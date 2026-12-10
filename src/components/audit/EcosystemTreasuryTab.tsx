@@ -23,9 +23,11 @@ import {
 import {
   collection,
   addDoc,
+  setDoc,
   updateDoc,
   deleteDoc,
   doc,
+  increment,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
@@ -42,13 +44,10 @@ import {
   MajorAccountSummary,
   MpBalanceSummary,
   UnifiedFinancialMovement,
+  formatEcosystemMoney,
 } from '@/lib/ecosystem-finance';
 
-const fmtMoney = (n: number, currency = 'ARS') => {
-  const prefix = currency === 'USD' ? 'U$D ' : '$';
-  const sign = n < 0 ? '-' : '';
-  return `${sign}${prefix}${Math.abs(Math.round(n)).toLocaleString('es-AR')}`;
-};
+const fmtMoney = formatEcosystemMoney;
 
 const inputCls =
   'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#0a2a5b] focus:ring-2 focus:ring-[#0a2a5b]/10';
@@ -103,6 +102,9 @@ export function EcosystemTreasuryTab({
   const [accMajorId, setAccMajorId] = useState('shared');
   const [editingBankId, setEditingBankId] = useState<string | null>(null);
   const [editingBankBalance, setEditingBankBalance] = useState('');
+  const [editingMpBalance, setEditingMpBalance] = useState(false);
+  const [mpBalanceInput, setMpBalanceInput] = useState('');
+  const [savingMpRec, setSavingMpRec] = useState(false);
 
   const collectorOptions = useMemo(() => {
     const mpOptions = [
@@ -174,6 +176,46 @@ export function EcosystemTreasuryTab({
     });
     setEditingBankId(null);
     setEditingBankBalance('');
+  };
+
+  const handleSaveMpReconciliation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const numeric = Number(String(mpBalanceInput).replace(',', '.'));
+    if (Number.isNaN(numeric) || numeric < 0) return;
+    setSavingMpRec(true);
+    try {
+      await setDoc(
+        doc(db, 'settings', 'treasury'),
+        {
+          mpReconciledBalance: Math.round(numeric * 100) / 100,
+          mpReconciledAt: Date.now(),
+          mpReconciledBy: actorEmail,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      setEditingMpBalance(false);
+    } finally {
+      setSavingMpRec(false);
+    }
+  };
+
+  const handleResetMpReconciliation = async () => {
+    setSavingMpRec(true);
+    try {
+      await setDoc(
+        doc(db, 'settings', 'treasury'),
+        {
+          mpReconciledBalance: 0,
+          mpReconciledAt: 0,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      setEditingMpBalance(false);
+    } finally {
+      setSavingMpRec(false);
+    }
   };
 
   const handleDeleteMajor = async (unit: MajorAccountSummary) => {
@@ -688,39 +730,113 @@ export function EcosystemTreasuryTab({
           {/* Tarjeta Oficial Mercado Pago */}
           <div className="rounded-xl border border-[#0a2a5b]/25 bg-white/95 p-5 flex flex-col justify-between space-y-3">
             <div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#0a2a5b]">
                   Mercado Pago Oficial
                 </span>
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                    !mpData.connected
-                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMpBalanceInput(String(treasury.mpEffectiveAvailable));
+                      setEditingMpBalance((prev) => !prev);
+                    }}
+                    title="Conciliar saldo real de tu billetera Mercado Pago"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[#0a2a5b] cursor-pointer"
+                  >
+                    <Pencil className="w-2.5 h-2.5" /> Conciliar
+                  </button>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      !mpData.connected && !treasury.mpIsReconciled
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : mpData.isTestUser
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}
+                  >
+                    {!mpData.connected && !treasury.mpIsReconciled
+                      ? '● Desconectado'
                       : mpData.isTestUser
-                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  }`}
-                >
-                  {!mpData.connected
-                    ? '● Desconectado'
-                    : mpData.isTestUser
-                      ? '● Sandbox'
-                      : '● En vivo · Producción'}
-                </span>
+                        ? '● Sandbox'
+                        : '● En vivo · Producción'}
+                  </span>
+                </div>
               </div>
 
-              <p className="text-2xl font-bold text-[#0a2a5b] mt-2">
-                {fmtMoney(mpData.available)}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {mpData.error
-                  ? mpData.error
-                  : mpData.connected
-                    ? `${mpData.nickname || 'Cuenta MP'} ${mpData.collectorId ? `· ID ${mpData.collectorId}` : ''}${
-                        mpData.unavailable > 0 ? ` · A liberar: ${fmtMoney(mpData.unavailable)}` : ''
-                      }`
-                    : 'Conectando con API de Mercado Pago...'}
-              </p>
+              {editingMpBalance ? (
+                <form onSubmit={handleSaveMpReconciliation} className="mt-2.5 space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={mpBalanceInput}
+                      onChange={(e) => setMpBalanceInput(e.target.value)}
+                      placeholder="Saldo real en MP (ej: 38.85)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#0a2a5b]/30 text-xs font-bold text-[#0a2a5b] outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingMpRec}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#0a2a5b] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {savingMpRec ? '...' : 'Guardar'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingMpBalance(false)}
+                      className="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-500 text-xs font-bold cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-slate-500">
+                    <span>Fija el saldo real actual y suma/resta automático desde ahora.</span>
+                    {treasury.mpIsReconciled && (
+                      <button
+                        type="button"
+                        onClick={handleResetMpReconciliation}
+                        className="text-rose-600 font-bold hover:underline cursor-pointer ml-2 shrink-0"
+                      >
+                        Restablecer
+                      </button>
+                    )}
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <p className="text-2xl font-bold text-[#0a2a5b] mt-2">
+                    {fmtMoney(treasury.mpEffectiveAvailable)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                    {mpData.error && !treasury.mpIsReconciled
+                      ? mpData.error
+                      : treasury.mpIsReconciled
+                        ? `Saldo real conciliado${
+                            treasury.mpPostReconciliationInflows > 0
+                              ? ` · +${fmtMoney(treasury.mpPostReconciliationInflows)} cobros`
+                              : ''
+                          }${
+                            treasury.mpOutflowsDeducted > 0
+                              ? ` · -${fmtMoney(treasury.mpOutflowsDeducted)} egresos`
+                              : ''
+                          } · Se actualiza solo`
+                        : mpData.connected
+                          ? mpData.balanceSource === 'mp_approved_payments'
+                            ? `Cobros netos MP (${fmtMoney(treasury.mpRawApiAvailable)})${
+                                treasury.mpOutflowsDeducted > 0
+                                  ? ` − Egresos (${fmtMoney(treasury.mpOutflowsDeducted)})`
+                                  : ''
+                              } · Tocá 'Conciliar' si retiraste fondos desde la app MP`
+                            : `${mpData.nickname || 'Cuenta MP'} ${
+                                mpData.collectorId ? `· ID ${mpData.collectorId}` : ''
+                              }${mpData.unavailable > 0 ? ` · A liberar: ${fmtMoney(mpData.unavailable)}` : ''}`
+                          : 'Conectando con API de Mercado Pago...'}
+                  </p>
+                </>
+              )}
             </div>
 
             {/* Partición contable en vivo dentro de MP */}
@@ -827,6 +943,7 @@ export function EcosystemTreasuryTab({
                     <div className="flex items-center gap-2 mt-3">
                       <input
                         type="number"
+                        step="0.01"
                         value={editingBankBalance}
                         onChange={(e) => setEditingBankBalance(e.target.value)}
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold outline-none"
@@ -910,6 +1027,7 @@ export function EcosystemTreasuryTab({
           </select>
           <input
             type="number"
+            step="0.01"
             value={accBalance}
             onChange={(e) => setAccBalance(e.target.value)}
             placeholder="Saldo inicial $"
@@ -964,6 +1082,7 @@ export function EcosystemTreasuryTab({
       {movementModal && (
         <QuickMovementModal
           majorAccounts={treasury.majorAccountSummaries}
+          bankAccounts={bankAccounts}
           collectorOptions={collectorOptions}
           branches={branches}
           defaultType={movementModal.defaultType}
@@ -1087,6 +1206,7 @@ function MajorAccountModal({
               <label className={labelCls}>Saldo Inicial / Apertura</label>
               <input
                 type="number"
+                step="0.01"
                 className={inputCls}
                 value={openingBalance}
                 onChange={(e) => setOpeningBalance(e.target.value)}
@@ -1330,6 +1450,7 @@ function CreateCostCenterModal({
               required
               type="number"
               min="0"
+              step="0.01"
               className={inputCls}
               placeholder="Ej: 100000"
               value={allocatedAmount}
@@ -1538,8 +1659,9 @@ function CostCenterActionModal({
             <input
               required
               type="number"
-              min="1"
-              max={mode === 'return' ? Math.max(1, cc.availableBalance) : undefined}
+              min="0.01"
+              step="0.01"
+              max={mode === 'return' ? Math.max(0.01, cc.availableBalance) : undefined}
               className={inputCls}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -1681,7 +1803,8 @@ function UnitTransferModal({
             <input
               required
               type="number"
-              min="1"
+              min="0.01"
+              step="0.01"
               className={inputCls}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -1729,6 +1852,7 @@ function UnitTransferModal({
 // ── Modal: Registrar Ingreso / Gasto Unificado ─────────────────────────────────
 function QuickMovementModal({
   majorAccounts,
+  bankAccounts,
   collectorOptions,
   branches,
   defaultType = 'ingreso',
@@ -1738,6 +1862,7 @@ function QuickMovementModal({
   onClose,
 }: {
   majorAccounts: MajorAccountSummary[];
+  bankAccounts: CollectorAccount[];
   collectorOptions: Array<{ id: string; label: string }>;
   branches: { id: string; name: string }[];
   defaultType?: 'ingreso' | 'egreso';
@@ -1786,6 +1911,13 @@ function QuickMovementModal({
         userEmail: actorEmail,
         branchName: branches[0]?.name || 'General',
       });
+      const matchedBank = bankAccounts.find((b) => b.id === fundingAccountId);
+      if (matchedBank) {
+        await updateDoc(doc(db, 'bank_accounts', matchedBank.id), {
+          balance: increment(type === 'ingreso' ? numeric : -numeric),
+          updatedAt: Date.now(),
+        }).catch(() => {});
+      }
       onClose();
     } finally {
       setSaving(false);
@@ -1873,7 +2005,8 @@ function QuickMovementModal({
               <input
                 required
                 type="number"
-                min="1"
+                min="0.01"
+                step="0.01"
                 className={inputCls}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}

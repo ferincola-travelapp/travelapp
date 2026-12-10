@@ -326,6 +326,7 @@ export function RealFlowAndBanksTab() {
         />
         <input
           type="number"
+          step="0.01"
           value={balance}
           onChange={(e) => setBalance(e.target.value)}
           placeholder="Saldo inicial $"
@@ -484,6 +485,8 @@ export function RealLedgerTab({
         <div className="flex gap-2">
           <input
             type="number"
+            step="0.01"
+            min="0.01"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             placeholder="$"
@@ -643,6 +646,8 @@ export function RealScheduleTab({
           <div className="flex gap-2">
             <input
               type="number"
+              step="0.01"
+              min="0.01"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               placeholder="$"

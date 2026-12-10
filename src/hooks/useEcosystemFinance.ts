@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, orderBy } from 'firebase/firestore';
 import { db, auth } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -10,6 +10,7 @@ import {
   EcosystemCostItem,
   CollectorAccount,
   MpBalanceSummary,
+  MpReconciliationConfig,
   computeEcosystemTreasury,
 } from '@/lib/ecosystem-finance';
 
@@ -31,6 +32,7 @@ export function useEcosystemFinance() {
   const [transactions, setTransactions] = useState<Array<Record<string, any>>>([]);
   const [cashMovements, setCashMovements] = useState<Array<Record<string, any>>>([]);
   const [mpData, setMpData] = useState<MpBalanceSummary>(INITIAL_MP_STATE);
+  const [mpReconciliation, setMpReconciliation] = useState<MpReconciliationConfig | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refreshMp = useCallback(async () => {
@@ -58,6 +60,8 @@ export function useEcosystemFinance() {
           cuit: data?.user?.cuit,
           isTestUser: Boolean(data?.user?.isTestUser),
           approvedPaymentsCount: Number(data?.approvedPaymentsCount || 0),
+          approvedPaymentsNetTotal: Number(data?.approvedPaymentsNetTotal || 0),
+          approvedPayments: Array.isArray(data?.approvedPayments) ? data.approvedPayments : [],
           recentPayments: Array.isArray(data?.recentPayments) ? data.recentPayments : [],
           marketplace: data?.marketplace,
           unitCollectors: Array.isArray(data?.unitCollectors) ? data.unitCollectors : [],
@@ -267,6 +271,29 @@ export function useEcosystemFinance() {
       }
     );
 
+    const unsubTreasuryCfg = onSnapshot(
+      doc(db, 'settings', 'treasury'),
+      (snap) => {
+        if (!snap.exists()) {
+          setMpReconciliation(null);
+          return;
+        }
+        const data = snap.data() || {};
+        const recAt = Number(data.mpReconciledAt || 0);
+        if (recAt > 0) {
+          setMpReconciliation({
+            balance: Number(data.mpReconciledBalance || 0),
+            reconciledAt: recAt,
+            reconciledBy: data.mpReconciledBy ? String(data.mpReconciledBy) : undefined,
+            note: data.mpReconciledNote ? String(data.mpReconciledNote) : undefined,
+          });
+        } else {
+          setMpReconciliation(null);
+        }
+      },
+      () => {}
+    );
+
     refreshMp();
 
     return () => {
@@ -276,6 +303,7 @@ export function useEcosystemFinance() {
       unsubBanks();
       unsubTx();
       unsubCm();
+      unsubTreasuryCfg();
     };
   }, [user, refreshMp]);
 
@@ -289,8 +317,18 @@ export function useEcosystemFinance() {
         transactions,
         cashMovements,
         mpData,
+        mpReconciliation,
       }),
-    [majorAccounts, costCenters, costItems, bankAccounts, transactions, cashMovements, mpData]
+    [
+      majorAccounts,
+      costCenters,
+      costItems,
+      bankAccounts,
+      transactions,
+      cashMovements,
+      mpData,
+      mpReconciliation,
+    ]
   );
 
   return {
@@ -302,6 +340,7 @@ export function useEcosystemFinance() {
     transactions,
     cashMovements,
     mpData,
+    mpReconciliation,
     treasury,
     refreshMp,
   };

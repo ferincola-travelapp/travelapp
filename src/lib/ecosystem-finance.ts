@@ -92,6 +92,25 @@ export interface CollectorAccount {
   createdAt?: number;
 }
 
+export function formatEcosystemMoney(n: number, currency = 'ARS'): string {
+  const num = Number(n || 0);
+  const abs = Math.abs(num);
+  const prefix = currency === 'USD' ? 'U$D ' : '$';
+  const sign = num < -0.004 ? '-' : '';
+  const hasCents = Math.abs(abs - Math.round(abs)) >= 0.005;
+  const formatted = hasCents
+    ? abs.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : Math.round(abs).toLocaleString('es-AR');
+  return `${sign}${prefix}${formatted}`;
+}
+
+export interface MpReconciliationConfig {
+  balance: number;
+  reconciledAt: number;
+  reconciledBy?: string;
+  note?: string;
+}
+
 export interface MpCollectorSlotStatus {
   slotId: string;
   envKey: string;
@@ -124,10 +143,18 @@ export interface MpBalanceSummary {
   cuit?: string;
   isTestUser?: boolean;
   approvedPaymentsCount?: number;
+  approvedPaymentsNetTotal?: number;
+  approvedPayments?: Array<{
+    id: string;
+    dateApprovedMs: number;
+    grossAmount: number;
+    netAmount: number;
+  }>;
   recentPayments?: Array<{
     id: string;
     date_approved: string | null;
     transaction_amount: number;
+    net_amount?: number;
     description: string;
     payment_method_id: string | null;
     payer_email?: string | null;
@@ -198,6 +225,12 @@ export interface MajorAccountSummary extends MajorAccount {
 export interface EcosystemTreasurySummary {
   physicalLiquidityTotal: number;
   mpPhysicalLiquidity: number;
+  mpEffectiveAvailable: number;
+  mpRawApiAvailable: number;
+  mpIsReconciled: boolean;
+  mpReconciledAt?: number;
+  mpPostReconciliationInflows: number;
+  mpOutflowsDeducted: number;
   manualAccountsLiquidity: number;
   unitsMainBalanceTotal: number;
   unitsSubVaultsBalanceTotal: number;
@@ -396,6 +429,7 @@ export function computeEcosystemTreasury(params: {
   transactions: Array<Record<string, any>>;
   cashMovements: Array<Record<string, any>>;
   mpData: MpBalanceSummary;
+  mpReconciliation?: MpReconciliationConfig | null;
 }): EcosystemTreasurySummary {
   const {
     majorAccounts,
@@ -405,6 +439,7 @@ export function computeEcosystemTreasury(params: {
     transactions,
     cashMovements,
     mpData,
+    mpReconciliation,
   } = params;
 
   const activeAccounts = majorAccounts.filter((a) => a.status !== 'archived');
@@ -604,7 +639,82 @@ export function computeEcosystemTreasury(params: {
     };
   });
 
-  // Liquidez física real (sin duplicar cuentas MP compartidas)
+  // Liquidez física real (sin duplicar cuentas MP compartidas, con conciliación y egresos MP en vivo)
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const mpRawApiAvailable = round2(Number(mpData.available || 0));
+
+  let mpEffectiveAvailable = mpRawApiAvailable;
+  let mpIsReconciled = false;
+  let mpReconciledAt: number | undefined = undefined;
+  let mpPostReconciliationInflows = 0;
+  let mpOutflowsDeducted = 0;
+
+  const isMpPrimaryMovement = (m: UnifiedFinancialMovement) =>
+    (m.fundingAccountId || 'mp_primary') === 'mp_primary';
+
+  if (mpData.balanceSource === 'mp_account_balance' && !(mpReconciliation && mpReconciliation.reconciledAt > 0)) {
+    mpEffectiveAvailable = mpRawApiAvailable;
+  } else if (mpReconciliation && mpReconciliation.reconciledAt > 0) {
+    mpIsReconciled = true;
+    mpReconciledAt = mpReconciliation.reconciledAt;
+    const recAt = mpReconciliation.reconciledAt;
+
+    const postMpApiInflows = (mpData.approvedPayments || [])
+      .filter((p) => p.dateApprovedMs > recAt)
+      .reduce((sum, p) => sum + Number(p.netAmount || 0), 0);
+
+    const postManualMpInflows = movements
+      .filter(
+        (m) =>
+          m.kind === 'standard' &&
+          m.type === 'ingreso' &&
+          m.fundingAccountId === 'mp_primary' &&
+          m.source !== 'mercadopago_ipn' &&
+          m.dateMs > recAt
+      )
+      .reduce((sum, m) => sum + Number(m.amount || 0), 0);
+
+    const postMpOutflows = movements
+      .filter(
+        (m) =>
+          m.kind === 'standard' &&
+          m.type === 'egreso' &&
+          m.fundingAccountId === 'mp_primary' &&
+          m.dateMs > recAt
+      )
+      .reduce((sum, m) => sum + Number(m.amount || 0), 0);
+
+    mpPostReconciliationInflows = round2(postMpApiInflows + postManualMpInflows);
+    mpOutflowsDeducted = round2(postMpOutflows);
+    mpEffectiveAvailable = round2(
+      Number(mpReconciliation.balance || 0) + mpPostReconciliationInflows - mpOutflowsDeducted
+    );
+  } else {
+    const allMpOutflows = movements
+      .filter(
+        (m) =>
+          m.kind === 'standard' &&
+          m.type === 'egreso' &&
+          isMpPrimaryMovement(m) &&
+          m.fundingAccountId === 'mp_primary'
+      )
+      .reduce((sum, m) => sum + Number(m.amount || 0), 0);
+
+    const allManualMpInflows = movements
+      .filter(
+        (m) =>
+          m.kind === 'standard' &&
+          m.type === 'ingreso' &&
+          m.fundingAccountId === 'mp_primary' &&
+          m.source !== 'mercadopago_ipn'
+      )
+      .reduce((sum, m) => sum + Number(m.amount || 0), 0);
+
+    mpPostReconciliationInflows = round2(allManualMpInflows);
+    mpOutflowsDeducted = round2(allMpOutflows);
+    mpEffectiveAvailable = round2(mpRawApiAvailable + mpPostReconciliationInflows - mpOutflowsDeducted);
+  }
+
   let mpPhysicalLiquidity = 0;
   if (Array.isArray(mpData.unitCollectors) && mpData.unitCollectors.length > 0) {
     const countedCollectors = new Set<string>();
@@ -613,20 +723,27 @@ export function computeEcosystemTreasury(params: {
       const dedupeKey = slot.collectorId || slot.slotId;
       if (slot.isSharedWithPrimary || countedCollectors.has(dedupeKey)) continue;
       countedCollectors.add(dedupeKey);
-      mpPhysicalLiquidity += Number(slot.availableBalance || 0);
+      if (slot.slotId === 'mp_primary') {
+        mpPhysicalLiquidity += mpEffectiveAvailable;
+      } else {
+        mpPhysicalLiquidity += Number(slot.availableBalance || 0);
+      }
     }
-    if (countedCollectors.size === 0 && mpData.connected) {
-      mpPhysicalLiquidity = Number(mpData.available || 0);
+    if (countedCollectors.size === 0 && (mpData.connected || mpIsReconciled)) {
+      mpPhysicalLiquidity = mpEffectiveAvailable;
     }
-  } else if (mpData.connected) {
-    mpPhysicalLiquidity = Number(mpData.available || 0);
+  } else if (mpData.connected || mpIsReconciled) {
+    mpPhysicalLiquidity = mpEffectiveAvailable;
   }
+  mpPhysicalLiquidity = round2(mpPhysicalLiquidity);
 
-  const manualAccountsLiquidity = bankAccounts
-    .filter((b) => b.status !== 'disabled')
-    .reduce((sum, b) => sum + Number(b.balance || 0), 0);
+  const manualAccountsLiquidity = round2(
+    bankAccounts
+      .filter((b) => b.status !== 'disabled')
+      .reduce((sum, b) => sum + Number(b.balance || 0), 0)
+  );
 
-  const physicalLiquidityTotal = mpPhysicalLiquidity + manualAccountsLiquidity;
+  const physicalLiquidityTotal = round2(mpPhysicalLiquidity + manualAccountsLiquidity);
 
   const unitsMainBalanceTotal = majorAccountSummaries.reduce(
     (sum, u) => sum + u.mainAvailableBalance,
@@ -655,6 +772,12 @@ export function computeEcosystemTreasury(params: {
   return {
     physicalLiquidityTotal,
     mpPhysicalLiquidity,
+    mpEffectiveAvailable,
+    mpRawApiAvailable,
+    mpIsReconciled,
+    mpReconciledAt,
+    mpPostReconciliationInflows,
+    mpOutflowsDeducted,
     manualAccountsLiquidity,
     unitsMainBalanceTotal,
     unitsSubVaultsBalanceTotal,

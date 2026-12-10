@@ -243,10 +243,18 @@ export async function GET(req: NextRequest) {
 
     let approvedPaymentsCount = 0;
     let approvedPaymentsTotal = 0;
+    let approvedPaymentsNetTotal = 0;
+    let approvedPayments: Array<{
+      id: string;
+      dateApprovedMs: number;
+      grossAmount: number;
+      netAmount: number;
+    }> = [];
     let recentPayments: Array<{
       id: string;
       date_approved: string | null;
       transaction_amount: number;
+      net_amount: number;
       description: string;
       payment_method_id: string | null;
       payer_email: string | null;
@@ -267,14 +275,31 @@ export async function GET(req: NextRequest) {
         const paymentsData = await paymentsRes.json();
         const results = Array.isArray(paymentsData.results) ? paymentsData.results : [];
         approvedPaymentsCount = Number(paymentsData?.paging?.total ?? results.length);
-        approvedPaymentsTotal = results.reduce(
-          (sum: number, p: any) => sum + Number(p.transaction_amount || 0),
-          0
-        );
-        recentPayments = results.slice(0, 5).map((p: any) => ({
+        approvedPayments = results.map((p: any) => {
+          const grossAmount = Number(p.transaction_amount || 0);
+          const refunded = Number(p.transaction_amount_refunded || 0);
+          const rawNet = Number(
+            p.transaction_details?.net_received_amount ?? p.transaction_amount ?? 0
+          );
+          const netAmount = Math.max(0, Math.round((rawNet - refunded) * 100) / 100);
+          const dateStr = p.date_approved || p.date_created || '';
+          const parsedMs = dateStr ? Date.parse(String(dateStr)) : 0;
+          return {
+            id: String(p.id),
+            dateApprovedMs: Number.isNaN(parsedMs) ? 0 : parsedMs,
+            grossAmount,
+            netAmount,
+          };
+        });
+        approvedPaymentsTotal =
+          Math.round(approvedPayments.reduce((sum, p) => sum + p.grossAmount, 0) * 100) / 100;
+        approvedPaymentsNetTotal =
+          Math.round(approvedPayments.reduce((sum, p) => sum + p.netAmount, 0) * 100) / 100;
+        recentPayments = results.slice(0, 5).map((p: any, idx: number) => ({
           id: String(p.id),
           date_approved: p.date_approved || p.date_created || null,
           transaction_amount: Number(p.transaction_amount || 0),
+          net_amount: approvedPayments[idx]?.netAmount ?? Number(p.transaction_amount || 0),
           description: p.description || p.statement_descriptor || 'Cobro TravelApp',
           payment_method_id: p.payment_method_id || null,
           payer_email: p.payer?.email || null,
@@ -299,10 +324,10 @@ export async function GET(req: NextRequest) {
     }
 
     if (balanceSource !== 'mp_account_balance') {
-      if (approvedPaymentsTotal > 0) {
+      if (approvedPaymentsNetTotal > 0 || approvedPaymentsTotal > 0) {
         balanceSource = 'mp_approved_payments';
-        totalAmount = approvedPaymentsTotal;
-        availableBalance = approvedPaymentsTotal;
+        totalAmount = approvedPaymentsNetTotal;
+        availableBalance = approvedPaymentsNetTotal;
       } else if (dbLedgerTotal > 0) {
         balanceSource = 'firestore_ledger';
         totalAmount = dbLedgerTotal;
@@ -445,6 +470,8 @@ export async function GET(req: NextRequest) {
       },
       approvedPaymentsCount,
       approvedPaymentsTotal,
+      approvedPaymentsNetTotal,
+      approvedPayments,
       recentPayments,
       marketplace: marketplaceAccount,
       unitCollectors,

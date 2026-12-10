@@ -244,7 +244,8 @@ export function CashBoxTab({
             onChange={(e) => setAmount(e.target.value)}
             placeholder="Monto $"
             required
-            min="1"
+            min="0.01"
+            step="0.01"
             className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 outline-none"
           />
           <button

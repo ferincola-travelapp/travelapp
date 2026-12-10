@@ -12,7 +12,7 @@ import {
   X,
   Trash2,
 } from 'lucide-react';
-import { collection, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, increment } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -21,14 +21,11 @@ import {
   EcosystemCostItem,
   EcosystemTreasurySummary,
   MajorAccount,
+  formatEcosystemMoney,
   monthlyEquivalentAmount,
 } from '@/lib/ecosystem-finance';
 
-const fmtMoney = (n: number, currency = 'ARS') => {
-  const prefix = currency === 'USD' ? 'U$D ' : '$';
-  const sign = n < 0 ? '-' : '';
-  return `${sign}${prefix}${Math.abs(Math.round(n)).toLocaleString('es-AR')}`;
-};
+const fmtMoney = formatEcosystemMoney;
 
 const inputCls =
   'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-[#0a2a5b] focus:ring-2 focus:ring-[#0a2a5b]/10';
@@ -729,10 +726,11 @@ function CostCenterManageModal({
               <input
                 required
                 type="number"
-                min={modal.mode === 'create' ? '0' : '1'}
+                step="0.01"
+                min={modal.mode === 'create' ? '0' : '0.01'}
                 max={
                   modal.mode === 'adjust' && modal.action === 'return'
-                    ? Math.max(1, modal.cc.availableBalance)
+                    ? Math.max(0.01, modal.cc.availableBalance)
                     : undefined
                 }
                 className={inputCls}
@@ -931,6 +929,7 @@ function EcosystemCostModal({
               <input
                 required
                 type="number"
+                step="0.01"
                 min="0"
                 className={inputCls}
                 value={amount}
@@ -1108,6 +1107,13 @@ function PayCostModal({
         if (nextRem === 0) costUpdates.status = 'completed';
       }
       await updateDoc(doc(db, 'ecosystem_costs', item.id), costUpdates);
+      const matchedBank = bankAccounts.find((b) => b.id === fundingAccountId);
+      if (matchedBank) {
+        await updateDoc(doc(db, 'bank_accounts', matchedBank.id), {
+          balance: increment(-numeric),
+          updatedAt: now,
+        }).catch(() => {});
+      }
       onClose();
     } finally {
       setSaving(false);
@@ -1154,7 +1160,8 @@ function PayCostModal({
             <input
               required
               type="number"
-              min="1"
+              step="0.01"
+              min="0.01"
               className={inputCls}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}

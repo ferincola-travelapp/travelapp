@@ -2,10 +2,10 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { KeyRound, CheckCircle2, Clock, Plus } from 'lucide-react';
-import { collection, onSnapshot, addDoc, updateDoc, doc, query, orderBy } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, updateDoc, doc, query, orderBy, increment } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/contexts/AuthContext';
-import { CostCenter, MajorAccount } from '@/lib/ecosystem-finance';
+import { CollectorAccount, CostCenter, MajorAccount, formatEcosystemMoney } from '@/lib/ecosystem-finance';
 
 interface PaymentOrder {
   id: string;
@@ -17,6 +17,8 @@ interface PaymentOrder {
   majorAccountName?: string;
   costCenterId?: string;
   costCenterName?: string;
+  fundingAccountId?: string;
+  fundingAccountLabel?: string;
   authorizedByEmail: string;
   authToken: string;
   status: 'pendiente' | 'pagada';
@@ -36,10 +38,12 @@ export function PaymentOrdersTab({
   branches,
   majorAccounts = [],
   costCenters = [],
+  bankAccounts = [],
 }: {
   branches: { id: string; name: string }[];
   majorAccounts?: MajorAccount[];
   costCenters?: CostCenter[];
+  bankAccounts?: CollectorAccount[];
 }) {
   const { user } = useAuth();
   const [orders, setOrders] = useState<PaymentOrder[]>([]);
@@ -49,6 +53,7 @@ export function PaymentOrdersTab({
   const [branchName, setBranchName] = useState('');
   const [majorAccountId, setMajorAccountId] = useState('');
   const [costCenterId, setCostCenterId] = useState('');
+  const [fundingAccountId, setFundingAccountId] = useState('mp_primary');
   const [authorizedByEmail, setAuthorizedByEmail] = useState('');
   const [tokenInputs, setTokenInputs] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -60,6 +65,10 @@ export function PaymentOrdersTab({
   const availableCenters = useMemo(
     () => costCenters.filter((c) => c.status !== 'archived' && c.majorAccountId === majorAccountId),
     [costCenters, majorAccountId]
+  );
+  const activeManualAccounts = useMemo(
+    () => bankAccounts.filter((b) => b.status !== 'disabled'),
+    [bankAccounts]
   );
 
   useEffect(() => {
@@ -76,6 +85,8 @@ export function PaymentOrdersTab({
           majorAccountName: d.data().majorAccountName || undefined,
           costCenterId: d.data().costCenterId || undefined,
           costCenterName: d.data().costCenterName || undefined,
+          fundingAccountId: d.data().fundingAccountId || 'mp_primary',
+          fundingAccountLabel: d.data().fundingAccountLabel || undefined,
           authorizedByEmail: d.data().authorizedByEmail || '',
           authToken: d.data().authToken || '',
           status: d.data().status === 'pagada' ? 'pagada' : 'pendiente',
@@ -88,21 +99,32 @@ export function PaymentOrdersTab({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!beneficiary.trim() || !amount) return;
+    const numericAmount = Number(String(amount).replace(',', '.'));
+    if (!beneficiary.trim() || Number.isNaN(numericAmount) || numericAmount <= 0) {
+      alert('Ingresá un beneficiario y un monto válido mayor a 0.');
+      return;
+    }
     setSaving(true);
     try {
       const token = generateSecureToken();
       const selectedMajor = activeMajors.find((m) => m.id === majorAccountId);
       const selectedCc = availableCenters.find((c) => c.id === costCenterId);
+      const selectedBank = activeManualAccounts.find((b) => b.id === fundingAccountId);
+      const fundingLabel =
+        fundingAccountId === 'mp_primary'
+          ? 'Mercado Pago Principal'
+          : selectedBank?.name || fundingAccountId;
       await addDoc(collection(db, 'payment_orders'), {
         beneficiary: beneficiary.trim(),
         concept: concept.trim(),
-        amount: Number(amount),
+        amount: numericAmount,
         branchName: branchName || branches[0]?.name || 'General',
         majorAccountId: selectedMajor?.id || null,
         majorAccountName: selectedMajor?.name || null,
         costCenterId: selectedCc?.id || null,
         costCenterName: selectedCc?.name || null,
+        fundingAccountId: fundingAccountId || 'mp_primary',
+        fundingAccountLabel: fundingLabel,
         authorizedByEmail: authorizedByEmail.trim().toLowerCase() || user?.email || '',
         authToken: token,
         status: 'pendiente',
@@ -113,6 +135,9 @@ export function PaymentOrdersTab({
       setConcept('');
       setAmount('');
       setAuthorizedByEmail('');
+    } catch (err: any) {
+      console.error('[PaymentOrders] Error al crear orden:', err);
+      alert('No se pudo generar la Orden de Pago. Verificá tu sesión de administrador.');
     } finally {
       setSaving(false);
     }
@@ -124,30 +149,44 @@ export function PaymentOrdersTab({
       alert('Token incorrecto. Verificá el código asignado al responsable de pagos.');
       return;
     }
-    await updateDoc(doc(db, 'payment_orders', order.id), {
-      status: 'pagada',
-      paidAt: Date.now(),
-      paidBy: user?.email || '',
-    });
-    // Registrar egreso automático en caja/transacciones
-    await addDoc(collection(db, 'transactions'), {
-      date: Date.now(),
-      concept: `Orden de Pago ${order.authToken}: ${order.beneficiary} - ${order.concept}`,
-      kind: 'standard',
-      costCategory: 'operativo',
-      majorAccountId: order.majorAccountId || null,
-      majorAccountName: order.majorAccountName || 'Administración',
-      businessUnit: order.majorAccountName || 'Administración',
-      costCenterId: order.costCenterId || null,
-      costCenterName: order.costCenterName || null,
-      type: 'egreso',
-      amount: order.amount,
-      currency: 'ARS',
-      status: 'completado',
-      paymentMethod: 'Orden de Pago con Token',
-      userEmail: user?.email || '',
-      branchName: order.branchName,
-    });
+    const targetFundingId = order.fundingAccountId || 'mp_primary';
+    try {
+      await updateDoc(doc(db, 'payment_orders', order.id), {
+        status: 'pagada',
+        paidAt: Date.now(),
+        paidBy: user?.email || '',
+      });
+      // Registrar egreso automático en caja/transacciones imputando la cuenta pagadora
+      await addDoc(collection(db, 'transactions'), {
+        date: Date.now(),
+        concept: `Orden de Pago ${order.authToken}: ${order.beneficiary} - ${order.concept}`,
+        kind: 'standard',
+        costCategory: 'operativo',
+        majorAccountId: order.majorAccountId || null,
+        majorAccountName: order.majorAccountName || 'Administración',
+        businessUnit: order.majorAccountName || 'Administración',
+        costCenterId: order.costCenterId || null,
+        costCenterName: order.costCenterName || null,
+        fundingAccountId: targetFundingId,
+        type: 'egreso',
+        amount: order.amount,
+        currency: 'ARS',
+        status: 'completado',
+        paymentMethod: 'Orden de Pago con Token',
+        userEmail: user?.email || '',
+        branchName: order.branchName,
+      });
+      const matchedBank = activeManualAccounts.find((b) => b.id === targetFundingId);
+      if (matchedBank) {
+        await updateDoc(doc(db, 'bank_accounts', matchedBank.id), {
+          balance: increment(-order.amount),
+          updatedAt: Date.now(),
+        }).catch(() => {});
+      }
+    } catch (err: any) {
+      console.error('[PaymentOrders] Error al autorizar orden:', err);
+      alert('No se pudo autorizar la Orden de Pago.');
+    }
   };
 
   return (
@@ -205,9 +244,22 @@ export function PaymentOrdersTab({
           onChange={(e) => setAmount(e.target.value)}
           placeholder="Monto $"
           required
-          min="1"
+          min="0.01"
+          step="0.01"
           className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
         />
+        <select
+          value={fundingAccountId}
+          onChange={(e) => setFundingAccountId(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold outline-none"
+        >
+          <option value="mp_primary">Cuenta: Mercado Pago Principal</option>
+          {activeManualAccounts.map((b) => (
+            <option key={b.id} value={b.id}>
+              Cuenta: {b.name}
+            </option>
+          ))}
+        </select>
         <input
           type="email"
           value={authorizedByEmail}
@@ -269,14 +321,14 @@ export function PaymentOrdersTab({
                   )}
                 </p>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Responsable: {o.authorizedByEmail} · Token asignado:{' '}
+                  Cuenta: {o.fundingAccountLabel || (o.fundingAccountId === 'mp_primary' || !o.fundingAccountId ? 'Mercado Pago Principal' : o.fundingAccountId)} · Responsable: {o.authorizedByEmail} · Token asignado:{' '}
                   <span className="font-mono font-bold text-[#0a2a5b]">{o.authToken}</span>
                 </p>
               </div>
 
               <div className="flex items-center gap-3">
                 <span className="text-base font-bold text-[#0a2a5b]">
-                  ${o.amount.toLocaleString('es-AR')}
+                  {formatEcosystemMoney(o.amount)}
                 </span>
                 {o.status === 'pendiente' && (
                   <div className="flex items-center gap-1.5">
