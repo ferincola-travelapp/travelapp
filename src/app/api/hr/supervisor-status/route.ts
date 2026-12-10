@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
 import {
-  getAdminAuth,
   adminAwareGetDoc,
   adminAwareGetDocs,
   adminAwareSetDoc,
@@ -27,7 +26,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const supSnap = await adminAwareGetDoc('supervisors', supervisorId);
+    const supSnap = await adminAwareGetDoc('supervisors', supervisorId, authCheck.idToken);
     if (!supSnap.exists || !supSnap.data()) {
       return NextResponse.json(
         { ok: false, error: 'Supervisor no encontrado.' },
@@ -77,16 +76,20 @@ export async function POST(req: NextRequest) {
               updatedAt: now,
             };
 
-    await adminAwareUpdateDoc('supervisors', supervisorId, nextFields);
+    await adminAwareUpdateDoc('supervisors', supervisorId, nextFields, authCheck.idToken);
 
     let syncedUserUid: string | null = null;
     const supEmail = String(supData.email || '').trim().toLowerCase();
 
     if (supEmail) {
-      const usersSnap = await adminAwareGetDocs('users', {
-        where: [['email', '==', supEmail]],
-        limit: 1,
-      }).catch(() => ({ empty: true, docs: [] as Array<{ id: string; data: () => any }> }));
+      const usersSnap = await adminAwareGetDocs(
+        'users',
+        {
+          where: [['email', '==', supEmail]],
+          limit: 1,
+        },
+        authCheck.idToken
+      ).catch(() => ({ empty: true, docs: [] as Array<{ id: string; data: () => any }> }));
 
       if (!usersSnap.empty) {
         const userDoc = usersSnap.docs[0];
@@ -104,7 +107,8 @@ export async function POST(req: NextRequest) {
               supervisorCode: code,
               referralCode: code,
             },
-            true
+            true,
+            authCheck.idToken
           ).catch(() => {});
         }
 
@@ -123,44 +127,56 @@ export async function POST(req: NextRequest) {
           userUpdate.role = action === 'approve' ? 'supervisor' : 'passenger';
         }
 
-        await adminAwareUpdateDoc('users', syncedUserUid, userUpdate).catch(() => {});
+        await adminAwareUpdateDoc('users', syncedUserUid, userUpdate, authCheck.idToken).catch(() => {});
       } else {
-        const adminAuth = getAdminAuth();
-        const authUser = adminAuth
-          ? await adminAuth.getUserByEmail(supEmail).catch(() => null)
-          : null;
-        if (authUser?.uid) {
-          syncedUserUid = authUser.uid;
-          if (syncedUserUid !== supervisorId) {
+        const driversSnap = await adminAwareGetDocs(
+          'drivers',
+          {
+            where: [['email', '==', supEmail]],
+            limit: 1,
+          },
+          authCheck.idToken
+        ).catch(() => ({ empty: true, docs: [] as Array<{ id: string; data: () => any }> }));
+
+        if (!driversSnap.empty) {
+          const drvDoc = driversSnap.docs[0];
+          const drvData = drvDoc.data() || {};
+          const candidateUid = String(drvData.uid || drvDoc.id || '').trim();
+          if (candidateUid) {
+            syncedUserUid = candidateUid;
+            if (syncedUserUid !== supervisorId) {
+              await adminAwareSetDoc(
+                'supervisors',
+                syncedUserUid,
+                {
+                  ...supData,
+                  ...nextFields,
+                  uid: syncedUserUid,
+                  supervisorCode: code,
+                  referralCode: code,
+                },
+                true,
+                authCheck.idToken
+              ).catch(() => {});
+            }
             await adminAwareSetDoc(
-              'supervisors',
+              'users',
               syncedUserUid,
               {
-                ...supData,
-                ...nextFields,
                 uid: syncedUserUid,
+                email: supEmail,
+                name: supData.fullName || supData.name || drvData.name || 'Supervisor',
+                phone: supData.phone || drvData.phone || '',
+                role: action === 'approve' ? 'supervisor' : 'passenger',
+                isSupervisor: action === 'approve',
                 supervisorCode: code,
                 referralCode: code,
+                updatedAt: now,
               },
-              true
+              true,
+              authCheck.idToken
             ).catch(() => {});
           }
-          await adminAwareSetDoc(
-            'users',
-            syncedUserUid,
-            {
-              uid: syncedUserUid,
-              email: supEmail,
-              name: supData.fullName || supData.name || authUser.displayName || 'Supervisor',
-              phone: supData.phone || '',
-              role: action === 'approve' ? 'supervisor' : 'passenger',
-              isSupervisor: action === 'approve',
-              supervisorCode: code,
-              referralCode: code,
-              updatedAt: now,
-            },
-            true
-          ).catch(() => {});
         }
       }
     }

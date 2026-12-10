@@ -95,17 +95,22 @@ export async function POST(req: NextRequest) {
           });
         });
       } else {
-        await adminAwareSetDoc('trips', tripId, tripPayload, true);
+        await adminAwareSetDoc('trips', tripId, tripPayload, true, driverAuth.idToken);
         if (driverSnap?.exists) {
-          await adminAwareUpdateDoc('drivers', driverId, {
-            totalTrips: Number(driverData.totalTrips || 0) + 1,
-            currentCommissionBalance:
-              Number(driverData.currentCommissionBalance || 0) + balanceDelta,
-            monthlyEarnings: Number(driverData.monthlyEarnings || 0) + finalPrice,
-            totalEarnings: Number(driverData.totalEarnings || 0) + finalPrice,
-            currentTripId: null,
-            updatedAt: now,
-          });
+          await adminAwareUpdateDoc(
+            'drivers',
+            driverId,
+            {
+              totalTrips: Number(driverData.totalTrips || 0) + 1,
+              currentCommissionBalance:
+                Number(driverData.currentCommissionBalance || 0) + balanceDelta,
+              monthlyEarnings: Number(driverData.monthlyEarnings || 0) + finalPrice,
+              totalEarnings: Number(driverData.totalEarnings || 0) + finalPrice,
+              currentTripId: null,
+              updatedAt: now,
+            },
+            driverAuth.idToken
+          );
           await adminAwareSetDoc(
             `drivers/${driverId}/transactions`,
             `trip_${tripId}`,
@@ -120,7 +125,8 @@ export async function POST(req: NextRequest) {
               tripId,
               createdAt: now,
             },
-            true
+            true,
+            driverAuth.idToken
           ).catch(() => {});
         }
       }
