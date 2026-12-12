@@ -369,6 +369,14 @@ export function OtaHeader({
               <span>Pasajes en Bus</span>
             </Link>
 
+            {/* BOTÓN BLOG */}
+            <Link
+              href="/blog"
+              className="px-3.5 py-2 rounded-sm text-xs font-bold text-slate-200 hover:text-white hover:bg-white/10 transition-all"
+            >
+              Blog
+            </Link>
+
             {/* BOTÓN CONTACTO */}
             <a
               href="#contacto"
@@ -559,6 +567,13 @@ export function OtaHeader({
               </Link>
 
               <div className="px-3 pt-3 pb-1 text-[11px] font-black uppercase text-slate-300">Institucional</div>
+              <Link
+                href="/blog"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block px-4 py-2 rounded-sm hover:bg-white/10 text-white"
+              >
+                Blog &amp; Novedades
+              </Link>
               <a
                 href="#vision"
                 onClick={() => setMobileMenuOpen(false)}

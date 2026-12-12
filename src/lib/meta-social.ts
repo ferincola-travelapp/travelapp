@@ -352,3 +352,197 @@ export async function fetchRecentSocialPosts(): Promise<{
 
   return result;
 }
+
+/**
+ * Publicar una foto + caption en una Página de Facebook (TravelApp o TravelCab)
+ */
+export async function publishFacebookPagePhoto(
+  brand: 'TravelApp' | 'TravelCab',
+  imageUrl: string,
+  caption: string
+): Promise<{ success: boolean; postId?: string; permalink?: string; error?: string }> {
+  await ensureMetaTokensLoaded();
+  const config = getMetaSocialConfig();
+
+  const isCab = brand === 'TravelCab';
+  const pageId = isCab ? config.travelcabPageId : config.facebookPageId;
+  const token = isCab
+    ? config.travelcabPageAccessToken || config.pageAccessToken
+    : config.pageAccessToken;
+
+  if (!token || !pageId) {
+    return { success: false, error: `Token o Page ID faltante para Facebook (${brand}).` };
+  }
+  if (!imageUrl) {
+    return { success: false, error: 'imageUrl es obligatoria para publicar en Facebook.' };
+  }
+
+  try {
+    const url = `https://graph.facebook.com/${config.apiVersion}/${pageId}/photos`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        url: imageUrl,
+        caption,
+        published: true,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      console.error(`[Meta Social] Error publicando en Facebook (${brand}):`, data);
+      return {
+        success: false,
+        error: data?.error?.message || `Error Graph API Facebook (${res.status})`,
+      };
+    }
+
+    const postId = data.post_id || data.id;
+    let permalink: string | undefined;
+    if (postId) {
+      try {
+        const pRes = await fetch(
+          `https://graph.facebook.com/${config.apiVersion}/${postId}?fields=permalink_url`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (pRes.ok) {
+          const pData = await pRes.json();
+          permalink = pData.permalink_url;
+        }
+      } catch {
+        // ignore optional permalink lookup failure
+      }
+    }
+
+    return { success: true, postId, permalink };
+  } catch (err: any) {
+    console.error(`[Meta Social] Excepción publicando en Facebook (${brand}):`, err);
+    return { success: false, error: err?.message || 'Error de red publicando en Facebook.' };
+  }
+}
+
+/**
+ * Publicar imagen en Instagram Business (FEED 4:5 o STORIES 9:16) para TravelApp o TravelCab
+ */
+export async function publishInstagramMedia(
+  brand: 'TravelApp' | 'TravelCab',
+  imageUrl: string,
+  caption: string,
+  mediaType: 'FEED' | 'STORIES' = 'FEED'
+): Promise<{ success: boolean; postId?: string; permalink?: string; error?: string }> {
+  await ensureMetaTokensLoaded();
+  const config = getMetaSocialConfig();
+
+  const isCab = brand === 'TravelCab';
+  const igUserId = isCab ? config.travelcabInstagramAccountId : config.instagramAccountId;
+  const token = isCab
+    ? config.travelcabPageAccessToken || config.instagramAccessToken || config.pageAccessToken
+    : config.instagramAccessToken || config.pageAccessToken;
+
+  if (!token || !igUserId) {
+    return { success: false, error: `Token o IG Account ID faltante para Instagram (${brand}).` };
+  }
+  if (!imageUrl) {
+    return { success: false, error: 'imageUrl es obligatoria para publicar en Instagram.' };
+  }
+
+  try {
+    // 1. Crear contenedor de medios
+    const createBody: Record<string, string> = {
+      image_url: imageUrl,
+    };
+    if (mediaType === 'STORIES') {
+      createBody.media_type = 'STORIES';
+    } else {
+      createBody.caption = caption;
+    }
+
+    const createRes = await fetch(
+      `https://graph.facebook.com/${config.apiVersion}/${igUserId}/media`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(createBody),
+      }
+    );
+
+    const createData = await createRes.json();
+    if (!createRes.ok || !createData.id) {
+      console.error(`[Meta Social] Error creando container IG (${brand} ${mediaType}):`, createData);
+      return {
+        success: false,
+        error: createData?.error?.message || `Error creando media container IG (${createRes.status})`,
+      };
+    }
+
+    const containerId = createData.id as string;
+
+    // 2. Esperar procesamiento FINISHED (hasta 5 intentos de 1.5s)
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const statusRes = await fetch(
+        `https://graph.facebook.com/${config.apiVersion}/${containerId}?fields=status_code`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (statusRes.ok) {
+        const st = await statusRes.json();
+        if (st.status_code === 'FINISHED') break;
+        if (st.status_code === 'ERROR' || st.status_code === 'EXPIRED') {
+          return {
+            success: false,
+            error: `Instagram rechazó el procesamiento de la imagen (${st.status_code}).`,
+          };
+        }
+      }
+    }
+
+    // 3. Publicar container
+    const publishRes = await fetch(
+      `https://graph.facebook.com/${config.apiVersion}/${igUserId}/media_publish`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ creation_id: containerId }),
+      }
+    );
+
+    const publishData = await publishRes.json();
+    if (!publishRes.ok || !publishData.id) {
+      console.error(`[Meta Social] Error publicando IG (${brand} ${mediaType}):`, publishData);
+      return {
+        success: false,
+        error: publishData?.error?.message || `Error en media_publish IG (${publishRes.status})`,
+      };
+    }
+
+    const postId = publishData.id as string;
+    let permalink: string | undefined;
+    try {
+      const pRes = await fetch(
+        `https://graph.facebook.com/${config.apiVersion}/${postId}?fields=permalink`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (pRes.ok) {
+        const pData = await pRes.json();
+        permalink = pData.permalink;
+      }
+    } catch {
+      // ignore optional permalink failure
+    }
+
+    return { success: true, postId, permalink };
+  } catch (err: any) {
+    console.error(`[Meta Social] Excepción publicando en IG (${brand}):`, err);
+    return { success: false, error: err?.message || 'Error de red publicando en Instagram.' };
+  }
+}

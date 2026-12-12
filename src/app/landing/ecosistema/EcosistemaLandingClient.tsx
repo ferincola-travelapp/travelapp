@@ -3,9 +3,11 @@
 import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { doc, onSnapshot, collection, query, limit } from "firebase/firestore";
+import { doc, onSnapshot, collection, query, limit, orderBy } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { OtaPackage } from "@/types/ota";
+import { BlogPostDocument } from "@/types/content-studio";
+import { DEFAULT_BLOG_POSTS } from "@/lib/blog-defaults";
 import {
   Compass,
   Gift,
@@ -41,6 +43,7 @@ import { OtaMarketplaceCarousel, MarketplaceItem } from "@/components/ota/OtaMar
 import { OtaAppSection } from "@/components/ota/OtaAppSection";
 import { OtaRewardsSection } from "@/components/ota/OtaRewardsSection";
 import { OtaTravisSection } from "@/components/ota/OtaTravisSection";
+import { OtaBlogAndCareers } from "@/components/ota/OtaBlogAndCareers";
 import { OtaCareersSection } from "@/components/ota/OtaCareersSection";
 import { OtaFooter } from "@/components/ota/OtaFooter";
 import { OtaPromoPushPop, PromoPushPopConfig } from "@/components/ota/OtaPromoPushPop";
@@ -213,6 +216,7 @@ export default function EcosistemaLandingClient({
     return DEFAULT_ECOSISTEMA_CMS;
   });
   const [currency, setCurrency] = useState<"ARS" | "USD">("ARS");
+  const [latestBlogPost, setLatestBlogPost] = useState<BlogPostDocument>(DEFAULT_BLOG_POSTS[0]);
 
   // Modales interactivos
   const [quienesSomosModal, setQuienesSomosModal] = useState<"vision" | "mision" | "valores" | null>(null);
@@ -251,6 +255,25 @@ export default function EcosistemaLandingClient({
     }, (err) => {
       console.warn("Firestore cms/landing_ecosistema onSnapshot err:", err);
     });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const blogQuery = query(
+      collection(db, "cms", "blog", "posts"),
+      orderBy("publishedAt", "desc"),
+      limit(1)
+    );
+    const unsub = onSnapshot(
+      blogQuery,
+      (snap) => {
+        if (!snap.empty) {
+          const docSnap = snap.docs[0];
+          setLatestBlogPost({ ...(docSnap.data() as BlogPostDocument), slug: docSnap.id });
+        }
+      },
+      () => {}
+    );
     return () => unsub();
   }, []);
 
@@ -377,6 +400,25 @@ export default function EcosistemaLandingClient({
       (err) => {
         console.warn("Firestore ota_packages carousel err:", err);
       }
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const blogQuery = query(
+      collection(db, "cms", "blog", "posts"),
+      orderBy("publishedAt", "desc"),
+      limit(1)
+    );
+    const unsub = onSnapshot(
+      blogQuery,
+      (snap) => {
+        if (!snap.empty) {
+          const docSnap = snap.docs[0];
+          setLatestBlogPost({ ...(docSnap.data() as BlogPostDocument), slug: docSnap.id });
+        }
+      },
+      () => {}
     );
     return () => unsub();
   }, []);
@@ -778,6 +820,19 @@ export default function EcosistemaLandingClient({
         whatsappUrl={officialWhatsapp}
         config={cms.travisSection}
         onOpenContacto={() => setContactoModal(true)}
+      />
+
+      {/* 8b. Blog & Novedades de Viajes (Sincronizado en vivo con /blog) */}
+      <OtaBlogAndCareers
+        latestPost={{
+          title: latestBlogPost.title,
+          category: latestBlogPost.category,
+          date: latestBlogPost.date,
+          readTime: latestBlogPost.readTime,
+          excerpt: latestBlogPost.excerpt,
+          imageUrl: latestBlogPost.imageUrl,
+          slug: `/blog/${latestBlogPost.slug}`,
+        }}
       />
 
       {/* 9. Sección 5: Sumate al Equipo (Sincronizada en vivo desde Módulo RRHH /hr) */}

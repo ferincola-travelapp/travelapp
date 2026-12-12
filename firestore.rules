@@ -693,6 +693,14 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // --- ESTUDIO DE CONTENIDOS IA (BORRADORES E INGESTA SOLO ADMIN) ---
+    match /content_drafts/{draftId} {
+      allow read, write: if isAdmin();
+    }
+    match /content_studio_emails/{emailId} {
+      allow read, write: if isAdmin();
+    }
+
     // --- FALLBACK EXPLÍCITO DENY-ALL ---
     match /{document=**} {
       allow read, write: if false;

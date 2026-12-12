@@ -1,4 +1,4 @@
-import { BarChart3, FileText, Users, LayoutDashboard, Calendar, History, Bot, MessageSquare, Car, Map, Route, Palmtree, Ticket, Megaphone, TrendingUp, Settings, Gift, PieChart, UserCheck, UserPlus, Vault, BookOpen, AlarmClock, Building2, Zap, Radio, PlusCircle, ShieldAlert, DollarSign, Calculator, Award, Smartphone, Plane, FileSpreadsheet, Compass } from 'lucide-react';
+import { BarChart3, FileText, Users, LayoutDashboard, Calendar, History, Bot, MessageSquare, Car, Map, Route, Palmtree, Ticket, Megaphone, TrendingUp, Settings, Gift, PieChart, UserCheck, UserPlus, Vault, BookOpen, AlarmClock, Building2, Zap, Radio, PlusCircle, ShieldAlert, DollarSign, Calculator, Award, Smartphone, Plane, FileSpreadsheet, Compass, Sparkles } from 'lucide-react';
 
 export interface TopNavTab {
   id: string;
@@ -104,6 +104,7 @@ export const getSidebarConfig = (pathname: string) => {
       title: 'Marketing & Ads',
       items: [
         { id: 'marketing', label: 'Marketing & Ads', href: '/marketing', icon: Megaphone },
+        { id: 'content-studio', label: 'Estudio Contenidos IA', href: '/marketing/content-studio', icon: Sparkles },
         { id: 'partners', label: 'Embajadores & Afiliados', href: '/marketing/partners', icon: Award },
         { id: 'analytics', label: 'Analítica Avanzada', href: '#', icon: TrendingUp },
       ]

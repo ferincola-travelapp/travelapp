@@ -66,7 +66,10 @@ function AppShell({
     pathname === "/afiliados" ||
     pathname.startsWith("/afiliados/") ||
     pathname.startsWith("/checkout/") ||
+    pathname === "/landing" ||
     pathname.startsWith("/landing/") ||
+    pathname === "/blog" ||
+    pathname.startsWith("/blog/") ||
     pathname === "/buses" ||
     pathname.startsWith("/buses/") ||
     pathname === "/pasajes" ||

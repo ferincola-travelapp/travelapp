@@ -29,6 +29,7 @@ const PREFIX_PUBLIC_ROUTES = [
   "/mi-perfil",
   "/mi-reserva",
   "/landing",
+  "/blog",
   "/marketplace",
   "/politica-de-cookies",
   "/privacidad",

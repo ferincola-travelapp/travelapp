@@ -12,14 +12,18 @@
     "@react-google-maps/api": "^2.20.8",
     "firebase": "^12.13.0",
     "firebase-admin": "^14.1.0",
+    "imapflow": "^2.12.2",
     "lucide-react": "^1.14.0",
+    "mailparser": "^3.15.4",
     "next": "16.2.6",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "recharts": "^3.8.1"
+    "recharts": "^3.8.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

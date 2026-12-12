@@ -246,3 +246,64 @@ export async function fetchMetaMediaAsBase64(
     return null;
   }
 }
+
+/**
+ * Enviar imagen por URL pública con caption opcional vía WhatsApp Cloud API
+ * Ideal para el Puente al Canal de Novedades / Estados de WhatsApp
+ */
+export async function sendWhatsAppImageMessage(
+  to: string,
+  imageUrl: string,
+  caption?: string,
+  options?: { phoneNumberId?: string }
+): Promise<{ success: boolean; data?: any; error?: string }> {
+  const config = getMetaWhatsAppConfig();
+  const phoneId = options?.phoneNumberId || config.phoneNumberId;
+
+  if (!config.accessToken || config.accessToken.includes('TU_')) {
+    return { success: false, error: 'META_WHATSAPP_ACCESS_TOKEN is missing or placeholder' };
+  }
+  if (!phoneId) {
+    return { success: false, error: 'META_WHATSAPP_PHONE_NUMBER_ID is missing' };
+  }
+  if (!imageUrl) {
+    return { success: false, error: 'imageUrl is required' };
+  }
+
+  const cleanTo = to.replace(/\D/g, '');
+  if (!cleanTo) {
+    return { success: false, error: 'Número de destino inválido' };
+  }
+
+  try {
+    const url = `https://graph.facebook.com/${config.apiVersion}/${phoneId}/messages`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: cleanTo,
+        type: 'image',
+        image: {
+          link: imageUrl,
+          ...(caption ? { caption: caption.slice(0, 1024) } : {}),
+        },
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      console.error('[Meta WhatsApp] Error enviando imagen:', data);
+      return { success: false, error: data.error?.message || 'Error enviando imagen por WhatsApp' };
+    }
+
+    return { success: true, data };
+  } catch (err: any) {
+    console.error('[Meta WhatsApp] Excepción enviando imagen:', err);
+    return { success: false, error: err?.message || 'Error enviando imagen por WhatsApp' };
+  }
+}

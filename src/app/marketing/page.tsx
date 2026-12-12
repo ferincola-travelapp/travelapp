@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Megaphone, DollarSign, Target, Zap, Users, PlayCircle, PauseCircle } from 'lucide-react';
+import { Megaphone, DollarSign, Target, Zap, Users, PlayCircle, PauseCircle, Sparkles } from 'lucide-react';
 import { 
   PieChart, 
   Pie, 
@@ -61,13 +61,22 @@ export default function MarketingPage() {
           <p className="mt-2 text-slate-500">Control central de campañas, presupuesto y analítica de adquisición.</p>
         </div>
 
-        <Link
-          href="/marketing/partners"
-          className="inline-flex items-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-700 px-4 py-2.5 text-xs font-bold text-white shadow-md transition-all active:scale-95"
-        >
-          <Users className="h-4 w-4 text-amber-300" />
-          Programa de Embajadores & Afiliados
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            href="/marketing/content-studio"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0A2A5B] hover:bg-blue-950 px-4 py-2.5 text-xs font-bold text-white shadow-md transition-all active:scale-95"
+          >
+            <Sparkles className="h-4 w-4 text-orange-400" />
+            Estudio de Contenidos IA &amp; Travis
+          </Link>
+          <Link
+            href="/marketing/partners"
+            className="inline-flex items-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-700 px-4 py-2.5 text-xs font-bold text-white shadow-md transition-all active:scale-95"
+          >
+            <Users className="h-4 w-4 text-amber-300" />
+            Programa de Embajadores &amp; Afiliados
+          </Link>
+        </div>
       </div>
 
       {/* 4 KPI Cards */}
