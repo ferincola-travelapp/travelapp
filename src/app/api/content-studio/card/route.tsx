@@ -21,6 +21,19 @@ let cachedFonts: { name: string; data: ArrayBuffer; weight: 600 | 700; style: 'n
   null;
 let fontsAttempted = false;
 
+function loadAssetBase64(relativePath: string): string {
+  if (cachedAssets.has(`raw:${relativePath}`)) {
+    return cachedAssets.get(`raw:${relativePath}`)!;
+  }
+  const fullPath = path.join(ASSETS_DIR, relativePath);
+  if (!fs.existsSync(fullPath)) {
+    return '';
+  }
+  const b64 = fs.readFileSync(fullPath).toString('base64');
+  cachedAssets.set(`raw:${relativePath}`, b64);
+  return b64;
+}
+
 function loadAssetDataUri(fileName: string): string {
   if (cachedAssets.has(fileName)) {
     return cachedAssets.get(fileName)!;
@@ -110,7 +123,220 @@ interface RenderParams {
   templateStyle: CardTemplateStyle;
   travisPose: TravisPose;
   brand: 'TravelApp' | 'TravelCab';
-  format: 'feed' | 'story';
+  format: 'feed' | 'story' | 'blog_cover';
+}
+
+type CardEngine = 'nano_banana_3' | 'fast_template';
+
+function resolveRefFile(
+  templateStyle: CardTemplateStyle,
+  format: 'feed' | 'story',
+  cardData: ContentCardData
+): string {
+  if (templateStyle === 'curve_left') return 'refs/ref_curve_left.jpg';
+  if (templateStyle === 'hero_top') return 'refs/ref_hero_top.jpg';
+  if (format === 'feed') return 'refs/ref_classic_right_feed.jpg';
+  if (/caribe|playa|margarita|cancun|punta|brasil|buzios|rio/i.test(`${cardData.headline} ${cardData.scenePrompt || ''}`)) {
+    return 'refs/ref_tropical.jpg';
+  }
+  return 'refs/ref_classic_right_story.jpg';
+}
+
+async function fetchCustomPhotoBase64(photoUrl: string): Promise<string> {
+  if (!photoUrl) return '';
+  try {
+    let rawBuf: Buffer;
+    if (photoUrl.startsWith('data:image/')) {
+      const b64 = photoUrl.split(',')[1] || '';
+      rawBuf = Buffer.from(b64, 'base64');
+    } else {
+      const res = await fetch(photoUrl, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) return '';
+      rawBuf = Buffer.from(await res.arrayBuffer());
+    }
+    const resized = await sharp(rawBuf)
+      .resize({ width: 1024, withoutEnlargement: true })
+      .jpeg({ quality: 88 })
+      .toBuffer();
+    return resized.toString('base64');
+  } catch (err) {
+    console.warn('[NanoBanana3] Custom photo fetch failed:', err);
+    return '';
+  }
+}
+
+async function callNanoBananaModel(
+  modelId: string,
+  geminiKey: string,
+  parts: any[],
+  aspectRatio: '4:5' | '9:16' | '16:9'
+): Promise<{ ok: boolean; status: number; jpeg?: Buffer; errorText?: string }> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${geminiKey}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(50000),
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseModalities: ['IMAGE'],
+        imageConfig: { aspectRatio },
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errorText = await res.text().catch(() => '');
+    return { ok: false, status: res.status, errorText };
+  }
+
+  const data = await res.json();
+  const resParts = data?.candidates?.[0]?.content?.parts || [];
+  const imgPart = resParts.find((p: any) => p?.inlineData?.data);
+  if (!imgPart?.inlineData?.data) {
+    return {
+      ok: false,
+      status: 502,
+      errorText: `El modelo ${modelId} no devolvió ninguna imagen en la respuesta.`,
+    };
+  }
+
+  const rawBuf = Buffer.from(imgPart.inlineData.data, 'base64');
+  const jpeg = await sharp(rawBuf).jpeg({ quality: 92 }).toBuffer();
+  return { ok: true, status: 200, jpeg };
+}
+
+async function renderWithNanoBanana3(
+  params: RenderParams
+): Promise<{ jpeg: Buffer; modelUsed: string }> {
+  const geminiKey = (process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY || '').trim();
+  if (!geminiKey || geminiKey.includes('TU_')) {
+    throw new Error('GEMINI_API_KEY no está configurada para ejecutar Nano Banana 3.');
+  }
+
+  const { cardData, templateStyle, travisPose, brand, format } = params;
+  const domainText =
+    cardData.footerDomain?.trim() || (brand === 'TravelCab' ? 'travelcab.ar' : 'travelapp.ar');
+
+  const parts: any[] = [];
+  let aspectRatio: '4:5' | '9:16' | '16:9' = '9:16';
+
+  if (format === 'blog_cover') {
+    aspectRatio = '16:9';
+    const sceneDesc =
+      cardData.scenePrompt?.trim() ||
+      `${cardData.headline}${cardData.subheadline ? ` — ${cardData.subheadline}` : ''}`;
+    const prompt = `Fotografía editorial panorámica 16:9 de altísima calidad profesional para portada de blog turístico argentino.
+Escena principal: ${sceneDesc}.
+Estilo: luz natural dorada cinematográfica, colores vibrantes pero reales, composición limpia digna de revista de viajes.
+REGLA ESTRICTA: SIN ningún texto, sin logos, sin marcas de agua, sin marcos ni personajes 3D.`;
+    parts.push({ text: prompt });
+  } else {
+    aspectRatio = format === 'feed' ? '4:5' : '9:16';
+    const refRel = resolveRefFile(templateStyle, format, cardData);
+    const refBase64 = loadAssetBase64(refRel);
+    const logoBase64 = loadAssetBase64(
+      brand === 'TravelCab' ? 'logo_travelcab.png' : 'logo_travelapp.png'
+    );
+    const effectivePose: TravisPose =
+      templateStyle === 'curve_left' && travisPose === 'presenting_left'
+        ? 'pointing_right'
+        : templateStyle === 'hero_top' && travisPose === 'presenting_left'
+          ? 'presenting_right'
+          : travisPose;
+    const travisBase64 = loadAssetBase64(resolveTravisFile(effectivePose));
+
+    if (refBase64) parts.push({ inlineData: { mimeType: 'image/jpeg', data: refBase64 } });
+    if (logoBase64) parts.push({ inlineData: { mimeType: 'image/png', data: logoBase64 } });
+    if (travisBase64) parts.push({ inlineData: { mimeType: 'image/png', data: travisBase64 } });
+
+    let customPhotoAttached = false;
+    if (cardData.useCustomPhoto && cardData.photoUrl) {
+      const customB64 = await fetchCustomPhotoBase64(cardData.photoUrl);
+      if (customB64) {
+        parts.push({ inlineData: { mimeType: 'image/jpeg', data: customB64 } });
+        customPhotoAttached = true;
+      }
+    }
+
+    const sceneInstruction = customPhotoAttached
+      ? 'Usa EXACTAMENTE la fotografía de la IMAGEN 4 como paisaje principal de la mitad superior de la placa (sin inventar otro lugar).'
+      : `Cambia la fotografía superior por una foto fotorrealista espectacular, luminosa y de alta calidad acorde al tema: "${
+          cardData.scenePrompt?.trim() || `${cardData.headline} ${cardData.subheadline || ''}`.trim()
+        }".`;
+
+    const isInstitutional = templateStyle === 'ephemeris' || !cardData.showPriceBox;
+    const patriaNote =
+      cardData.accentTheme === 'patria'
+        ? 'Incluye un detalle sobrio y elegante con los colores celeste y blanco de la bandera argentina (como una cinta o franja sutil institucional arriba).'
+        : cardData.accentTheme === 'festive'
+          ? 'Usa acentos cálidos festivos y alegres respetando la identidad visual de la marca.'
+          : '';
+
+    const amenitiesList = (cardData.amenities || []).filter(Boolean).slice(0, 5);
+    const bodyTextSpec = isInstitutional
+      ? `DISEÑO INSTITUCIONAL / EFEMÉRIDE / INFORMATIVO (NO incluir caja de precios ni tarifas en pesos/dólares):
+- Pastilla superior naranja (o azul marino en fechas patrias): "${cardData.topBadge || 'FECHA ESPECIAL'}"
+- Titular principal grande en azul marino (#0A2240): "${cardData.headline}"
+${cardData.subheadline ? `- Subtítulo breve: "${cardData.subheadline}"` : ''}
+- Recuadro editorial blanco limpio con borde lateral de acento mostrando el mensaje exacto: "${
+          cardData.ephemerisQuote ||
+          'Celebramos nuestra historia recorriendo cada camino junto a vos.'
+        }"
+${amenitiesList.length > 0 ? `- Píldoras informativas breves: ${amenitiesList.map((a) => `"${a}"`).join(', ')}` : ''}
+${cardData.ctaText ? `- Botón cápsula naranja: "${cardData.ctaText}"` : ''}
+- Pie centrado abajo: "${domainText}"${
+          cardData.legalDisclaimer ? ` y debajo en letra pequeña "${cardData.legalDisclaimer}"` : ''
+        }`
+      : `DISEÑO COMERCIAL OFICIAL (respetando exactamente los bloques de la referencia):
+- Pastilla naranja superior: "${cardData.topBadge}"
+- Titular principal grande en azul marino (#0A2240): "${cardData.headline}"
+${cardData.subheadline ? `- Subtítulo / salidas: "${cardData.subheadline}"` : ''}
+${amenitiesList.length > 0 ? `- Píldoras blancas redondeadas con pequeños íconos acordes: ${amenitiesList.map((a) => `"${a}"`).join(', ')}` : ''}
+- Caja destacada azul marino (#0A2240) con precio exacto: "${cardData.priceMain}"${
+          cardData.priceLabel ? ` y etiqueta "${cardData.priceLabel}"` : ''
+        }
+${cardData.installmentsText ? `- Texto de cuotas en naranja destacado: "${cardData.installmentsText}"` : ''}
+${cardData.secondaryPriceNote ? `- Nota secundaria debajo: "${cardData.secondaryPriceNote}"` : ''}
+- Botón cápsula naranja: "${cardData.ctaText || 'Consultá financiación y cuotas →'}"
+- Pie centrado abajo: "${domainText}"${
+          cardData.legalDisclaimer ? ` y debajo en letra pequeña "${cardData.legalDisclaimer}"` : ''
+        }`;
+
+    const travisPlacement =
+      templateStyle === 'curve_left' || templateStyle === 'hero_top'
+        ? 'a la izquierda abajo presentando hacia el texto de la derecha'
+        : 'a la derecha abajo presentando hacia el contenido de la izquierda';
+
+    const prompt = `Usa la IMAGEN 1 como referencia exacta de estilo gráfico, estructura de flyer moderno, tarjeta inferior blanco cálido (#F7F7F4) con bordes redondeados, tipografía sans-serif geométrica limpia y paleta oficial (#0A2240 azul marino y #F3701E naranja).
+Usa el logo EXACTO de la IMAGEN 2 dentro de la pastilla blanca redondeada arriba a la izquierda (sin deformar ni reescribir el logo).
+Usa al personaje 3D Travis EXACTO de la IMAGEN 3 parado ${travisPlacement}, integrado de forma natural con sombra suave entre la foto superior y la tarjeta inferior, sin tapar los textos.
+${sceneInstruction}
+${patriaNote}
+Relación de aspecto final: ${aspectRatio}.
+
+Reemplaza TODOS los textos de la referencia por estos textos EXACTOS, respetando cifras, símbolos y ortografía en español argentino impecable (sin letras inventadas ni errores):
+${bodyTextSpec}`;
+
+    parts.push({ text: prompt });
+  }
+
+  let attempt = await callNanoBananaModel('gemini-nano-banana-3', geminiKey, parts, aspectRatio);
+  let modelUsed = 'gemini-nano-banana-3';
+
+  if (!attempt.ok && [429, 500, 503].includes(attempt.status)) {
+    console.warn(`[NanoBanana3] Primary failed (${attempt.status}), falling back to gemini-3.1-flash-image`);
+    attempt = await callNanoBananaModel('gemini-3.1-flash-image', geminiKey, parts, aspectRatio);
+    modelUsed = 'gemini-3.1-flash-image';
+  }
+
+  if (!attempt.ok || !attempt.jpeg) {
+    throw new Error(
+      `Nano Banana 3 (${attempt.status}): ${(attempt.errorText || 'Error generando imagen').slice(0, 260)}`
+    );
+  }
+
+  return { jpeg: attempt.jpeg, modelUsed };
 }
 
 function buildLogoBadge(logoUri: string, brand: 'TravelApp' | 'TravelCab', isStory: boolean) {
@@ -178,6 +404,17 @@ function buildAmenitiesRow(amenities: string[], isStory: boolean, creamVariant =
 
 async function renderCardJpeg(params: RenderParams): Promise<Buffer> {
   const { cardData, templateStyle, travisPose, brand, format } = params;
+  if (format === 'blog_cover') {
+    const uri = await fetchPhotoDataUri(cardData.photoUrl, 1280, 720);
+    if (uri.startsWith('data:image/')) {
+      return Buffer.from(uri.split(',')[1], 'base64');
+    }
+    return await sharp({
+      create: { width: 1280, height: 720, channels: 3, background: { r: 10, g: 34, b: 64 } },
+    })
+      .jpeg({ quality: 88 })
+      .toBuffer();
+  }
   const isStory = format === 'story';
   const width = 1080;
   const height = isStory ? 1920 : 1350;
@@ -1192,11 +1429,16 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const draftId = searchParams.get('draftId') || '';
-    const format = searchParams.get('format') === 'story' ? 'story' : 'feed';
+    const rawFormat = searchParams.get('format');
+    const format: 'feed' | 'story' | 'blog_cover' =
+      rawFormat === 'story' ? 'story' : rawFormat === 'blog_cover' ? 'blog_cover' : 'feed';
     const brand = searchParams.get('brand') === 'TravelCab' ? 'TravelCab' : 'TravelApp';
+    const engine: CardEngine =
+      searchParams.get('engine') === 'fast_template' ? 'fast_template' : 'nano_banana_3';
     const sig = searchParams.get('sig') || '';
 
-    const sigValid = draftId && verifyCardSignature(draftId, format, brand, sig);
+    const sigValid =
+      draftId && format !== 'blog_cover' && verifyCardSignature(draftId, format, brand, sig);
     if (!sigValid) {
       const authRes = await requireAdmin(req);
       if (authRes.error) return authRes.error;
@@ -1211,25 +1453,40 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Draft not found' }, { status: 404 });
     }
 
-    const jpeg = await renderCardJpeg({
-      cardData: draft.cardData,
-      templateStyle: draft.templateStyle,
-      travisPose: draft.travisPose,
-      brand,
-      format,
-    });
+    let jpeg: Buffer;
+    let modelUsed = 'fast_template';
+    if (engine === 'nano_banana_3') {
+      const nb = await renderWithNanoBanana3({
+        cardData: draft.cardData,
+        templateStyle: draft.templateStyle,
+        travisPose: draft.travisPose,
+        brand,
+        format,
+      });
+      jpeg = nb.jpeg;
+      modelUsed = nb.modelUsed;
+    } else {
+      jpeg = await renderCardJpeg({
+        cardData: draft.cardData,
+        templateStyle: draft.templateStyle,
+        travisPose: draft.travisPose,
+        brand,
+        format,
+      });
+    }
 
     return new NextResponse(new Uint8Array(jpeg), {
       status: 200,
       headers: {
         'Content-Type': 'image/jpeg',
+        'X-Card-Engine': modelUsed,
         'Cache-Control': 'public, max-age=300',
       },
     });
   } catch (err: any) {
     console.error('[CardRenderer GET] Error:', err);
     return NextResponse.json(
-      { error: 'Error renderizando placa', detail: err?.message },
+      { error: err?.message || 'Error renderizando placa' },
       { status: 500 }
     );
   }
@@ -1245,31 +1502,49 @@ export async function POST(req: NextRequest) {
     const templateStyle = (body.templateStyle as CardTemplateStyle) || 'classic_right';
     const travisPose = (body.travisPose as TravisPose) || 'presenting_left';
     const brand = body.brand === 'TravelCab' ? 'TravelCab' : 'TravelApp';
-    const format = body.format === 'story' ? 'story' : 'feed';
+    const format: 'feed' | 'story' | 'blog_cover' =
+      body.format === 'story' ? 'story' : body.format === 'blog_cover' ? 'blog_cover' : 'feed';
+    const engine: CardEngine =
+      body.engine === 'fast_template' ? 'fast_template' : 'nano_banana_3';
 
     if (!cardData) {
       return NextResponse.json({ error: 'cardData is required' }, { status: 400 });
     }
 
-    const jpeg = await renderCardJpeg({
-      cardData,
-      templateStyle,
-      travisPose,
-      brand,
-      format,
-    });
+    let jpeg: Buffer;
+    let modelUsed = 'fast_template';
+    if (engine === 'nano_banana_3') {
+      const nb = await renderWithNanoBanana3({
+        cardData,
+        templateStyle,
+        travisPose,
+        brand,
+        format,
+      });
+      jpeg = nb.jpeg;
+      modelUsed = nb.modelUsed;
+    } else {
+      jpeg = await renderCardJpeg({
+        cardData,
+        templateStyle,
+        travisPose,
+        brand,
+        format,
+      });
+    }
 
     return new NextResponse(new Uint8Array(jpeg), {
       status: 200,
       headers: {
         'Content-Type': 'image/jpeg',
+        'X-Card-Engine': modelUsed,
         'Cache-Control': 'no-store',
       },
     });
   } catch (err: any) {
     console.error('[CardRenderer POST] Error:', err);
     return NextResponse.json(
-      { error: 'Error renderizando placa', detail: err?.message },
+      { error: err?.message || 'Error renderizando placa' },
       { status: 500 }
     );
   }

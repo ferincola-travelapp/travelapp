@@ -63,6 +63,8 @@ export interface ContentCardData {
   legalDisclaimer: string;
   photoUrl: string;
   accentTheme?: 'brand' | 'patria' | 'festive';
+  scenePrompt?: string;
+  useCustomPhoto?: boolean;
 }
 
 export interface ContentDraftPublishTargets {
@@ -128,6 +130,7 @@ export interface ContentDraft {
     storyTravelAppUrl?: string;
     feedTravelCabUrl?: string;
     storyTravelCabUrl?: string;
+    blogCoverUrl?: string;
   };
   publishTargets: ContentDraftPublishTargets;
   publishedResults?: Record<string, PublishedChannelResult>;

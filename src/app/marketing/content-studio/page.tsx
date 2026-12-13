@@ -95,9 +95,11 @@ export default function ContentStudioPage() {
   // Preview state
   const [previewFormat, setPreviewFormat] = useState<'feed' | 'story'>('story');
   const [previewBrand, setPreviewBrand] = useState<'TravelApp' | 'TravelCab'>('TravelApp');
+  const [cardEngine, setCardEngine] = useState<'nano_banana_3' | 'fast_template'>('nano_banana_3');
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [previewLoading, setPreviewLoading] = useState(false);
-  const previewAbortRef = useRef<AbortController | null>(null);
+  const [previewError, setPreviewError] = useState<string>('');
+  const [generatingBlogCover, setGeneratingBlogCover] = useState(false);
 
   // Manual ingest modal/form
   const [showManualForm, setShowManualForm] = useState(false);
@@ -166,12 +168,12 @@ export default function ContentStudioPage() {
     return () => unsub();
   }, [loadStudioData]);
 
-  // Render live card preview whenever draftEdit / format / brand changes
   const requestCardBlob = useCallback(
     async (
       draft: ContentDraft,
-      format: 'feed' | 'story',
+      format: 'feed' | 'story' | 'blog_cover',
       brand: 'TravelApp' | 'TravelCab',
+      engine: 'nano_banana_3' | 'fast_template' = 'nano_banana_3',
       signal?: AbortSignal
     ): Promise<Blob> => {
       const headers = await getAdminAuthHeaders({ 'Content-Type': 'application/json' });
@@ -185,51 +187,147 @@ export default function ContentStudioPage() {
           travisPose: draft.travisPose,
           brand,
           format,
+          engine,
         }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'No se pudo generar la placa.');
+        throw new Error(err.error || `Error ${res.status} al generar la gráfica.`);
       }
       return await res.blob();
     },
     []
   );
 
+  const getSavedCardKey = (
+    format: 'feed' | 'story',
+    brand: 'TravelApp' | 'TravelCab'
+  ): 'feedTravelAppUrl' | 'storyTravelAppUrl' | 'feedTravelCabUrl' | 'storyTravelCabUrl' => {
+    if (brand === 'TravelCab') {
+      return format === 'story' ? 'storyTravelCabUrl' : 'feedTravelCabUrl';
+    }
+    return format === 'story' ? 'storyTravelAppUrl' : 'feedTravelAppUrl';
+  };
+
+  // Show saved rendered card URL immediately when switching draft / format / brand
   useEffect(() => {
-    if (activeTab !== 'editor' || !draftEdit) return;
+    if (!draftEdit) {
+      setPreviewUrl('');
+      return;
+    }
+    const key = getSavedCardKey(previewFormat, previewBrand);
+    const savedUrl = draftEdit.renderedCards?.[key] || '';
+    setPreviewError('');
+    setPreviewUrl((prev) => {
+      if (prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+      return savedUrl;
+    });
+  }, [draftEdit?.id, previewFormat, previewBrand, draftEdit?.renderedCards]);
 
-    const timer = setTimeout(async () => {
-      if (previewAbortRef.current) previewAbortRef.current.abort();
-      const ctrl = new AbortController();
-      previewAbortRef.current = ctrl;
-      setPreviewLoading(true);
+  const handleGenerateCard = async (engineOverride?: 'nano_banana_3' | 'fast_template') => {
+    if (!draftEdit) return;
+    const engine = engineOverride || cardEngine;
+    setPreviewLoading(true);
+    setPreviewError('');
+    try {
+      const blob = await requestCardBlob(draftEdit, previewFormat, previewBrand, engine);
+      const localObjUrl = URL.createObjectURL(blob);
+      setPreviewUrl((prev) => {
+        if (prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+        return localObjUrl;
+      });
+
+      // Upload generated JPEG to Firebase Storage and persist on draft.renderedCards
       try {
-        const blob = await requestCardBlob(draftEdit, previewFormat, previewBrand, ctrl.signal);
-        const objUrl = URL.createObjectURL(blob);
-        setPreviewUrl((prev) => {
-          if (prev.startsWith('blob:')) URL.revokeObjectURL(prev);
-          return objUrl;
-        });
-      } catch (err: any) {
-        if (err?.name !== 'AbortError') {
-          console.warn('[Preview] Error:', err);
-        }
-      } finally {
-        setPreviewLoading(false);
-      }
-    }, 350);
+        const key = getSavedCardKey(previewFormat, previewBrand);
+        const fileRef = storageRef(
+          storage,
+          `cms_content_studio/cards/${draftEdit.id}_${previewBrand.toLowerCase()}_${previewFormat}_${Date.now()}.jpg`
+        );
+        await uploadBytes(fileRef, blob, { contentType: 'image/jpeg' });
+        const publicUrl = await getDownloadURL(fileRef);
 
-    return () => clearTimeout(timer);
-  }, [
-    activeTab,
-    draftEdit?.cardData,
-    draftEdit?.templateStyle,
-    draftEdit?.travisPose,
-    previewFormat,
-    previewBrand,
-    requestCardBlob,
-  ]);
+        const nextRendered = {
+          ...(draftEdit.renderedCards || {}),
+          [key]: publicUrl,
+        };
+        const updatedDraft = { ...draftEdit, renderedCards: nextRendered };
+        setDraftEdit(updatedDraft);
+
+        const headers = await getAdminAuthHeaders({ 'Content-Type': 'application/json' });
+        const patchRes = await fetch('/api/content-studio/drafts', {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({
+            draftId: draftEdit.id,
+            draft: {
+              cardData: draftEdit.cardData,
+              templateStyle: draftEdit.templateStyle,
+              travisPose: draftEdit.travisPose,
+              renderedCards: nextRendered,
+            },
+          }),
+        });
+        if (patchRes.ok) {
+          const patchData = await patchRes.json();
+          if (patchData.draft) {
+            setDraftEdit(patchData.draft);
+            setDrafts((prev) => prev.map((d) => (d.id === patchData.draft.id ? patchData.draft : d)));
+          }
+        }
+        showToast(
+          'ok',
+          engine === 'nano_banana_3'
+            ? '¡Gráfica diseñada con Nano Banana 3 y guardada en la nube!'
+            : 'Vista rápida generada y guardada.'
+        );
+      } catch (storageErr) {
+        console.warn('[GenerateCard] Storage save warning:', storageErr);
+        showToast('ok', 'Gráfica generada (podés descargarla o volver a intentar guardar).');
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Error generando la gráfica.';
+      setPreviewError(msg);
+      showToast('err', msg);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleGenerateBlogCover = async () => {
+    if (!draftEdit) return;
+    setGeneratingBlogCover(true);
+    try {
+      const blob = await requestCardBlob(draftEdit, 'blog_cover', previewBrand, 'nano_banana_3');
+      const fileRef = storageRef(
+        storage,
+        `cms_content_studio/blog_covers/${draftEdit.id}_${Date.now()}.jpg`
+      );
+      await uploadBytes(fileRef, blob, { contentType: 'image/jpeg' });
+      const coverUrl = await getDownloadURL(fileRef);
+
+      const nextBlog = { ...draftEdit.blog, coverImageUrl: coverUrl };
+      const nextRendered = { ...(draftEdit.renderedCards || {}), blogCoverUrl: coverUrl };
+      setDraftEdit((prev) =>
+        prev ? { ...prev, blog: nextBlog, renderedCards: nextRendered } : null
+      );
+
+      const headers = await getAdminAuthHeaders({ 'Content-Type': 'application/json' });
+      await fetch('/api/content-studio/drafts', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          draftId: draftEdit.id,
+          draft: { blog: nextBlog, renderedCards: nextRendered },
+        }),
+      });
+      showToast('ok', '¡Portada 16:9 del Blog generada con Nano Banana 3!');
+    } catch (err: any) {
+      showToast('err', err?.message || 'Error generando portada del blog.');
+    } finally {
+      setGeneratingBlogCover(false);
+    }
+  };
 
   const selectDraft = (d: ContentDraft) => {
     setSelectedDraftId(d.id);
@@ -421,12 +519,12 @@ export default function ContentStudioPage() {
         prev
           ? {
               ...prev,
-              cardData: { ...prev.cardData, photoUrl: url },
+              cardData: { ...prev.cardData, photoUrl: url, useCustomPhoto: true },
               blog: { ...prev.blog, coverImageUrl: url },
             }
           : null
       );
-      showToast('ok', 'Imagen subida y aplicada a la placa y al blog.');
+      showToast('ok', 'Imagen subida y aplicada. Tocá "Generar Gráfica con Nano Banana 3" para integrarla al diseño.');
     } catch (err: any) {
       showToast('err', err?.message || 'No se pudo subir la imagen a Storage.');
     }
@@ -435,7 +533,13 @@ export default function ContentStudioPage() {
   const handleDownloadCurrentCard = async () => {
     if (!draftEdit) return;
     try {
-      const blob = await requestCardBlob(draftEdit, previewFormat, previewBrand);
+      let blob: Blob;
+      if (previewUrl) {
+        const r = await fetch(previewUrl);
+        blob = await r.blob();
+      } else {
+        blob = await requestCardBlob(draftEdit, previewFormat, previewBrand, cardEngine);
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -455,13 +559,15 @@ export default function ContentStudioPage() {
       const saved = (await handleSaveDraft()) || draftEdit;
       const targets = saved.publishTargets;
 
-      // 2. Render required JPEG cards and upload them to Firebase Storage (public HTTPS URLs required by Meta API)
+      // 2. Reuse already rendered cards or generate missing ones and upload to Firebase Storage
       const uploadedCardUrls: {
         feedTravelAppUrl?: string;
         storyTravelAppUrl?: string;
         feedTravelCabUrl?: string;
         storyTravelCabUrl?: string;
-      } = {};
+      } = {
+        ...(saved.renderedCards || {}),
+      };
 
       const needTaFeed = targets.fbTravelApp || targets.igTravelAppFeed;
       const needTaStory =
@@ -474,7 +580,7 @@ export default function ContentStudioPage() {
         format: 'feed' | 'story',
         brand: 'TravelApp' | 'TravelCab'
       ) => {
-        const blob = await requestCardBlob(saved, format, brand);
+        const blob = await requestCardBlob(saved, format, brand, cardEngine);
         const fileRef = storageRef(
           storage,
           `cms_content_studio/cards/${saved.id}_${brand.toLowerCase()}_${format}_${Date.now()}.jpg`
@@ -484,12 +590,18 @@ export default function ContentStudioPage() {
       };
 
       try {
-        if (needTaFeed) uploadedCardUrls.feedTravelAppUrl = await uploadRendered('feed', 'TravelApp');
-        if (needTaStory)
+        if (needTaFeed && !uploadedCardUrls.feedTravelAppUrl) {
+          uploadedCardUrls.feedTravelAppUrl = await uploadRendered('feed', 'TravelApp');
+        }
+        if (needTaStory && !uploadedCardUrls.storyTravelAppUrl) {
           uploadedCardUrls.storyTravelAppUrl = await uploadRendered('story', 'TravelApp');
-        if (needTcFeed) uploadedCardUrls.feedTravelCabUrl = await uploadRendered('feed', 'TravelCab');
-        if (needTcStory)
+        }
+        if (needTcFeed && !uploadedCardUrls.feedTravelCabUrl) {
+          uploadedCardUrls.feedTravelCabUrl = await uploadRendered('feed', 'TravelCab');
+        }
+        if (needTcStory && !uploadedCardUrls.storyTravelCabUrl) {
           uploadedCardUrls.storyTravelCabUrl = await uploadRendered('story', 'TravelCab');
+        }
       } catch (storageErr) {
         console.warn('[Publish] Storage upload warning (falling back to signed URL):', storageErr);
       }
@@ -1165,22 +1277,80 @@ export default function ContentStudioPage() {
                   </div>
 
                   {/* Preview Canvas */}
-                  <div className="relative rounded-2xl bg-slate-900 overflow-hidden flex items-center justify-center min-h-[420px]">
+                  <div className="relative rounded-2xl bg-slate-900 overflow-hidden flex flex-col items-center justify-center min-h-[420px] p-3">
                     {previewUrl ? (
                       <img
                         src={previewUrl}
                         alt="Vista previa placa"
-                        className="w-full max-h-[620px] object-contain"
+                        className="w-full max-h-[600px] object-contain rounded-xl"
                       />
+                    ) : previewError ? (
+                      <div className="text-center p-6 space-y-3 max-w-sm">
+                        <AlertCircle className="w-8 h-8 text-red-400 mx-auto" />
+                        <p className="text-xs font-bold text-red-200">{previewError}</p>
+                        <button
+                          type="button"
+                          onClick={() => handleGenerateCard()}
+                          className="px-4 py-2 rounded-xl bg-[#FF5A19] text-white text-xs font-black cursor-pointer"
+                        >
+                          Reintentar
+                        </button>
+                      </div>
                     ) : (
-                      <div className="text-xs text-slate-400">Generando vista previa...</div>
-                    )}
-                    {previewLoading && (
-                      <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-black/70 text-white text-[11px] font-bold flex items-center gap-1.5">
-                        <RefreshCw className="w-3 h-3 animate-spin" />
-                        <span>Actualizando...</span>
+                      <div className="text-center p-6 space-y-3 max-w-xs">
+                        <Sparkles className="w-9 h-9 text-amber-400 mx-auto" />
+                        <p className="text-sm font-black text-white">
+                          Listo para diseñar con Nano Banana 3
+                        </p>
+                        <p className="text-xs text-slate-300">
+                          Elegí la plantilla, ajustá los textos si querés y generá la gráfica oficial para {previewBrand} ({previewFormat === 'story' ? '9:16' : '4:5'}).
+                        </p>
                       </div>
                     )}
+                    {previewLoading && (
+                      <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-xs flex flex-col items-center justify-center gap-2.5 text-white p-4 text-center">
+                        <RefreshCw className="w-7 h-7 animate-spin text-[#FF5A19]" />
+                        <span className="text-xs font-black">
+                          {cardEngine === 'nano_banana_3'
+                            ? 'Nano Banana 3 está diseñando tu gráfica (~15s)...'
+                            : 'Generando vista rápida...'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Primary Generate Actions */}
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      disabled={previewLoading}
+                      onClick={() => {
+                        setCardEngine('nano_banana_3');
+                        handleGenerateCard('nano_banana_3');
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-[#FF5A19] to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-black shadow-md disabled:opacity-60 cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      <span>
+                        {previewUrl
+                          ? 'Regenerar con Nano Banana 3'
+                          : 'Generar Gráfica con Nano Banana 3'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={previewLoading}
+                      onClick={() => {
+                        setCardEngine('fast_template');
+                        handleGenerateCard('fast_template');
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold disabled:opacity-60 cursor-pointer"
+                      title="Plantilla rápida sin IA de imagen"
+                    >
+                      <Wand2 className="w-3.5 h-3.5 text-[#0A2A5B]" />
+                      <span>Vista Rápida</span>
+                    </button>
                   </div>
 
                   {/* Template Style & Pose Selectors */}
@@ -1374,6 +1544,43 @@ export default function ContentStudioPage() {
                       </div>
 
                       <div>
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-bold text-slate-500">
+                            Escena / Paisaje para Nano Banana 3 (opcional)
+                          </label>
+                          {draftEdit.cardData.useCustomPhoto && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftEdit((p) =>
+                                  p
+                                    ? {
+                                        ...p,
+                                        cardData: { ...p.cardData, useCustomPhoto: false },
+                                      }
+                                    : null
+                                )
+                              }
+                              className="text-[11px] font-bold text-[#FF5A19] hover:underline cursor-pointer"
+                            >
+                              Usar paisaje generado por IA (desactivar foto subida)
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={draftEdit.cardData.scenePrompt || ''}
+                          onChange={(e) =>
+                            setDraftEdit((p) =>
+                              p ? { ...p, cardData: { ...p.cardData, scenePrompt: e.target.value } } : null
+                            )
+                          }
+                          placeholder="Ej: Atardecer en las Cataratas del Iguazú / Casa Histórica de Tucumán con bandera argentina"
+                          className="w-full mt-1 px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                        />
+                      </div>
+
+                      <div>
                         <label className="text-[11px] font-bold text-slate-500">
                           Píldoras de Servicios (separadas por coma, máx 5)
                         </label>
@@ -1556,6 +1763,39 @@ export default function ContentStudioPage() {
                   {/* SUB-TAB 2: BLOG */}
                   {editorSubTab === 'blog' && (
                     <div className="space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="flex items-center gap-3">
+                          {draftEdit.blog.coverImageUrl && (
+                            <img
+                              src={draftEdit.blog.coverImageUrl}
+                              alt="Portada Blog"
+                              className="w-24 h-14 object-cover rounded-lg border border-slate-200 shrink-0"
+                            />
+                          )}
+                          <div>
+                            <div className="text-xs font-black text-[#0A2A5B]">
+                              Portada Editorial del Blog (16:9)
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Podés generar una foto exclusiva sin textos con Nano Banana 3.
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={generatingBlogCover}
+                          onClick={handleGenerateBlogCover}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0A2A5B] hover:bg-blue-950 text-white text-xs font-black disabled:opacity-60 cursor-pointer shrink-0"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                          <span>
+                            {generatingBlogCover
+                              ? 'Generando portada 16:9...'
+                              : 'Generar Portada Blog con Nano Banana 3'}
+                          </span>
+                        </button>
+                      </div>
+
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div className="sm:col-span-2">
                           <label className="text-[11px] font-bold text-slate-500">Título del Artículo</label>
