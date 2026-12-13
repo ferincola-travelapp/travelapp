@@ -2,7 +2,6 @@ import fs from 'fs';
 import path from 'path';
 import { NextRequest, NextResponse } from 'next/server';
 import { ImageResponse } from 'next/og';
-import sharp from 'sharp';
 import { requireAdmin } from '@/lib/api-auth';
 import { getContentDraftById } from '@/lib/content-studio-store';
 import { verifyCardSignature } from '@/lib/content-card-sign';
@@ -86,18 +85,15 @@ async function getQuicksandFonts() {
   return [];
 }
 
-async function fetchPhotoDataUri(photoUrl: string, targetW: number, targetH: number): Promise<string> {
+async function fetchPhotoDataUri(photoUrl: string): Promise<string> {
   if (!photoUrl) return '';
   if (photoUrl.startsWith('data:image/')) return photoUrl;
   try {
     const res = await fetch(photoUrl, { signal: AbortSignal.timeout(6000) });
     if (!res.ok) return '';
+    const mimeType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg';
     const arrayBuf = await res.arrayBuffer();
-    const resized = await sharp(Buffer.from(arrayBuf))
-      .resize(targetW, targetH, { fit: 'cover', position: 'center' })
-      .jpeg({ quality: 86 })
-      .toBuffer();
-    return `data:image/jpeg;base64,${resized.toString('base64')}`;
+    return `data:${mimeType};base64,${Buffer.from(arrayBuf).toString('base64')}`;
   } catch (err) {
     console.warn('[CardRenderer] Photo fetch failed:', photoUrl, err);
     return '';
@@ -142,26 +138,26 @@ function resolveRefFile(
   return 'refs/ref_classic_right_story.jpg';
 }
 
-async function fetchCustomPhotoBase64(photoUrl: string): Promise<string> {
-  if (!photoUrl) return '';
+async function fetchCustomPhotoBase64(
+  photoUrl: string
+): Promise<{ base64: string; mimeType: string } | null> {
+  if (!photoUrl) return null;
   try {
-    let rawBuf: Buffer;
     if (photoUrl.startsWith('data:image/')) {
-      const b64 = photoUrl.split(',')[1] || '';
-      rawBuf = Buffer.from(b64, 'base64');
-    } else {
-      const res = await fetch(photoUrl, { signal: AbortSignal.timeout(8000) });
-      if (!res.ok) return '';
-      rawBuf = Buffer.from(await res.arrayBuffer());
+      const match = photoUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (match) {
+        return { mimeType: match[1], base64: match[2] };
+      }
+      return null;
     }
-    const resized = await sharp(rawBuf)
-      .resize({ width: 1024, withoutEnlargement: true })
-      .jpeg({ quality: 88 })
-      .toBuffer();
-    return resized.toString('base64');
+    const res = await fetch(photoUrl, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const mimeType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg';
+    const rawBuf = Buffer.from(await res.arrayBuffer());
+    return { base64: rawBuf.toString('base64'), mimeType };
   } catch (err) {
     console.warn('[NanoBanana3] Custom photo fetch failed:', err);
-    return '';
+    return null;
   }
 }
 
@@ -170,7 +166,7 @@ async function callNanoBananaModel(
   geminiKey: string,
   parts: any[],
   aspectRatio: '4:5' | '9:16' | '16:9'
-): Promise<{ ok: boolean; status: number; jpeg?: Buffer; errorText?: string }> {
+): Promise<{ ok: boolean; status: number; buffer?: Buffer; mimeType?: string; errorText?: string }> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${geminiKey}`;
   const res = await fetch(url, {
     method: 'POST',
@@ -201,14 +197,14 @@ async function callNanoBananaModel(
     };
   }
 
-  const rawBuf = Buffer.from(imgPart.inlineData.data, 'base64');
-  const jpeg = await sharp(rawBuf).jpeg({ quality: 92 }).toBuffer();
-  return { ok: true, status: 200, jpeg };
+  const buffer = Buffer.from(imgPart.inlineData.data, 'base64');
+  const mimeType = imgPart.inlineData.mimeType || 'image/jpeg';
+  return { ok: true, status: 200, buffer, mimeType };
 }
 
 async function renderWithNanoBanana3(
   params: RenderParams
-): Promise<{ jpeg: Buffer; modelUsed: string }> {
+): Promise<{ buffer: Buffer; mimeType: string; modelUsed: string }> {
   const geminiKey = (process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY || '').trim();
   if (!geminiKey || geminiKey.includes('TU_')) {
     throw new Error('GEMINI_API_KEY no está configurada para ejecutar Nano Banana 3.');
@@ -252,9 +248,9 @@ REGLA ESTRICTA: SIN ningún texto, sin logos, sin marcas de agua, sin marcos ni 
 
     let customPhotoAttached = false;
     if (cardData.useCustomPhoto && cardData.photoUrl) {
-      const customB64 = await fetchCustomPhotoBase64(cardData.photoUrl);
-      if (customB64) {
-        parts.push({ inlineData: { mimeType: 'image/jpeg', data: customB64 } });
+      const customImg = await fetchCustomPhotoBase64(cardData.photoUrl);
+      if (customImg) {
+        parts.push({ inlineData: { mimeType: customImg.mimeType, data: customImg.base64 } });
         customPhotoAttached = true;
       }
     }
@@ -330,13 +326,17 @@ ${bodyTextSpec}`;
     modelUsed = 'gemini-3.1-flash-image';
   }
 
-  if (!attempt.ok || !attempt.jpeg) {
+  if (!attempt.ok || !attempt.buffer) {
     throw new Error(
       `Nano Banana 3 (${attempt.status}): ${(attempt.errorText || 'Error generando imagen').slice(0, 260)}`
     );
   }
 
-  return { jpeg: attempt.jpeg, modelUsed };
+  return {
+    buffer: attempt.buffer,
+    mimeType: attempt.mimeType || 'image/jpeg',
+    modelUsed,
+  };
 }
 
 function buildLogoBadge(logoUri: string, brand: 'TravelApp' | 'TravelCab', isStory: boolean) {
@@ -402,18 +402,35 @@ function buildAmenitiesRow(amenities: string[], isStory: boolean, creamVariant =
   );
 }
 
-async function renderCardJpeg(params: RenderParams): Promise<Buffer> {
+async function renderFastCard(params: RenderParams): Promise<{ buffer: Buffer; mimeType: string }> {
   const { cardData, templateStyle, travisPose, brand, format } = params;
   if (format === 'blog_cover') {
-    const uri = await fetchPhotoDataUri(cardData.photoUrl, 1280, 720);
-    if (uri.startsWith('data:image/')) {
-      return Buffer.from(uri.split(',')[1], 'base64');
-    }
-    return await sharp({
-      create: { width: 1280, height: 720, channels: 3, background: { r: 10, g: 34, b: 64 } },
-    })
-      .jpeg({ quality: 88 })
-      .toBuffer();
+    const uri = await fetchPhotoDataUri(cardData.photoUrl);
+    const coverImgResp = new ImageResponse(
+      (
+        <div
+          style={{
+            display: 'flex',
+            width: '100%',
+            height: '100%',
+            backgroundColor: '#0A2240',
+            position: 'relative',
+          }}
+        >
+          {uri ? (
+            <img
+              src={uri}
+              alt="Portada"
+              width={1280}
+              height={720}
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            />
+          ) : null}
+        </div>
+      ),
+      { width: 1280, height: 720 }
+    );
+    return { buffer: Buffer.from(await coverImgResp.arrayBuffer()), mimeType: 'image/png' };
   }
   const isStory = format === 'story';
   const width = 1080;
@@ -421,7 +438,7 @@ async function renderCardJpeg(params: RenderParams): Promise<Buffer> {
 
   const [fonts, photoUri] = await Promise.all([
     getQuicksandFonts(),
-    fetchPhotoDataUri(cardData.photoUrl, width, isStory ? 1150 : 820),
+    fetchPhotoDataUri(cardData.photoUrl),
   ]);
 
   const logoUri = loadAssetDataUri(
@@ -1421,8 +1438,7 @@ async function renderCardJpeg(params: RenderParams): Promise<Buffer> {
   });
 
   const pngBuffer = Buffer.from(await imageResp.arrayBuffer());
-  const jpegBuffer = await sharp(pngBuffer).jpeg({ quality: 92 }).toBuffer();
-  return jpegBuffer;
+  return { buffer: pngBuffer, mimeType: 'image/png' };
 }
 
 export async function GET(req: NextRequest) {
@@ -1453,7 +1469,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Draft not found' }, { status: 404 });
     }
 
-    let jpeg: Buffer;
+    let outBuffer: Buffer;
+    let outMime = 'image/jpeg';
     let modelUsed = 'fast_template';
     if (engine === 'nano_banana_3') {
       const nb = await renderWithNanoBanana3({
@@ -1463,22 +1480,25 @@ export async function GET(req: NextRequest) {
         brand,
         format,
       });
-      jpeg = nb.jpeg;
+      outBuffer = nb.buffer;
+      outMime = nb.mimeType;
       modelUsed = nb.modelUsed;
     } else {
-      jpeg = await renderCardJpeg({
+      const fast = await renderFastCard({
         cardData: draft.cardData,
         templateStyle: draft.templateStyle,
         travisPose: draft.travisPose,
         brand,
         format,
       });
+      outBuffer = fast.buffer;
+      outMime = fast.mimeType;
     }
 
-    return new NextResponse(new Uint8Array(jpeg), {
+    return new NextResponse(new Uint8Array(outBuffer), {
       status: 200,
       headers: {
-        'Content-Type': 'image/jpeg',
+        'Content-Type': outMime,
         'X-Card-Engine': modelUsed,
         'Cache-Control': 'public, max-age=300',
       },
@@ -1511,7 +1531,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'cardData is required' }, { status: 400 });
     }
 
-    let jpeg: Buffer;
+    let outBuffer: Buffer;
+    let outMime = 'image/jpeg';
     let modelUsed = 'fast_template';
     if (engine === 'nano_banana_3') {
       const nb = await renderWithNanoBanana3({
@@ -1521,22 +1542,25 @@ export async function POST(req: NextRequest) {
         brand,
         format,
       });
-      jpeg = nb.jpeg;
+      outBuffer = nb.buffer;
+      outMime = nb.mimeType;
       modelUsed = nb.modelUsed;
     } else {
-      jpeg = await renderCardJpeg({
+      const fast = await renderFastCard({
         cardData,
         templateStyle,
         travisPose,
         brand,
         format,
       });
+      outBuffer = fast.buffer;
+      outMime = fast.mimeType;
     }
 
-    return new NextResponse(new Uint8Array(jpeg), {
+    return new NextResponse(new Uint8Array(outBuffer), {
       status: 200,
       headers: {
-        'Content-Type': 'image/jpeg',
+        'Content-Type': outMime,
         'X-Card-Engine': modelUsed,
         'Cache-Control': 'no-store',
       },

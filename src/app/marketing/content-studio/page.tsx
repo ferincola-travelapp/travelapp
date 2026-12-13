@@ -61,6 +61,48 @@ const TRAVIS_POSE_OPTIONS: { id: TravisPose; label: string }[] = [
   { id: 'phone', label: 'Chomba con celular' },
 ];
 
+async function ensureJpegBlob(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/jpeg' || blob.type === 'image/jpg') {
+    return blob;
+  }
+  return await new Promise<Blob>((resolve) => {
+    const img = new window.Image();
+    const objUrl = URL.createObjectURL(blob);
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 1080;
+        canvas.height = img.naturalHeight || 1350;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objUrl);
+          resolve(blob);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(
+          (out) => {
+            URL.revokeObjectURL(objUrl);
+            resolve(out || blob);
+          },
+          'image/jpeg',
+          0.92
+        );
+      } catch {
+        URL.revokeObjectURL(objUrl);
+        resolve(blob);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      resolve(blob);
+    };
+    img.src = objUrl;
+  });
+}
+
 async function getAdminAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
   const user = auth.currentUser;
   const token = user ? await user.getIdToken() : '';
@@ -230,7 +272,8 @@ export default function ContentStudioPage() {
     setPreviewLoading(true);
     setPreviewError('');
     try {
-      const blob = await requestCardBlob(draftEdit, previewFormat, previewBrand, engine);
+      const rawBlob = await requestCardBlob(draftEdit, previewFormat, previewBrand, engine);
+      const blob = await ensureJpegBlob(rawBlob);
       const localObjUrl = URL.createObjectURL(blob);
       setPreviewUrl((prev) => {
         if (prev.startsWith('blob:')) URL.revokeObjectURL(prev);
@@ -298,7 +341,8 @@ export default function ContentStudioPage() {
     if (!draftEdit) return;
     setGeneratingBlogCover(true);
     try {
-      const blob = await requestCardBlob(draftEdit, 'blog_cover', previewBrand, 'nano_banana_3');
+      const rawBlob = await requestCardBlob(draftEdit, 'blog_cover', previewBrand, 'nano_banana_3');
+      const blob = await ensureJpegBlob(rawBlob);
       const fileRef = storageRef(
         storage,
         `cms_content_studio/blog_covers/${draftEdit.id}_${Date.now()}.jpg`
@@ -580,7 +624,8 @@ export default function ContentStudioPage() {
         format: 'feed' | 'story',
         brand: 'TravelApp' | 'TravelCab'
       ) => {
-        const blob = await requestCardBlob(saved, format, brand, cardEngine);
+        const rawBlob = await requestCardBlob(saved, format, brand, cardEngine);
+        const blob = await ensureJpegBlob(rawBlob);
         const fileRef = storageRef(
           storage,
           `cms_content_studio/cards/${saved.id}_${brand.toLowerCase()}_${format}_${Date.now()}.jpg`
