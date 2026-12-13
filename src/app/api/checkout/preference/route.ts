@@ -16,6 +16,20 @@ import {
   signTripCheckoutSig,
 } from '@/lib/mp-oauth';
 
+function normalizeCanonicalOrigin(raw: string): string {
+  const cleaned = String(raw || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return 'https://www.travelapp.ar';
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.hostname === 'travelapp.ar') {
+      parsed.hostname = 'www.travelapp.ar';
+    }
+    return parsed.origin;
+  } catch {
+    return cleaned === 'https://travelapp.ar' ? 'https://www.travelapp.ar' : cleaned;
+  }
+}
+
 function isSafeRedirectUrl(candidate: string | undefined, baseOrigin: string): boolean {
   if (!candidate) return false;
   if (candidate.startsWith('travelapp-client://')) return true;
@@ -56,11 +70,9 @@ export async function POST(req: NextRequest) {
     const resolvedUnit = businessUnit || (isTravelCab ? 'travelcab' : 'experience');
     const platformAccessToken = getMpTokenForBusinessUnit(resolvedUnit);
     const isProduction = process.env.NODE_ENV === 'production';
-    const baseOrigin = (
-      req.nextUrl?.origin ||
-      process.env.NEXT_PUBLIC_APP_URL ||
-      'https://travelapp.ar'
-    ).replace(/\/+$/, '');
+    const baseOrigin = normalizeCanonicalOrigin(
+      req.nextUrl?.origin || process.env.NEXT_PUBLIC_APP_URL || 'https://www.travelapp.ar'
+    );
 
     let numAmount = 0;
     let resolvedDriverId = '';
@@ -269,7 +281,14 @@ export async function POST(req: NextRequest) {
         ? `${baseOrigin}/checkout/failure?type=travelcab&tripId=${encodeURIComponent(String(tripId))}`
         : `${baseOrigin}/checkout/failure?file=${encodeURIComponent(resolvedExternalRef)}`;
 
-    const notificationOrigin = (process.env.NEXT_PUBLIC_APP_URL || baseOrigin).replace(/\/+$/, '');
+    const notificationOrigin = normalizeCanonicalOrigin(
+      process.env.NEXT_PUBLIC_APP_URL || baseOrigin
+    );
+
+    let effectiveCommissionPct = commissionPct;
+    let effectiveBaseFee = baseCommissionFee;
+    let effectiveDebtRecovered = debtRecovered;
+    let effectiveMarketplaceFee = marketplaceFee;
 
     if (activeAccessToken && !activeAccessToken.includes('TU_ACCESS_TOKEN')) {
       const preferencePayload: Record<string, any> = {
@@ -300,10 +319,10 @@ export async function POST(req: NextRequest) {
           trip_id: tripId ? String(tripId) : undefined,
           driver_id: resolvedDriverId || undefined,
           split_applied: sellerOAuthConnected,
-          commission_pct: commissionPct,
-          base_commission_fee: baseCommissionFee,
-          debt_recovered: debtRecovered,
-          marketplace_fee: marketplaceFee,
+          commission_pct: effectiveCommissionPct,
+          base_commission_fee: effectiveBaseFee,
+          debt_recovered: effectiveDebtRecovered,
+          marketplace_fee: effectiveMarketplaceFee,
         },
       };
 
@@ -311,11 +330,11 @@ export async function POST(req: NextRequest) {
         preferencePayload.notification_url = `${notificationOrigin}/api/webhooks/mercadopago`;
       }
 
-      if (sellerOAuthConnected && marketplaceFee > 0) {
-        preferencePayload.marketplace_fee = marketplaceFee;
+      if (sellerOAuthConnected && effectiveMarketplaceFee > 0) {
+        preferencePayload.marketplace_fee = effectiveMarketplaceFee;
       }
 
-      const response = await fetch('https://api.mercadopago.com/checkout/preferences', {
+      let response = await fetch('https://api.mercadopago.com/checkout/preferences', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -323,6 +342,51 @@ export async function POST(req: NextRequest) {
         },
         body: JSON.stringify(preferencePayload),
       });
+
+      // Red de seguridad: si el token OAuth del chofer venció o fue revocado en MP,
+      // reintentar automáticamente por la cuenta oficial de TravelApp sin Split para no frenar al pasajero.
+      if (
+        !response.ok &&
+        sellerOAuthConnected &&
+        platformAccessToken &&
+        !platformAccessToken.includes('TU_ACCESS_TOKEN')
+      ) {
+        const driverErrText = await response.text().catch(() => '');
+        console.warn(
+          `[MP Preference] Falló token OAuth del conductor ${resolvedDriverId} (HTTP ${response.status}). Activando fallback a cuenta TravelApp sin Split:`,
+          driverErrText.slice(0, 300)
+        );
+        if ((response.status === 401 || response.status === 403) && resolvedDriverId) {
+          adminAwareUpdateDoc('drivers', resolvedDriverId, {
+            mpStatus: 'reconnect_required',
+            updatedAt: Date.now(),
+          }).catch(() => {});
+        }
+
+        sellerOAuthConnected = false;
+        driverCollectorId = null;
+        effectiveBaseFee = 0;
+        effectiveDebtRecovered = 0;
+        effectiveMarketplaceFee = 0;
+        delete preferencePayload.marketplace_fee;
+        preferencePayload.metadata = {
+          ...preferencePayload.metadata,
+          split_applied: false,
+          base_commission_fee: 0,
+          debt_recovered: 0,
+          marketplace_fee: 0,
+          fallback_reason: 'driver_oauth_error',
+        };
+
+        response = await fetch('https://api.mercadopago.com/checkout/preferences', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${platformAccessToken}`,
+          },
+          body: JSON.stringify(preferencePayload),
+        });
+      }
 
       if (response.ok) {
         const mpData = await response.json();
@@ -337,10 +401,10 @@ export async function POST(req: NextRequest) {
               mpCheckoutUrl: mpData.init_point,
               mpSplitApplied: sellerOAuthConnected,
               mpDriverCollectorId: driverCollectorId || null,
-              mpCommissionPct: commissionPct,
-              mpBaseCommissionFee: baseCommissionFee,
-              mpDebtRecovered: debtRecovered,
-              mpMarketplaceFee: marketplaceFee,
+              mpCommissionPct: effectiveCommissionPct,
+              mpBaseCommissionFee: effectiveBaseFee,
+              mpDebtRecovered: effectiveDebtRecovered,
+              mpMarketplaceFee: effectiveMarketplaceFee,
             }
           ).catch((tripErr) => {
             console.warn('[MP Preference] No se pudo actualizar metadata MP en trip:', tripErr);
@@ -397,8 +461,8 @@ export async function POST(req: NextRequest) {
           sandboxInitPoint: mpData.sandbox_init_point,
           externalPaymentId: resolvedExternalRef,
           splitApplied: sellerOAuthConnected,
-          marketplaceFee,
-          commissionPct,
+          marketplaceFee: effectiveMarketplaceFee,
+          commissionPct: effectiveCommissionPct,
         });
       } else {
         const errBody = await response.text();

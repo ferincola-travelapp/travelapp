@@ -52,7 +52,7 @@ function verifyMercadoPagoSignature(req: NextRequest, dataId: string): boolean {
 
   if (!ts || !v1 || !/^[a-f0-9]+$/i.test(v1)) return false;
 
-  const manifest = `id:${dataId};request-id:${xRequestId};ts:${ts};`;
+  const manifest = `id:${dataId.toLowerCase()};request-id:${xRequestId};ts:${ts};`;
   const hmac = crypto.createHmac('sha256', webhookSecret).update(manifest).digest('hex');
 
   const hmacBuf = Buffer.from(hmac, 'hex');
@@ -127,6 +127,14 @@ export async function POST(req: NextRequest) {
     const isValidSignature = verifyMercadoPagoSignature(req, paymentId);
     if (!isValidSignature) {
       console.warn('[MP Webhook] Firma de seguridad inválida (x-signature check failed)');
+      await adminAwareAddDoc('payment_webhooks_log', {
+        provider: 'mercadopago',
+        type: 'signature_invalid',
+        paymentId,
+        hasSignatureHeader: Boolean(req.headers.get('x-signature')),
+        hasRequestIdHeader: Boolean(req.headers.get('x-request-id')),
+        receivedAt: timestamp,
+      }).catch(() => {});
       return NextResponse.json({ error: 'Firma de seguridad no válida' }, { status: 401 });
     }
 

@@ -253,7 +253,7 @@ export async function GET(req: NextRequest) {
 
     const backButtonLabel =
       role === 'driver'
-        ? 'Volver a TravelApp Conductor'
+        ? 'Volver a TravelCab Conductor'
         : role === 'affiliate'
         ? 'Volver al Portal de Embajadores'
         : 'Volver a TravelApp';
