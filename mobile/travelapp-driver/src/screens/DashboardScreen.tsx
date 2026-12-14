@@ -1420,7 +1420,7 @@ export default function DashboardScreen() {
               Uso de ubicación en segundo plano
             </Text>
             <Text style={{ fontSize: 14, fontFamily: 'Quicksand-Medium', color: '#334155', textAlign: 'center', lineHeight: 20, marginBottom: 12 }}>
-              TravelApp Conductor recopila datos de tu ubicación incluso cuando la app está cerrada o no está en uso (por ejemplo, mientras navegás con Waze o Google Maps) únicamente mientras estés en línea.
+              TravelCab Conductor recopila datos de tu ubicación incluso cuando la app está cerrada o no está en uso (por ejemplo, mientras navegás con Waze o Google Maps) únicamente mientras estés en línea.
             </Text>
             <Text style={{ fontSize: 13, fontFamily: 'Quicksand-Medium', color: '#475569', textAlign: 'center', lineHeight: 19, marginBottom: 18 }}>
               Esto permite asignarte solicitudes de viaje cercanas, compartir tu recorrido en tiempo real con el pasajero y mantener activo el monitoreo de seguridad y botón SOS. Al desconectarte, el seguimiento se detiene.
@@ -1912,8 +1912,8 @@ export default function DashboardScreen() {
                 { label: 'Notificaciones', icon: 'notifications-outline', action: () => handleMenuNavigation('Notifications') },
                 { label: 'Asistencia', icon: 'help-circle-outline', action: () => { setMenuVisible(false); setSupportModalVisible(true); } },
                 { label: 'Información', icon: 'information-circle-outline', action: () => { setMenuVisible(false); setInfoModalVisible(true); } },
-                { label: 'Términos y Condiciones', icon: 'document-text-outline', action: () => { setMenuVisible(false); Linking.openURL('https://travelapp.ar/terminos/conductores').catch(() => {}); } },
-                { label: 'Política de Privacidad', icon: 'lock-closed-outline', action: () => { setMenuVisible(false); Linking.openURL('https://travelapp.ar/privacidad/conductores').catch(() => {}); } },
+                { label: 'Términos y Condiciones', icon: 'document-text-outline', action: () => { setMenuVisible(false); Linking.openURL('https://www.travelapp.ar/terminos/conductores').catch(() => {}); } },
+                { label: 'Política de Privacidad', icon: 'lock-closed-outline', action: () => { setMenuVisible(false); Linking.openURL('https://www.travelapp.ar/privacidad/conductores').catch(() => {}); } },
               ].map(item => (
                 <TouchableOpacity key={item.label} style={styles.drawerItem} onPress={item.action}>
                   <Ionicons name={item.icon as any} size={22} color={Colors.primary} />
