@@ -1513,13 +1513,20 @@ export default function DashboardScreen() {
             <View style={styles.qrImageContainer}>
               <Image
                 source={{
-                  uri: `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=10&data=${encodeURIComponent(
+                  uri: `https://api.qrserver.com/v1/create-qr-code/?size=300x300&ecc=H&margin=8&data=${encodeURIComponent(
                     `travelapp:driver:${user?.uid || ''}:${(activeVehicle?.plate || 'TAXI').replace(/\s+/g, '')}`
                   )}`
                 }}
                 style={styles.qrCodeImage}
                 resizeMode="contain"
               />
+              <View style={styles.qrLogoOverlay}>
+                <Image
+                  source={require('../../assets/icon.png')}
+                  style={styles.qrLogoImage}
+                  resizeMode="contain"
+                />
+              </View>
             </View>
 
             <View style={styles.qrCodeInfoBadge}>
@@ -2863,6 +2870,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   qrImageContainer: {
+    position: 'relative',
     width: 220,
     height: 220,
     backgroundColor: '#FFFFFF',
@@ -2877,6 +2885,28 @@ const styles = StyleSheet.create({
   qrCodeImage: {
     width: 200,
     height: 200,
+  },
+  qrLogoOverlay: {
+    position: 'absolute',
+    width: 54,
+    height: 54,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    padding: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  qrLogoImage: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
   },
   qrCodeInfoBadge: {
     backgroundColor: '#F8FAFC',

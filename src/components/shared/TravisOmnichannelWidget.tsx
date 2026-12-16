@@ -121,7 +121,10 @@ export const TravisOmnichannelWidget: React.FC<TravisOmnichannelWidgetProps> = (
     }
   };
 
-  const finalWhatsappUrl = `${whatsappUrl}?text=Hola%20Travis!%20Vengo%20de%20la%20landing%20de%20${brandName}.`;
+  const separator = whatsappUrl.includes("?") ? "&" : "?";
+  const finalWhatsappUrl = whatsappUrl.includes("text=")
+    ? whatsappUrl
+    : `${whatsappUrl}${separator}text=Hola%20Travis!%20Vengo%20de%20la%20landing%20de%20${encodeURIComponent(brandName)}.`;
 
   return (
     <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end">

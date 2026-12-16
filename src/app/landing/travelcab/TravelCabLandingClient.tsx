@@ -222,9 +222,10 @@ const LANDING_DATA_FALLBACK = {
     ]
   },
   socials: {
-    facebook: "https://facebook.com/travelcab",
-    instagram: "https://instagram.com/travelcab.ar",
-    messenger: "https://m.me/travelcab",
+    facebook: "https://www.facebook.com/travelcab.ar",
+    instagram: "https://www.instagram.com/travelcab.ar",
+    messenger: "https://m.me/travelcab.ar",
+    tiktok: "https://www.tiktok.com/@travis.ia.travelapp",
     travelappInstagram: "https://instagram.com/travelapp.ar",
     travelappFacebook: "https://facebook.com/travelapp.ar"
   },
@@ -259,7 +260,18 @@ const DEFAULT_CMS_DATA = {
     subtitle: "Sé tu propio jefe y maximiza tus ingresos reales con el modelo híbrido único. Retén el 100% de tus viajes con una membresía fija o paga una baja comisión por viaje.",
     backgroundImage: "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1920&q=80",
     ctaText: "Registrarme como Conductor",
-    opacity: 55
+    opacity: 55,
+    cardBadge: "Portal Exclusivo Conductores",
+    cardTitle: "Empezá a generar ingresos con TravelCab",
+    cardSubtitle: "Elegí membresía fija mensual (100% de tus viajes para vos) o comisión baja del 15%, con soporte operativo 24/7.",
+    cardItem1Title: "100% Tuyo o 15% Comisión",
+    cardItem1Desc: "Cambiá de esquema según tu ritmo de trabajo.",
+    cardItem2Title: "Requisitos Claros",
+    cardItem2Desc: "Vehículo 2018+, 4 puertas, A/C y seguro comercial al día.",
+    cardItem3Title: "Asistencia 24/7 con Travis",
+    cardItem3Desc: "Acompañamiento real de nuestra central local.",
+    whatsappCtaText: "Pedir información por WhatsApp",
+    whatsappMessage: "Hola Travis! Quiero pedir información para sumarme como conductor en TravelCab."
   },
   servicios: [
     {
@@ -310,10 +322,12 @@ const DEFAULT_CMS_DATA = {
     delaySeconds: 4
   },
   redesSociales: {
-    facebook: "https://facebook.com/travelcab",
-    instagram: "https://instagram.com/travelcab.ar",
-    messenger: "https://m.me/travelcab",
-    whatsapp: "https://wa.me/5493812000712"
+    facebook: "https://www.facebook.com/travelcab.ar",
+    instagram: "https://www.instagram.com/travelcab.ar",
+    messenger: "https://m.me/travelcab.ar",
+    whatsapp: "https://wa.me/5493812000712",
+    youtube: "",
+    tiktok: "https://www.tiktok.com/@travis.ia.travelapp"
   },
   sellosLegales: {
     arcaQr: "",
@@ -476,6 +490,21 @@ const RenderLegalSeal = ({ content, alt }: { content?: string; alt: string }) =>
   );
 };
 
+function extractSocialHandle(url: string | undefined, fallback: string): string {
+  if (!url) return fallback;
+  try {
+    const trimmed = url.trim();
+    if (!trimmed) return fallback;
+    const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const last = segments[segments.length - 1];
+    if (!last) return fallback;
+    return `@${last.replace(/^@+/, '')}`;
+  } catch {
+    return fallback;
+  }
+}
+
 function mergeTravelCabCms(raw: any) {
   if (!raw || typeof raw !== 'object') return DEFAULT_CMS_DATA;
   return {
@@ -594,6 +623,11 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
   const tcWhatsappUrl = String(rawTcWhatsapp).startsWith('http')
     ? String(rawTcWhatsapp)
     : `https://wa.me/${tcWhatsappDigits}`;
+  const tcWhatsappFooterUrl = tcWhatsappUrl.includes('text=')
+    ? tcWhatsappUrl
+    : `${tcWhatsappUrl}${tcWhatsappUrl.includes('?') ? '&' : '?'}text=${encodeURIComponent(
+        'Hola TravelCab! Vengo desde travelcab.ar y quiero hacer una consulta.'
+      )}`;
 
   // Modales
   const [legalModal, setLegalModal] = useState<{ isOpen: boolean; type: 'terms' | 'privacy' | 'about' }>({ isOpen: false, type: 'terms' });
@@ -1850,7 +1884,7 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                     </button>
 
                     <a
-                      href={`https://wa.me/${tcWhatsappDigits}?text=${encodeURIComponent('Hola Travis! Quiero pedir información para sumarme como conductor en TravelCab.')}`}
+                      href={`https://wa.me/${tcWhatsappDigits}?text=${encodeURIComponent(cmsData.conductorHero?.whatsappMessage ?? DEFAULT_CMS_DATA.conductorHero.whatsappMessage)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full border border-white/60 bg-white/10 backdrop-blur-md px-6 py-3 text-center text-sm font-medium text-white hover:bg-white hover:text-[#0a2a5b] transition-all"
@@ -1873,35 +1907,47 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                 <div className="lg:col-span-5 flex flex-col justify-center items-center w-full relative z-20">
                   <div className="w-full max-w-[480px] bg-white/95 backdrop-blur-md border border-slate-200/60 rounded-2xl p-6 md:p-8 shadow-2xl text-[#1d1d1f]">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[#0071e3] block mb-1">
-                      Portal Exclusivo Conductores
+                      {cmsData.conductorHero?.cardBadge ?? DEFAULT_CMS_DATA.conductorHero.cardBadge}
                     </span>
                     <h3 className="text-2xl font-semibold tracking-tight text-[#0a2a5b] mb-2">
-                      Empezá a generar ingresos con TravelCab
+                      {cmsData.conductorHero?.cardTitle ?? DEFAULT_CMS_DATA.conductorHero.cardTitle}
                     </h3>
                     <p className="text-xs text-slate-600 leading-relaxed mb-5">
-                      Elegí membresía fija mensual (100% de tus viajes para vos) o comisión baja del 15%, con soporte operativo 24/7.
+                      {cmsData.conductorHero?.cardSubtitle ?? DEFAULT_CMS_DATA.conductorHero.cardSubtitle}
                     </p>
 
                     <div className="space-y-3 mb-6">
                       <div className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
                         <Award className="w-4 h-4 text-[#0a2a5b] shrink-0 mt-0.5" />
                         <div>
-                          <p className="text-xs font-bold text-slate-900">100% Tuyo o 15% Comisión</p>
-                          <p className="text-[11px] text-slate-500">Cambiá de esquema según tu ritmo de trabajo.</p>
+                          <p className="text-xs font-bold text-slate-900">
+                            {cmsData.conductorHero?.cardItem1Title ?? DEFAULT_CMS_DATA.conductorHero.cardItem1Title}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {cmsData.conductorHero?.cardItem1Desc ?? DEFAULT_CMS_DATA.conductorHero.cardItem1Desc}
+                          </p>
                         </div>
                       </div>
                       <div className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
                         <ShieldCheck className="w-4 h-4 text-[#0a2a5b] shrink-0 mt-0.5" />
                         <div>
-                          <p className="text-xs font-bold text-slate-900">Requisitos Claros</p>
-                          <p className="text-[11px] text-slate-500">Vehículo 2018+, 4 puertas, A/C y seguro comercial al día.</p>
+                          <p className="text-xs font-bold text-slate-900">
+                            {cmsData.conductorHero?.cardItem2Title ?? DEFAULT_CMS_DATA.conductorHero.cardItem2Title}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {cmsData.conductorHero?.cardItem2Desc ?? DEFAULT_CMS_DATA.conductorHero.cardItem2Desc}
+                          </p>
                         </div>
                       </div>
                       <div className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
                         <Phone className="w-4 h-4 text-[#0a2a5b] shrink-0 mt-0.5" />
                         <div>
-                          <p className="text-xs font-bold text-slate-900">Asistencia 24/7 con Travis</p>
-                          <p className="text-[11px] text-slate-500">Acompañamiento real de nuestra central local.</p>
+                          <p className="text-xs font-bold text-slate-900">
+                            {cmsData.conductorHero?.cardItem3Title ?? DEFAULT_CMS_DATA.conductorHero.cardItem3Title}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {cmsData.conductorHero?.cardItem3Desc ?? DEFAULT_CMS_DATA.conductorHero.cardItem3Desc}
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -1915,12 +1961,12 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                         {cmsData.conductorHero?.ctaText || 'Registrarme'}
                       </button>
                       <a
-                        href={`https://wa.me/${tcWhatsappDigits}?text=${encodeURIComponent('Hola Travis! Quiero pedir información para sumarme como conductor en TravelCab.')}`}
+                        href={`https://wa.me/${tcWhatsappDigits}?text=${encodeURIComponent(cmsData.conductorHero?.whatsappMessage ?? DEFAULT_CMS_DATA.conductorHero.whatsappMessage)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="w-full py-3 rounded-full border border-slate-300 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
                       >
-                        Pedir información por WhatsApp
+                        {cmsData.conductorHero?.whatsappCtaText ?? DEFAULT_CMS_DATA.conductorHero.whatsappCtaText}
                       </a>
                     </div>
                   </div>
@@ -2455,70 +2501,57 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
             </a>
           </div>
 
-          <div className="flex items-center justify-center gap-2.5 text-xs text-slate-400">
-            <Phone className="h-3.5 w-3.5 text-vial-orange" />
-            <span>{cmsData.contact?.phone || DEFAULT_CMS_DATA.contact.phone}</span>
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-400">
+            <a
+              href={`tel:${(cmsData.contact?.phone || DEFAULT_CMS_DATA.contact.phone).replace(/[^0-9]/g, '')}`}
+              className="inline-flex items-center gap-2 hover:text-vial-orange transition-colors"
+            >
+              <Phone className="h-3.5 w-3.5 text-vial-orange" />
+              <span>{cmsData.contact?.phone || DEFAULT_CMS_DATA.contact.phone}</span>
+            </a>
+            <span className="hidden sm:inline text-slate-700" aria-hidden="true">•</span>
+            <a
+              href={tcWhatsappFooterUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 hover:text-emerald-400 transition-colors"
+            >
+              <svg className="h-3.5 w-3.5 fill-emerald-400 shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 11.968.01c3.178.001 6.169 1.24 8.424 3.496 2.254 2.256 3.491 5.249 3.491 8.43 0 6.615-5.337 11.953-11.905 11.953-2.006-.001-3.98-.507-5.732-1.468L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.859-4.407 9.862-9.83.001-2.628-1.02-5.1-2.871-6.955C16.6 1.965 14.138.94 11.52.94c-5.44 0-9.863 4.41-9.866 9.833-.001 1.777.464 3.51 1.346 5.034l-.993 3.626 3.73-.978c1.478.807 3.125 1.233 4.71 1.234zm11.39-7.9c-.27-.135-1.593-.787-1.84-.878-.247-.09-.427-.135-.607.135-.18.27-.697.878-.854 1.057-.158.18-.315.202-.585.067-.27-.135-1.14-.42-2.172-1.34-.803-.717-1.345-1.603-1.502-1.873-.158-.27-.017-.417.118-.552.122-.122.27-.315.405-.472.135-.158.18-.27.27-.45.09-.18.045-.337-.022-.472-.068-.135-.608-1.464-.833-2.005-.22-.53-.44-.457-.607-.466-.157-.008-.337-.01-.517-.01-.18 0-.472.067-.72.337-.247.27-.945.923-.945 2.25 0 1.327.965 2.61 1.1 2.78.135.17 1.9 2.9 4.603 4.07 1.1.48 1.758.646 2.378.736.623.09 1.134.072 1.56.009.477-.07 1.594-.652 1.819-1.282.225-.63.225-1.17.157-1.282-.067-.11-.247-.18-.517-.315z"/>
+              </svg>
+              <span>+54 9 381 200-0712</span>
+            </a>
           </div>
 
-          <div className="flex items-center justify-center gap-3">
-            {cmsData.redesSociales?.facebook && (
-              <a
-                href={cmsData.redesSociales.facebook}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2 rounded-lg bg-white/5 text-slate-400 hover:bg-vial-orange hover:text-slate-950 transition-all duration-200"
-              >
-                <svg className="h-4.5 w-4.5 fill-current" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c4.56-.93 8-4.96 8-9.75z"/>
-                </svg>
-              </a>
-            )}
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
             {cmsData.redesSociales?.instagram && (
               <a
                 href={cmsData.redesSociales.instagram}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="p-2 rounded-lg bg-white/5 text-slate-400 hover:bg-vial-orange hover:text-slate-950 transition-all duration-200"
+                aria-label="Instagram de TravelCab"
+                title="Instagram de TravelCab"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-300 hover:bg-vial-orange hover:text-slate-950 hover:border-vial-orange transition-all duration-200"
               >
-                <svg className="h-4.5 w-4.5 fill-current" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <svg className="h-4 w-4 fill-current shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                   <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.051.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/>
                 </svg>
+                <span>{extractSocialHandle(cmsData.redesSociales.instagram, '@travelcab.ar')}</span>
               </a>
             )}
-            {cmsData.redesSociales?.messenger && (
+            {cmsData.redesSociales?.facebook && (
               <a
-                href={cmsData.redesSociales.messenger}
+                href={cmsData.redesSociales.facebook}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="p-2 rounded-lg bg-white/5 text-slate-400 hover:bg-vial-orange hover:text-slate-950 transition-all duration-200"
+                aria-label="Facebook de TravelCab"
+                title="Facebook de TravelCab"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-300 hover:bg-vial-orange hover:text-slate-950 hover:border-vial-orange transition-all duration-200"
               >
-                <svg className="h-4.5 w-4.5 fill-current" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M12 0C5.373 0 0 4.974 0 11.111c0 3.498 1.744 6.614 4.469 8.652V24l4.088-2.242c1.092.3 2.246.464 3.443.464C18.627 22.222 24 17.247 24 11.111 24 4.974 18.627 0 12 0zm1.191 14.963l-3.055-3.26-5.963 3.26L10.732 8l3.131 3.26L19.752 8l-6.561 6.963z"/>
+                <svg className="h-4 w-4 fill-current shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c4.56-.93 8-4.96 8-9.75z"/>
                 </svg>
-              </a>
-            )}
-            {cmsData.redesSociales?.whatsapp && (
-              <a
-                href={cmsData.redesSociales.whatsapp}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2 rounded-lg bg-white/5 text-slate-400 hover:bg-vial-orange hover:text-slate-950 transition-all duration-200"
-              >
-                <svg className="h-4.5 w-4.5 fill-current" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 11.968.01c3.178.001 6.169 1.24 8.424 3.496 2.254 2.256 3.491 5.249 3.491 8.43 0 6.615-5.337 11.953-11.905 11.953-2.006-.001-3.98-.507-5.732-1.468L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.859-4.407 9.862-9.83.001-2.628-1.02-5.1-2.871-6.955C16.6 1.965 14.138.94 11.52.94c-5.44 0-9.863 4.41-9.866 9.833-.001 1.777.464 3.51 1.346 5.034l-.993 3.626 3.73-.978c1.478.807 3.125 1.233 4.71 1.234zm11.39-7.9c-.27-.135-1.593-.787-1.84-.878-.247-.09-.427-.135-.607.135-.18.27-.697.878-.854 1.057-.158.18-.315.202-.585.067-.27-.135-1.14-.42-2.172-1.34-.803-.717-1.345-1.603-1.502-1.873-.158-.27-.017-.417.118-.552.122-.122.27-.315.405-.472.135-.158.18-.27.27-.45.09-.18.045-.337-.022-.472-.068-.135-.608-1.464-.833-2.005-.22-.53-.44-.457-.607-.466-.157-.008-.337-.01-.517-.01-.18 0-.472.067-.72.337-.247.27-.945.923-.945 2.25 0 1.327.965 2.61 1.1 2.78.135.17 1.9 2.9 4.603 4.07 1.1.48 1.758.646 2.378.736.623.09 1.134.072 1.56.009.477-.07 1.594-.652 1.819-1.282.225-.63.225-1.17.157-1.282-.067-.11-.247-.18-.517-.315z"/>
-                </svg>
-              </a>
-            )}
-            {cmsData.redesSociales?.youtube && (
-              <a
-                href={cmsData.redesSociales.youtube}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2 rounded-lg bg-white/5 text-slate-400 hover:bg-vial-orange hover:text-slate-950 transition-all duration-200"
-              >
-                <svg className="h-4.5 w-4.5 fill-current" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M23.498 6.163a3.003 3.003 0 0 0-2.11-2.11C19.518 3.5 12 3.5 12 3.5s-7.518 0-9.388.503a3.003 3.003 0 0 0-2.11 2.11C0 8.033 0 12 0 12s0 3.967.502 5.837a3.003 3.003 0 0 0 2.11 2.11C4.482 20.5 12 20.5 12 20.5s7.518 0 9.388-.503a3.003 3.003 0 0 0 2.11-2.11C24 15.967 24 12 24 12s0-3.967-.502-5.837zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
-                </svg>
+                <span>{extractSocialHandle(cmsData.redesSociales.facebook, '@travelcab.ar')}</span>
               </a>
             )}
             {cmsData.redesSociales?.tiktok && (
@@ -2526,11 +2559,59 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                 href={cmsData.redesSociales.tiktok}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="p-2 rounded-lg bg-white/5 text-slate-400 hover:bg-vial-orange hover:text-slate-950 transition-all duration-200"
+                aria-label="TikTok de Travis IA"
+                title="TikTok de Travis IA"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-300 hover:bg-vial-orange hover:text-slate-950 hover:border-vial-orange transition-all duration-200"
               >
-                <svg className="h-4.5 w-4.5 fill-current" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <svg className="h-4 w-4 fill-current shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                   <path d="M12.525.02c1.31-.032 2.61-.019 3.91-.006.03 1.56.7 2.92 1.94 3.79.79.56 1.7.93 2.65 1.11.01 1.41-.01 2.82.003 4.23-.88-.13-1.74-.46-2.52-.94-.85-.52-1.55-1.24-2.02-2.11v6.92c-.01 1.43-.37 2.85-1.07 4.09-.76 1.34-1.92 2.4-3.32 2.99-1.57.66-3.37.76-5.02.26-1.5-.45-2.83-1.46-3.69-2.82-1-1.58-1.28-3.56-.78-5.38.48-1.76 1.7-3.26 3.34-4.08 1.15-.58 2.44-.81 3.72-.66v4.3c-.76-.23-1.61-.13-2.3.29-.63.39-1.05 1.05-1.16 1.79-.17.99.31 2.05 1.17 2.53.69.39 1.54.43 2.26.11.83-.37 1.39-1.19 1.44-2.1.03-3.64.01-7.28.02-10.93.01-.13.01-.26.01-.39z"/>
                 </svg>
+                <span>{extractSocialHandle(cmsData.redesSociales.tiktok, '@travis.ia.travelapp')}</span>
+              </a>
+            )}
+            {(cmsData.redesSociales?.whatsapp || tcWhatsappUrl) && (
+              <a
+                href={tcWhatsappFooterUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="WhatsApp de TravelCab (+54 9 381 200-0712)"
+                title="WhatsApp de TravelCab (+54 9 381 200-0712)"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-300 hover:bg-emerald-500 hover:text-slate-950 hover:border-emerald-500 transition-all duration-200"
+              >
+                <svg className="h-4 w-4 fill-current shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 11.968.01c3.178.001 6.169 1.24 8.424 3.496 2.254 2.256 3.491 5.249 3.491 8.43 0 6.615-5.337 11.953-11.905 11.953-2.006-.001-3.98-.507-5.732-1.468L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.859-4.407 9.862-9.83.001-2.628-1.02-5.1-2.871-6.955C16.6 1.965 14.138.94 11.52.94c-5.44 0-9.863 4.41-9.866 9.833-.001 1.777.464 3.51 1.346 5.034l-.993 3.626 3.73-.978c1.478.807 3.125 1.233 4.71 1.234zm11.39-7.9c-.27-.135-1.593-.787-1.84-.878-.247-.09-.427-.135-.607.135-.18.27-.697.878-.854 1.057-.158.18-.315.202-.585.067-.27-.135-1.14-.42-2.172-1.34-.803-.717-1.345-1.603-1.502-1.873-.158-.27-.017-.417.118-.552.122-.122.27-.315.405-.472.135-.158.18-.27.27-.45.09-.18.045-.337-.022-.472-.068-.135-.608-1.464-.833-2.005-.22-.53-.44-.457-.607-.466-.157-.008-.337-.01-.517-.01-.18 0-.472.067-.72.337-.247.27-.945.923-.945 2.25 0 1.327.965 2.61 1.1 2.78.135.17 1.9 2.9 4.603 4.07 1.1.48 1.758.646 2.378.736.623.09 1.134.072 1.56.009.477-.07 1.594-.652 1.819-1.282.225-.63.225-1.17.157-1.282-.067-.11-.247-.18-.517-.315z"/>
+                </svg>
+                <span>WhatsApp</span>
+              </a>
+            )}
+            {cmsData.redesSociales?.messenger && (
+              <a
+                href={cmsData.redesSociales.messenger}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Messenger de TravelCab"
+                title="Messenger de TravelCab"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-300 hover:bg-vial-orange hover:text-slate-950 hover:border-vial-orange transition-all duration-200"
+              >
+                <svg className="h-4 w-4 fill-current shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M12 0C5.373 0 0 4.974 0 11.111c0 3.498 1.744 6.614 4.469 8.652V24l4.088-2.242c1.092.3 2.246.464 3.443.464C18.627 22.222 24 17.247 24 11.111 24 4.974 18.627 0 12 0zm1.191 14.963l-3.055-3.26-5.963 3.26L10.732 8l3.131 3.26L19.752 8l-6.561 6.963z"/>
+                </svg>
+                <span>Messenger</span>
+              </a>
+            )}
+            {cmsData.redesSociales?.youtube && (
+              <a
+                href={cmsData.redesSociales.youtube}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="YouTube de TravelCab"
+                title="YouTube de TravelCab"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-300 hover:bg-vial-orange hover:text-slate-950 hover:border-vial-orange transition-all duration-200"
+              >
+                <svg className="h-4 w-4 fill-current shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M23.498 6.163a3.003 3.003 0 0 0-2.11-2.11C19.518 3.5 12 3.5 12 3.5s-7.518 0-9.388.503a3.003 3.003 0 0 0-2.11 2.11C0 8.033 0 12 0 12s0 3.967.502 5.837a3.003 3.003 0 0 0 2.11 2.11C4.482 20.5 12 20.5 12 20.5s7.518 0 9.388-.503a3.003 3.003 0 0 0 2.11-2.11C24 15.967 24 12 24 12s0-3.967-.502-5.837zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
+                </svg>
+                <span>YouTube</span>
               </a>
             )}
           </div>
@@ -2555,7 +2636,7 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
         businessUnit="TravelCab" 
         whatsappUrl={tcWhatsappUrl}
         messengerUrl={cmsData.redesSociales?.messenger || DEFAULT_CMS_DATA.redesSociales.messenger}
-        instagramUrl={cmsData.redesSociales?.instagram || DEFAULT_CMS_DATA.redesSociales.instagram || "https://instagram.com/travelcab.ar"}
+        instagramUrl={cmsData.redesSociales?.instagram || DEFAULT_CMS_DATA.redesSociales.instagram || "https://www.instagram.com/travelcab.ar"}
         primaryColor="#ff7b1a"
         brandName="TravelCab"
       />

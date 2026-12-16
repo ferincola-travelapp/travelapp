@@ -674,7 +674,18 @@ const DEFAULT_CMS_DATA = {
     subtitle: "Sé tu propio jefe y maximiza tus ingresos reales con el modelo híbrido único. Retén el 100% de tus viajes con una membresía fija o paga una baja comisión por viaje.",
     backgroundImage: "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1920&q=80",
     ctaText: "Registrarme como Conductor",
-    opacity: 55
+    opacity: 55,
+    cardBadge: "Portal Exclusivo Conductores",
+    cardTitle: "Empezá a generar ingresos con TravelCab",
+    cardSubtitle: "Elegí membresía fija mensual (100% de tus viajes para vos) o comisión baja del 15%, con soporte operativo 24/7.",
+    cardItem1Title: "100% Tuyo o 15% Comisión",
+    cardItem1Desc: "Cambiá de esquema según tu ritmo de trabajo.",
+    cardItem2Title: "Requisitos Claros",
+    cardItem2Desc: "Vehículo 2018+, 4 puertas, A/C y seguro comercial al día.",
+    cardItem3Title: "Asistencia 24/7 con Travis",
+    cardItem3Desc: "Acompañamiento real de nuestra central local.",
+    whatsappCtaText: "Pedir información por WhatsApp",
+    whatsappMessage: "Hola Travis! Quiero pedir información para sumarme como conductor en TravelCab."
   },
   servicios: [
     {
@@ -784,12 +795,12 @@ const DEFAULT_CMS_DATA = {
     copyright: "© 2026 TravelCab. Todos los derechos reservados. Una marca de TravelApp s.a.s."
   },
   redesSociales: {
-    facebook: "https://facebook.com/travelcab",
-    instagram: "https://instagram.com/travelcab.ar",
-    messenger: "https://m.me/travelcab",
+    facebook: "https://www.facebook.com/travelcab.ar",
+    instagram: "https://www.instagram.com/travelcab.ar",
+    messenger: "https://m.me/travelcab.ar",
     whatsapp: "https://wa.me/5493812000712",
     youtube: "",
-    tiktok: ""
+    tiktok: "https://www.tiktok.com/@travis.ia.travelapp"
   },
   sellosLegales: {
     arcaQr: "",
@@ -2662,6 +2673,82 @@ export default function CMSPage() {
                 <p className="text-[10px] text-slate-400 mt-1">Un porcentaje menor hace que la imagen de fondo sea más visible, pero ten cuidado de que los textos en blanco sigan siendo legibles.</p>
               </div>
             </div>
+
+            <div className="border-t border-slate-200 pt-5 space-y-4">
+              <div>
+                <h4 className="text-sm font-extrabold text-slate-800">
+                  Tarjeta / Modal: Portal Exclusivo Conductores
+                </h4>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Textos de la tarjeta blanca a la derecha del Hero en la vista Conductores.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <CMSInput
+                  label="Badge de Tarjeta"
+                  value={data.conductorHero?.cardBadge ?? DEFAULT_CMS_DATA.conductorHero.cardBadge}
+                  onChange={(val) => updateField('conductorHero', 'cardBadge', val)}
+                />
+                <CMSInput
+                  label="Título de Tarjeta"
+                  value={data.conductorHero?.cardTitle ?? DEFAULT_CMS_DATA.conductorHero.cardTitle}
+                  onChange={(val) => updateField('conductorHero', 'cardTitle', val)}
+                />
+                <div className="md:col-span-2">
+                  <CMSTextarea
+                    label="Descripción de Tarjeta"
+                    rows={2}
+                    value={data.conductorHero?.cardSubtitle ?? DEFAULT_CMS_DATA.conductorHero.cardSubtitle}
+                    onChange={(val) => updateField('conductorHero', 'cardSubtitle', val)}
+                  />
+                </div>
+
+                <CMSInput
+                  label="Punto 1 — Título"
+                  value={data.conductorHero?.cardItem1Title ?? DEFAULT_CMS_DATA.conductorHero.cardItem1Title}
+                  onChange={(val) => updateField('conductorHero', 'cardItem1Title', val)}
+                />
+                <CMSInput
+                  label="Punto 1 — Descripción"
+                  value={data.conductorHero?.cardItem1Desc ?? DEFAULT_CMS_DATA.conductorHero.cardItem1Desc}
+                  onChange={(val) => updateField('conductorHero', 'cardItem1Desc', val)}
+                />
+
+                <CMSInput
+                  label="Punto 2 — Título"
+                  value={data.conductorHero?.cardItem2Title ?? DEFAULT_CMS_DATA.conductorHero.cardItem2Title}
+                  onChange={(val) => updateField('conductorHero', 'cardItem2Title', val)}
+                />
+                <CMSInput
+                  label="Punto 2 — Descripción"
+                  value={data.conductorHero?.cardItem2Desc ?? DEFAULT_CMS_DATA.conductorHero.cardItem2Desc}
+                  onChange={(val) => updateField('conductorHero', 'cardItem2Desc', val)}
+                />
+
+                <CMSInput
+                  label="Punto 3 — Título"
+                  value={data.conductorHero?.cardItem3Title ?? DEFAULT_CMS_DATA.conductorHero.cardItem3Title}
+                  onChange={(val) => updateField('conductorHero', 'cardItem3Title', val)}
+                />
+                <CMSInput
+                  label="Punto 3 — Descripción"
+                  value={data.conductorHero?.cardItem3Desc ?? DEFAULT_CMS_DATA.conductorHero.cardItem3Desc}
+                  onChange={(val) => updateField('conductorHero', 'cardItem3Desc', val)}
+                />
+
+                <CMSInput
+                  label="Texto Botón WhatsApp"
+                  value={data.conductorHero?.whatsappCtaText ?? DEFAULT_CMS_DATA.conductorHero.whatsappCtaText}
+                  onChange={(val) => updateField('conductorHero', 'whatsappCtaText', val)}
+                />
+                <CMSInput
+                  label="Mensaje Predefinido WhatsApp"
+                  value={data.conductorHero?.whatsappMessage ?? DEFAULT_CMS_DATA.conductorHero.whatsappMessage}
+                  onChange={(val) => updateField('conductorHero', 'whatsappMessage', val)}
+                />
+              </div>
+            </div>
           </div>
         )}
 
@@ -3216,6 +3303,7 @@ export default function CMSPage() {
                   label="Página de Facebook"
                   value={data.redesSociales?.facebook || ''}
                   onChange={(val) => updateField('redesSociales', 'facebook', val)}
+                  placeholder="https://www.facebook.com/travelcab.ar"
                 />
               </div>
               <div>
@@ -3223,6 +3311,7 @@ export default function CMSPage() {
                   label="Página de Instagram"
                   value={data.redesSociales?.instagram || ''}
                   onChange={(val) => updateField('redesSociales', 'instagram', val)}
+                  placeholder="https://www.instagram.com/travelcab.ar"
                 />
               </div>
               <div>
@@ -3230,6 +3319,7 @@ export default function CMSPage() {
                   label="Canal de Facebook Messenger"
                   value={data.redesSociales?.messenger || ''}
                   onChange={(val) => updateField('redesSociales', 'messenger', val)}
+                  placeholder="https://m.me/travelcab.ar"
                 />
               </div>
               <div>
@@ -3237,6 +3327,7 @@ export default function CMSPage() {
                   label="Enlace / API WhatsApp (Mensaje por defecto)"
                   value={data.redesSociales?.whatsapp || ''}
                   onChange={(val) => updateField('redesSociales', 'whatsapp', val)}
+                  placeholder="https://wa.me/5493812000712"
                 />
               </div>
               <div>
@@ -3251,6 +3342,7 @@ export default function CMSPage() {
                   label="Perfil de TikTok"
                   value={data.redesSociales?.tiktok || ''}
                   onChange={(val) => updateField('redesSociales', 'tiktok', val)}
+                  placeholder="https://www.tiktok.com/@travis.ia.travelapp"
                 />
               </div>
             </div>

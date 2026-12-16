@@ -124,7 +124,7 @@ export default async function SingleApkDownloadPage({
 
           <div className="flex items-center gap-2">
             <a
-              href="https://wa.me/5493814188106"
+              href="https://wa.me/5493812000712"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white px-3.5 py-1.5 text-xs font-bold transition-colors"

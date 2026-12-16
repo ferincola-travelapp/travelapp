@@ -1,17 +1,19 @@
 'use client';
 
-import React, { useState, useEffect, use } from 'react';
+import React, { useState, useEffect, use, useRef } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft, User, Car, FileText, Wallet,
   CheckCircle, XCircle, Clock, AlertCircle,
   Phone, Mail, MapPin, CreditCard, Shield, Star,
-  Building2, Tag, ShieldCheck, DollarSign, QrCode, Printer, Download
+  Building2, ShieldCheck, QrCode, Printer,
+  Camera, Upload, Save, Loader2, Trash2, Edit2, ExternalLink
 } from 'lucide-react';
 import { DriverPartner, PartnerStatus } from '@/types/partners';
 import { Branch, VehicleCategory } from '@/types/logistics';
-import { doc, onSnapshot, updateDoc, collection } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { doc, onSnapshot, updateDoc, setDoc, collection } from 'firebase/firestore';
+import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { db, storage } from '@/lib/firebase';
 
 const statusConfig: Record<PartnerStatus, { color: string; icon: React.ReactNode }> = {
   'Activo': { color: 'bg-emerald-100 text-emerald-700', icon: <CheckCircle className="h-4 w-4" /> },
@@ -30,6 +32,43 @@ const txTypeConfig = {
   bonus: { label: 'Bono', color: 'text-blue-600', sign: '+' },
 };
 
+const compressImageFallback = (file: File, maxWidth = 1280, quality = 0.8): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / Math.max(img.width, img.height, 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        const ctx = canvas.getContext('2d');
+        canvas.height = Math.round(img.height * scale);
+        if (!ctx) return reject(new Error('Canvas context unavailable'));
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => reject(new Error('No se pudo procesar la imagen'));
+      img.src = String(ev.target?.result || '');
+    };
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo'));
+    reader.readAsDataURL(file);
+  });
+
+const uploadDriverFile = async (file: File, folder: string): Promise<string> => {
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  try {
+    const fileRef = storageRef(storage, `${folder}/${Date.now()}_${safeName}`);
+    await uploadBytes(fileRef, file);
+    return await getDownloadURL(fileRef);
+  } catch (err) {
+    if (file.type.startsWith('image/')) {
+      console.warn('[Driver Editor] Storage fallback para imagen:', err);
+      return await compressImageFallback(file, 1280, 0.8);
+    }
+    throw err;
+  }
+};
+
 const InfoRow = ({ label, value }: { label: string; value?: string | null }) => (
   <div className="flex justify-between py-2 border-b border-slate-50 last:border-0">
     <span className="text-xs text-slate-400 font-medium">{label}</span>
@@ -37,19 +76,68 @@ const InfoRow = ({ label, value }: { label: string; value?: string | null }) => 
   </div>
 );
 
-const DocItem = ({ label, url }: { label: string; url?: string }) => (
-  <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm">
-    <div className="flex items-center gap-2.5">
-      <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${url ? 'bg-emerald-50' : 'bg-slate-100'}`}>
+const DocUploadCard = ({
+  label,
+  url,
+  uploading,
+  onSelectFile,
+  onRemove,
+}: {
+  label: string;
+  url?: string;
+  uploading: boolean;
+  onSelectFile: (file: File) => void;
+  onRemove?: () => void;
+}) => (
+  <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
+    <div className="flex items-center gap-2.5 min-w-0">
+      <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${url ? 'bg-emerald-50' : 'bg-slate-100'}`}>
         <FileText className={`h-4 w-4 ${url ? 'text-emerald-600' : 'text-slate-400'}`} />
       </div>
-      <span className="text-sm font-medium text-slate-700">{label}</span>
+      <div className="min-w-0">
+        <p className="text-xs font-bold text-slate-800 truncate">{label}</p>
+        <p className={`text-[11px] font-semibold ${url ? 'text-emerald-600' : 'text-amber-600'}`}>
+          {url ? 'Cargado ✓' : 'Pendiente de carga'}
+        </p>
+      </div>
     </div>
-    {url ? (
-      <a href={url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-tech-blue hover:underline">Ver PDF</a>
-    ) : (
-      <span className="text-xs text-amber-600 font-semibold">Pendiente</span>
-    )}
+    <div className="flex items-center gap-1.5 shrink-0">
+      {url && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-tech-blue hover:bg-slate-100"
+        >
+          <ExternalLink className="h-3 w-3" /> Ver
+        </a>
+      )}
+      <label className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer transition-colors ${uploading ? 'bg-slate-100 text-slate-400 pointer-events-none' : 'bg-tech-blue text-white hover:bg-[#071f45]'}`}>
+        {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
+        <span>{uploading ? 'Subiendo...' : url ? 'Reemplazar' : 'Subir'}</span>
+        <input
+          type="file"
+          accept="image/*,application/pdf"
+          className="hidden"
+          disabled={uploading}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) onSelectFile(f);
+            e.target.value = '';
+          }}
+        />
+      </label>
+      {url && onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+          title="Quitar archivo"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
   </div>
 );
 
@@ -83,6 +171,52 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
     status: 'Activo' as PartnerStatus
   });
 
+  const hydratedPartnerRef = useRef<string | null>(null);
+  const [supervisorCode, setSupervisorCode] = useState('');
+  const [savingPersonal, setSavingPersonal] = useState(false);
+  const [savingVehicle, setSavingVehicle] = useState(false);
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+
+  const [personalForm, setPersonalForm] = useState({
+    firstName: '',
+    lastName: '',
+    dob: '',
+    phone: '',
+    email: '',
+    photoUrl: '',
+    supervisorCode: '',
+    street: '',
+    number: '',
+    city: '',
+    province: 'Tucumán',
+    postalCode: '',
+    taxIdType: 'CUIL' as 'CUIL' | 'CUIT',
+    taxIdNumber: '',
+    cbuCvu: '',
+    alias: '',
+    accountHolder: '',
+  });
+
+  const [vehicleForm, setVehicleForm] = useState({
+    make: '',
+    model: '',
+    year: '2020',
+    color: '',
+    licensePlate: '',
+    photoFrontUrl: '',
+    photoSideUrl: '',
+    photo45Url: '',
+    sutrappaActive: false,
+    sutrappaLicenseNumber: '',
+    sutrappaHolder: '',
+  });
+
+  const showSavedToast = (msg: string) => {
+    setFeedbackMsg(msg);
+    setTimeout(() => setFeedbackMsg(null), 3500);
+  };
+
   useEffect(() => {
     // 1. Escuchar Conductor
     const unsub = onSnapshot(doc(db, 'drivers', partnerId), (snap) => {
@@ -94,16 +228,26 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
         const lName = data.lastName || parts.slice(1).join(' ') || '';
         const statusVal = data.status || (data.isOnline ? 'Activo' : 'En Revisión');
 
+        const activeVehicleObj = data.activeVehicle || {};
+        const vehicleObj = data.vehicle || {};
+        const parsedMake = vehicleObj.make || activeVehicleObj.brand?.split(' ')[0] || '';
+        const parsedModel = vehicleObj.model || activeVehicleObj.brand?.split(' ').slice(1).join(' ') || '';
+        const parsedPlate = vehicleObj.licensePlate || activeVehicleObj.plate || '';
+        const parsedColor = vehicleObj.color || activeVehicleObj.color || '';
+        const parsedYear = Number(vehicleObj.year || activeVehicleObj.year) || 2020;
+        const parsedSutrappa = vehicleObj.sutrappa || activeVehicleObj.sutrappa || { isActive: false };
+
         const loadedPartner: DriverPartner = {
           id: snap.id,
           createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : (data.createdAt || Date.now()),
           updatedAt: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : (data.updatedAt || Date.now()),
           firstName: fName,
           lastName: lName,
-          dob: data.dob || '1990-01-01',
+          dob: data.dob || '',
           email: data.email || 'correo@travelapp.ar',
-          phone: data.phone || '+54 381 000-0000',
-          address: data.address || { street: 'Sin Domicilio', number: '', city: '', province: 'Tucumán', postalCode: '' },
+          phone: data.phone || '',
+          photoUrl: data.photoUrl || undefined,
+          address: data.address || { street: '', number: '', city: '', province: 'Tucumán', postalCode: '' },
           taxInfo: data.taxInfo || { taxIdType: 'CUIL', taxIdNumber: data.taxIdNumber || '' },
           bankInfo: data.bankInfo || { cbuCvu: data.cbuCvu || '', alias: data.alias || '', accountHolder: fullName },
           branchIds: data.branchIds || (data.branchId ? [data.branchId] : ['all']),
@@ -111,14 +255,25 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
           allowedServiceModes: data.allowedServiceModes || ['mu'],
           planType: data.planType || 'commission',
           maxNegativeBalance: data.maxNegativeBalance !== undefined ? Number(data.maxNegativeBalance) : -10000,
-          vehicle: data.activeVehicle ? {
-            id: data.activeVehicle.id || 'VH-active',
-            make: data.activeVehicle.brand?.split(' ')[0] || 'Vehículo',
-            model: data.activeVehicle.brand?.split(' ').slice(1).join(' ') || '',
-            year: Number(data.activeVehicle.year) || 2020,
-            color: data.activeVehicle.color || '',
-            licensePlate: data.activeVehicle.plate || '',
-            sutrappa: data.activeVehicle.sutrappa || { isActive: false }
+          driverLicenseUrl: data.driverLicenseUrl || undefined,
+          criminalRecordUrl: data.criminalRecordUrl || undefined,
+          conductCertificateUrl: data.conductCertificateUrl || undefined,
+          healthCertificateUrl: data.healthCertificateUrl || undefined,
+          vehicle: (data.activeVehicle || data.vehicle) ? {
+            id: vehicleObj.id || activeVehicleObj.id || 'VH-active',
+            make: parsedMake || 'Vehículo',
+            model: parsedModel,
+            year: parsedYear,
+            color: parsedColor,
+            licensePlate: parsedPlate,
+            photoFrontUrl: vehicleObj.photoFrontUrl || activeVehicleObj.photoUrl || '',
+            photoSideUrl: vehicleObj.photoSideUrl || '',
+            photo45Url: vehicleObj.photo45Url || '',
+            cedularFrontUrl: vehicleObj.cedularFrontUrl || '',
+            cedularBackUrl: vehicleObj.cedularBackUrl || '',
+            insurancePdfUrl: vehicleObj.insurancePdfUrl || '',
+            rtoUrl: vehicleObj.rtoUrl || '',
+            sutrappa: parsedSutrappa,
           } : {
             id: 'VH-none',
             make: 'Sin Vehículo',
@@ -137,6 +292,7 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
         };
 
         setPartner(loadedPartner);
+        setSupervisorCode(data.supervisorCode || '');
         setAssignForm({
           branchIds: loadedPartner.branchIds || ['all'],
           allowedCategories: loadedPartner.allowedCategories || ['estandar'],
@@ -145,6 +301,42 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
           maxNegativeBalance: String(loadedPartner.maxNegativeBalance !== undefined ? loadedPartner.maxNegativeBalance : -10000),
           status: loadedPartner.status
         });
+
+        if (hydratedPartnerRef.current !== snap.id) {
+          hydratedPartnerRef.current = snap.id;
+          setPersonalForm({
+            firstName: fName,
+            lastName: lName,
+            dob: data.dob || '',
+            phone: data.phone || '',
+            email: data.email || '',
+            photoUrl: data.photoUrl || '',
+            supervisorCode: data.supervisorCode || '',
+            street: loadedPartner.address?.street || '',
+            number: loadedPartner.address?.number || '',
+            city: loadedPartner.address?.city || '',
+            province: loadedPartner.address?.province || 'Tucumán',
+            postalCode: loadedPartner.address?.postalCode || '',
+            taxIdType: (loadedPartner.taxInfo?.taxIdType === 'CUIT' ? 'CUIT' : 'CUIL'),
+            taxIdNumber: loadedPartner.taxInfo?.taxIdNumber || '',
+            cbuCvu: loadedPartner.bankInfo?.cbuCvu || '',
+            alias: loadedPartner.bankInfo?.alias || '',
+            accountHolder: loadedPartner.bankInfo?.accountHolder || fullName,
+          });
+          setVehicleForm({
+            make: parsedMake,
+            model: parsedModel,
+            year: String(parsedYear || 2020),
+            color: parsedColor,
+            licensePlate: parsedPlate,
+            photoFrontUrl: vehicleObj.photoFrontUrl || activeVehicleObj.photoUrl || '',
+            photoSideUrl: vehicleObj.photoSideUrl || '',
+            photo45Url: vehicleObj.photo45Url || '',
+            sutrappaActive: Boolean(parsedSutrappa?.isActive),
+            sutrappaLicenseNumber: parsedSutrappa?.licenseNumber || '',
+            sutrappaHolder: parsedSutrappa?.holder || '',
+          });
+        }
       } else {
         setPartner(null);
       }
@@ -195,11 +387,195 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
         status: assignForm.status,
         updatedAt: Date.now()
       });
-      alert("¡Asignaciones del conductor actualizadas correctamente!");
+      showSavedToast('¡Asignaciones del conductor actualizadas correctamente!');
       setShowAssignModal(false);
     } catch (err: any) {
       console.error("Error saving assignments:", err);
       alert("Error al guardar asignación: " + err.message);
+    }
+  };
+
+  const handleSavePersonal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPersonal(true);
+    try {
+      const fullName = `${personalForm.firstName.trim()} ${personalForm.lastName.trim()}`.trim() || 'Conductor';
+      const addressObj = {
+        street: personalForm.street.trim(),
+        number: personalForm.number.trim(),
+        city: personalForm.city.trim(),
+        province: personalForm.province.trim(),
+        postalCode: personalForm.postalCode.trim(),
+      };
+      const taxInfoObj = {
+        taxIdType: personalForm.taxIdType,
+        taxIdNumber: personalForm.taxIdNumber.trim(),
+      };
+      const bankInfoObj = {
+        cbuCvu: personalForm.cbuCvu.trim(),
+        alias: personalForm.alias.trim(),
+        accountHolder: personalForm.accountHolder.trim() || fullName,
+      };
+      await updateDoc(doc(db, 'drivers', partnerId), {
+        name: fullName,
+        displayName: fullName,
+        firstName: personalForm.firstName.trim(),
+        lastName: personalForm.lastName.trim(),
+        dob: personalForm.dob.trim(),
+        phone: personalForm.phone.trim(),
+        email: personalForm.email.trim(),
+        photoUrl: personalForm.photoUrl || '',
+        supervisorCode: personalForm.supervisorCode.trim(),
+        address: addressObj,
+        taxInfo: taxInfoObj,
+        taxIdNumber: taxInfoObj.taxIdNumber,
+        bankInfo: bankInfoObj,
+        cbuCvu: bankInfoObj.cbuCvu,
+        alias: bankInfoObj.alias,
+        updatedAt: Date.now(),
+      });
+      await setDoc(
+        doc(db, 'drivers_public', partnerId),
+        { name: fullName, photoUrl: personalForm.photoUrl || '', updatedAt: Date.now() },
+        { merge: true }
+      ).catch(() => {});
+      showSavedToast('Datos personales del conductor guardados y sincronizados.');
+    } catch (err: any) {
+      alert('Error al guardar datos personales: ' + err.message);
+    } finally {
+      setSavingPersonal(false);
+    }
+  };
+
+  const handleUploadProfilePhoto = async (file: File) => {
+    setUploadingKey('profilePhoto');
+    try {
+      const url = await uploadDriverFile(file, `drivers/${partnerId}/profile`);
+      setPersonalForm((p) => ({ ...p, photoUrl: url }));
+      await updateDoc(doc(db, 'drivers', partnerId), { photoUrl: url, updatedAt: Date.now() });
+      await setDoc(doc(db, 'drivers_public', partnerId), { photoUrl: url, updatedAt: Date.now() }, { merge: true }).catch(() => {});
+      showSavedToast('Foto de perfil actualizada.');
+    } catch (err: any) {
+      alert('No se pudo subir la foto de perfil: ' + err.message);
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const buildVehiclePayloads = (vf: typeof vehicleForm, existingVehicle?: DriverPartner['vehicle']) => {
+    const brand = `${vf.make.trim()} ${vf.model.trim()}`.trim() || 'Vehículo Habilitado';
+    const plate = vf.licensePlate.trim().toUpperCase();
+    const year = Number(vf.year) || 2020;
+    const color = vf.color.trim();
+    const sutrappa = {
+      isActive: Boolean(vf.sutrappaActive),
+      licenseNumber: vf.sutrappaLicenseNumber.trim(),
+      holder: vf.sutrappaHolder.trim(),
+    };
+    const vehicle = {
+      ...(existingVehicle || {}),
+      id: existingVehicle?.id && existingVehicle.id !== 'VH-none' ? existingVehicle.id : 'VH-active',
+      make: vf.make.trim(),
+      model: vf.model.trim(),
+      year,
+      color,
+      licensePlate: plate,
+      photoFrontUrl: vf.photoFrontUrl || '',
+      photoSideUrl: vf.photoSideUrl || '',
+      photo45Url: vf.photo45Url || '',
+      sutrappa,
+    };
+    const activeVehicle = {
+      id: vehicle.id,
+      brand,
+      plate,
+      color,
+      year,
+      photoUrl: vf.photoFrontUrl || '',
+      sutrappa,
+      active: true,
+    };
+    return { vehicle, activeVehicle, brand, plate, color };
+  };
+
+  const handleSaveVehicle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingVehicle(true);
+    try {
+      const { vehicle, activeVehicle, brand, plate, color } = buildVehiclePayloads(vehicleForm, partner?.vehicle);
+      await updateDoc(doc(db, 'drivers', partnerId), {
+        vehicle,
+        activeVehicle,
+        updatedAt: Date.now(),
+      });
+      await setDoc(
+        doc(db, 'drivers_public', partnerId),
+        {
+          vehicleBrand: brand,
+          vehiclePlate: plate,
+          vehicleColor: color,
+          vehiclePhotoUrl: vehicleForm.photoFrontUrl || '',
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      ).catch(() => {});
+      showSavedToast('Datos y fotos del vehículo guardados y sincronizados.');
+    } catch (err: any) {
+      alert('Error al guardar vehículo: ' + err.message);
+    } finally {
+      setSavingVehicle(false);
+    }
+  };
+
+  const handleUploadVehiclePhoto = async (field: 'photoFrontUrl' | 'photoSideUrl' | 'photo45Url', file: File) => {
+    setUploadingKey(field);
+    try {
+      const url = await uploadDriverFile(file, `drivers/${partnerId}/vehicle`);
+      const nextForm = { ...vehicleForm, [field]: url };
+      setVehicleForm(nextForm);
+      const { vehicle, activeVehicle } = buildVehiclePayloads(nextForm, partner?.vehicle);
+      await updateDoc(doc(db, 'drivers', partnerId), { vehicle, activeVehicle, updatedAt: Date.now() });
+      if (field === 'photoFrontUrl') {
+        await setDoc(doc(db, 'drivers_public', partnerId), { vehiclePhotoUrl: url, updatedAt: Date.now() }, { merge: true }).catch(() => {});
+      }
+      showSavedToast('Foto del vehículo subida y guardada.');
+    } catch (err: any) {
+      alert('No se pudo subir la foto del vehículo: ' + err.message);
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const handleRemoveVehiclePhoto = async (field: 'photoFrontUrl' | 'photoSideUrl' | 'photo45Url') => {
+    const nextForm = { ...vehicleForm, [field]: '' };
+    setVehicleForm(nextForm);
+    const { vehicle, activeVehicle } = buildVehiclePayloads(nextForm, partner?.vehicle);
+    await updateDoc(doc(db, 'drivers', partnerId), { vehicle, activeVehicle, updatedAt: Date.now() });
+    if (field === 'photoFrontUrl') {
+      await setDoc(doc(db, 'drivers_public', partnerId), { vehiclePhotoUrl: '', updatedAt: Date.now() }, { merge: true }).catch(() => {});
+    }
+    showSavedToast('Foto quitada.');
+  };
+
+  const handleUploadDoc = async (docPath: string, file: File) => {
+    setUploadingKey(docPath);
+    try {
+      const url = await uploadDriverFile(file, `drivers/${partnerId}/docs`);
+      await updateDoc(doc(db, 'drivers', partnerId), { [docPath]: url, updatedAt: Date.now() });
+      showSavedToast('Documento subido correctamente.');
+    } catch (err: any) {
+      alert('No se pudo subir el documento: ' + err.message);
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const handleRemoveDoc = async (docPath: string) => {
+    try {
+      await updateDoc(doc(db, 'drivers', partnerId), { [docPath]: '', updatedAt: Date.now() });
+      showSavedToast('Documento eliminado.');
+    } catch (err: any) {
+      alert('No se pudo quitar el documento: ' + err.message);
     }
   };
 
@@ -243,22 +619,48 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
   return (
     <div className="flex h-full w-full flex-col bg-slate-50 p-6 gap-6 overflow-y-auto">
 
-      {/* Back */}
-      <Link href="/travelcab/drivers" className="flex w-fit items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-tech-blue transition-colors">
-        <ArrowLeft className="h-4 w-4" /> Volver a Conductores
-      </Link>
+      {/* Back + Toast */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link href="/travelcab/drivers" className="flex w-fit items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-tech-blue transition-colors">
+          <ArrowLeft className="h-4 w-4" /> Volver a Conductores
+        </Link>
+        {feedbackMsg && (
+          <div className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-bold text-emerald-700 shadow-2xs">
+            <CheckCircle className="h-4 w-4" /> {feedbackMsg}
+          </div>
+        )}
+      </div>
 
       {/* Profile Header */}
       <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
-          {/* Avatar */}
-          <div className="h-20 w-20 flex-shrink-0 rounded-2xl overflow-hidden border-2 border-slate-200 shadow-md">
-            {partner.photoUrl
-              ? <img src={partner.photoUrl} alt={partner.firstName} className="h-full w-full object-cover" />
-              : <div className="flex h-full w-full items-center justify-center bg-slate-100 text-2xl font-bold text-slate-400">
-                  {partner.firstName[0]}{partner.lastName[0]}
-                </div>
-            }
+          {/* Avatar + Quick Photo Upload */}
+          <div className="relative h-20 w-20 flex-shrink-0">
+            <div className="h-20 w-20 rounded-2xl overflow-hidden border-2 border-slate-200 shadow-md">
+              {partner.photoUrl
+                ? <img src={partner.photoUrl} alt={partner.firstName} className="h-full w-full object-cover" />
+                : <div className="flex h-full w-full items-center justify-center bg-slate-100 text-2xl font-bold text-slate-400">
+                    {partner.firstName[0]}{partner.lastName[0]}
+                  </div>
+              }
+            </div>
+            <label
+              title="Cambiar foto de perfil"
+              className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-tech-blue text-white border-2 border-white shadow-sm hover:bg-[#071f45] transition-colors"
+            >
+              {uploadingKey === 'profilePhoto' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                disabled={uploadingKey === 'profilePhoto'}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleUploadProfilePhoto(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
           </div>
 
           {/* Info */}
@@ -268,25 +670,38 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
               <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-black ${statusCfg.color}`}>
                 {statusCfg.icon} {partner.status}
               </span>
+              {supervisorCode && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
+                  SUP: {supervisorCode}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-xs text-slate-400 font-mono">ID: {partner.id}</p>
 
             <div className="mt-3 flex flex-wrap gap-4">
-              <span className="flex items-center gap-1.5 text-xs font-bold text-slate-600"><Phone className="h-3.5 w-3.5 text-slate-400" />{partner.phone}</span>
+              <span className="flex items-center gap-1.5 text-xs font-bold text-slate-600"><Phone className="h-3.5 w-3.5 text-slate-400" />{partner.phone || 'Sin teléfono'}</span>
               <span className="flex items-center gap-1.5 text-xs font-bold text-slate-600"><Mail className="h-3.5 w-3.5 text-slate-400" />{partner.email}</span>
-              {partner.address && (
+              {partner.address?.province && (
                 <span className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
                   <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                  {partner.address.city}, {partner.address.province}
+                  {partner.address.city ? `${partner.address.city}, ` : ''}{partner.address.province}
                 </span>
               )}
             </div>
 
-            {/* Quick Actions (Habilitar / Deshabilitar / Imprimir QR) */}
+            {/* Quick Actions (Editar / Fotos / QR / Habilitar / Suspender) */}
             <div className="mt-4 flex flex-wrap gap-2 pt-2 border-t border-slate-100">
               <button
+                onClick={() => setActiveTab('vehicle')}
+                className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-tech-blue text-white text-xs font-black hover:bg-[#071f45] shadow-xs transition-all gap-1.5 cursor-pointer"
+              >
+                <Edit2 className="h-3.5 w-3.5" />
+                Editar Datos / Fotos
+              </button>
+
+              <button
                 onClick={() => setShowQrPrintModal(true)}
-                className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 text-xs font-black hover:bg-sky-100 shadow-xs transition-all gap-1.5"
+                className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 text-xs font-black hover:bg-sky-100 shadow-xs transition-all gap-1.5 cursor-pointer"
               >
                 <QrCode className="h-4 w-4 text-sky-600" />
                 Imprimir QR de Ventanilla
@@ -294,7 +709,7 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
 
               <button
                 onClick={() => setShowAssignModal(true)}
-                className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-vial-orange text-gray-950 text-xs font-black hover:bg-[#ff7b1a] shadow-xs transition-all gap-1.5"
+                className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-vial-orange text-gray-950 text-xs font-black hover:bg-[#ff7b1a] shadow-xs transition-all gap-1.5 cursor-pointer"
               >
                 <ShieldCheck className="h-4 w-4" />
                 {partner.status === 'Activo' ? 'Configurar Sucursales y Tarifas' : 'Habilitar y Asignar Tarifas'}
@@ -303,14 +718,14 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
               {partner.status === 'Activo' ? (
                 <button
                   onClick={() => handleUpdateStatus('Suspendido')}
-                  className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-100 transition-all"
+                  className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-100 transition-all cursor-pointer"
                 >
                   Suspender Conductor
                 </button>
               ) : (
                 <button
                   onClick={() => handleUpdateStatus('Activo')}
-                  className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold hover:bg-emerald-100 transition-all"
+                  className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold hover:bg-emerald-100 transition-all cursor-pointer"
                 >
                   Activar Conductor
                 </button>
@@ -423,68 +838,346 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
           </div>
         )}
 
-        {/* Personal */}
+        {/* Personal (Editable) */}
         {activeTab === 'personal' && (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-            <div>
-              <h3 className="mb-3 text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><User className="h-3.5 w-3.5" /> Datos Personales</h3>
-              <InfoRow label="Nombre completo" value={`${partner.firstName} ${partner.lastName}`} />
-              <InfoRow label="Fecha de nacimiento" value={partner.dob} />
-              <InfoRow label="Teléfono" value={partner.phone} />
-              <InfoRow label="Email" value={partner.email} />
+          <form onSubmit={handleSavePersonal} className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-sm font-black text-tech-blue uppercase tracking-wider flex items-center gap-2">
+                  <User className="h-4 w-4 text-vial-orange" />
+                  Editar Datos Personales, Fiscales y Bancarios
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">Se sincroniza al instante con el perfil de la app del conductor y la vista pública del pasajero.</p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingPersonal}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-tech-blue hover:bg-[#071f45] px-4 py-2 text-xs font-black text-white shadow-xs cursor-pointer disabled:opacity-60"
+              >
+                {savingPersonal ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                <span>{savingPersonal ? 'Guardando...' : 'Guardar Datos Personales'}</span>
+              </button>
             </div>
-            <div>
-              <h3 className="mb-3 text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" /> Domicilio</h3>
-              <InfoRow label="Calle" value={`${partner.address?.street || ''} ${partner.address?.number || ''}`} />
-              <InfoRow label="Localidad" value={partner.address?.city || ''} />
-              <InfoRow label="Provincia" value={partner.address?.province || ''} />
-              <InfoRow label="Código Postal" value={partner.address?.postalCode || ''} />
+
+            {/* Foto de Perfil */}
+            <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="h-16 w-16 rounded-2xl overflow-hidden border border-slate-200 bg-white flex items-center justify-center shrink-0">
+                {personalForm.photoUrl
+                  ? <img src={personalForm.photoUrl} alt="Perfil" className="h-full w-full object-cover" />
+                  : <User className="h-7 w-7 text-slate-300" />
+                }
+              </div>
+              <div className="flex-1 min-w-[200px]">
+                <p className="text-xs font-bold text-slate-800">Foto de Perfil del Conductor</p>
+                <p className="text-[11px] text-slate-500">Se muestra al pasajero al aceptar un viaje.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-300 px-3 py-2 text-xs font-bold text-tech-blue hover:bg-slate-50 cursor-pointer">
+                  {uploadingKey === 'profilePhoto' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                  <span>{uploadingKey === 'profilePhoto' ? 'Subiendo...' : 'Subir / Cambiar Foto'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={uploadingKey === 'profilePhoto'}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadProfilePhoto(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {personalForm.photoUrl && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setPersonalForm((p) => ({ ...p, photoUrl: '' }));
+                      await updateDoc(doc(db, 'drivers', partnerId), { photoUrl: '', updatedAt: Date.now() });
+                      await setDoc(doc(db, 'drivers_public', partnerId), { photoUrl: '', updatedAt: Date.now() }, { merge: true }).catch(() => {});
+                      showSavedToast('Foto de perfil quitada.');
+                    }}
+                    className="p-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    title="Quitar foto"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
             </div>
-            <div>
-              <h3 className="mb-3 text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><Shield className="h-3.5 w-3.5" /> Fiscal</h3>
-              <InfoRow label="Tipo ID" value={partner.taxInfo?.taxIdType} />
-              <InfoRow label="Número" value={partner.taxInfo?.taxIdNumber} />
+
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <div className="space-y-3 rounded-2xl border border-slate-200 p-4 bg-white">
+                <h4 className="text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><User className="h-3.5 w-3.5" /> Identidad y Contacto</h4>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Nombre</label>
+                    <input type="text" value={personalForm.firstName} onChange={(e) => setPersonalForm((p) => ({ ...p, firstName: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Apellido</label>
+                    <input type="text" value={personalForm.lastName} onChange={(e) => setPersonalForm((p) => ({ ...p, lastName: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Teléfono</label>
+                    <input type="text" value={personalForm.phone} onChange={(e) => setPersonalForm((p) => ({ ...p, phone: e.target.value }))} placeholder="+54 9 381 ..." className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Fecha de Nacimiento</label>
+                    <input type="text" value={personalForm.dob} onChange={(e) => setPersonalForm((p) => ({ ...p, dob: e.target.value }))} placeholder="1990-01-01" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Email</label>
+                    <input type="email" value={personalForm.email} onChange={(e) => setPersonalForm((p) => ({ ...p, email: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Código de Supervisor Asignado</label>
+                    <input type="text" value={personalForm.supervisorCode} onChange={(e) => setPersonalForm((p) => ({ ...p, supervisorCode: e.target.value.toUpperCase() }))} placeholder="Ej: SUP-TRAVIS" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono font-bold uppercase outline-none focus:border-tech-blue" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-slate-200 p-4 bg-white">
+                <h4 className="text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" /> Domicilio</h4>
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Calle</label>
+                    <input type="text" value={personalForm.street} onChange={(e) => setPersonalForm((p) => ({ ...p, street: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Altura</label>
+                    <input type="text" value={personalForm.number} onChange={(e) => setPersonalForm((p) => ({ ...p, number: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Localidad</label>
+                    <input type="text" value={personalForm.city} onChange={(e) => setPersonalForm((p) => ({ ...p, city: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Provincia</label>
+                    <input type="text" value={personalForm.province} onChange={(e) => setPersonalForm((p) => ({ ...p, province: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Código Postal</label>
+                    <input type="text" value={personalForm.postalCode} onChange={(e) => setPersonalForm((p) => ({ ...p, postalCode: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-slate-200 p-4 bg-white">
+                <h4 className="text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><Shield className="h-3.5 w-3.5" /> Datos Fiscales</h4>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Tipo ID</label>
+                    <select value={personalForm.taxIdType} onChange={(e) => setPersonalForm((p) => ({ ...p, taxIdType: e.target.value as 'CUIL' | 'CUIT' }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue bg-white">
+                      <option value="CUIL">CUIL</option>
+                      <option value="CUIT">CUIT</option>
+                    </select>
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Número DNI / CUIL / CUIT</label>
+                    <input type="text" value={personalForm.taxIdNumber} onChange={(e) => setPersonalForm((p) => ({ ...p, taxIdNumber: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-slate-200 p-4 bg-white">
+                <h4 className="text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><CreditCard className="h-3.5 w-3.5" /> Datos Bancarios (Alternativo)</h4>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">CBU / CVU</label>
+                    <input type="text" value={personalForm.cbuCvu} onChange={(e) => setPersonalForm((p) => ({ ...p, cbuCvu: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Alias</label>
+                    <input type="text" value={personalForm.alias} onChange={(e) => setPersonalForm((p) => ({ ...p, alias: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Titular</label>
+                    <input type="text" value={personalForm.accountHolder} onChange={(e) => setPersonalForm((p) => ({ ...p, accountHolder: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                </div>
+              </div>
             </div>
-            <div>
-              <h3 className="mb-3 text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><CreditCard className="h-3.5 w-3.5" /> Bancario</h3>
-              <InfoRow label="CBU/CVU" value={partner.bankInfo?.cbuCvu} />
-              <InfoRow label="Alias" value={partner.bankInfo?.alias} />
-              <InfoRow label="Titular" value={partner.bankInfo?.accountHolder} />
-            </div>
-          </div>
+          </form>
         )}
 
-        {/* Vehicle */}
-        {activeTab === 'vehicle' && partner.vehicle && (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-            <div>
-              <h3 className="mb-3 text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><Car className="h-3.5 w-3.5" /> Datos del Vehículo</h3>
-              <InfoRow label="Marca" value={partner.vehicle.make} />
-              <InfoRow label="Modelo" value={partner.vehicle.model} />
-              <InfoRow label="Año" value={String(partner.vehicle.year)} />
-              <InfoRow label="Color" value={partner.vehicle.color} />
-              <InfoRow label="Patente" value={partner.vehicle.licensePlate} />
+        {/* Vehicle (Editable + Fotos del Auto) */}
+        {activeTab === 'vehicle' && (
+          <form onSubmit={handleSaveVehicle} className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-sm font-black text-tech-blue uppercase tracking-wider flex items-center gap-2">
+                  <Car className="h-4 w-4 text-vial-orange" />
+                  Vehículo y Fotos Oficiales
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">Cargá la foto del auto, patente y datos del vehículo. Se muestran automáticamente en la app del pasajero y conductor.</p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingVehicle}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-tech-blue hover:bg-[#071f45] px-4 py-2 text-xs font-black text-white shadow-xs cursor-pointer disabled:opacity-60"
+              >
+                {savingVehicle ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                <span>{savingVehicle ? 'Guardando...' : 'Guardar Vehículo y Fotos'}</span>
+              </button>
             </div>
+
+            {/* Galería de Fotos del Vehículo */}
             <div>
-              <h3 className="mb-3 text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><Star className="h-3.5 w-3.5" /> Habilitación SUTRAPPA</h3>
-              <InfoRow label="Estado" value={partner.vehicle.sutrappa?.isActive ? 'Habilitado' : 'No aplica'} />
-              {partner.vehicle.sutrappa?.isActive && (
-                <>
-                  <InfoRow label="N° Licencia" value={partner.vehicle.sutrappa.licenseNumber} />
-                  <InfoRow label="Titular" value={partner.vehicle.sutrappa.holder} />
-                </>
-              )}
+              <h4 className="text-xs font-black uppercase tracking-wide text-slate-500 mb-3">Fotos del Vehículo</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {([
+                  { key: 'photoFrontUrl', title: 'Foto Principal / Frontal', hint: 'Se muestra al pasajero al asignar viaje' },
+                  { key: 'photoSideUrl', title: 'Foto Lateral', hint: 'Vista de costado / 4 puertas' },
+                  { key: 'photo45Url', title: 'Foto 45° / Interior', hint: 'Verificación de estado y confort' },
+                ] as const).map((slot) => {
+                  const photoUrl = vehicleForm[slot.key];
+                  const isBusy = uploadingKey === slot.key;
+                  return (
+                    <div key={slot.key} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 flex flex-col gap-2.5">
+                      <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-200/70 border border-slate-200 flex items-center justify-center">
+                        {photoUrl ? (
+                          <img src={photoUrl} alt={slot.title} className="h-full w-full object-cover" />
+                        ) : (
+                          <div className="flex flex-col items-center gap-1 text-slate-400">
+                            <Car className="h-7 w-7" />
+                            <span className="text-[11px] font-semibold">Sin foto</span>
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">{slot.title}</p>
+                        <p className="text-[11px] text-slate-500">{slot.hint}</p>
+                      </div>
+                      <div className="flex items-center gap-2 mt-auto">
+                        <label className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors ${isBusy ? 'bg-slate-200 text-slate-400 pointer-events-none' : 'bg-tech-blue text-white hover:bg-[#071f45]'}`}>
+                          {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                          <span>{isBusy ? 'Subiendo...' : photoUrl ? 'Cambiar Foto' : 'Subir Foto'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={isBusy}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleUploadVehiclePhoto(slot.key, f);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        {photoUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveVehiclePhoto(slot.key)}
+                            className="p-1.5 rounded-xl border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            title="Quitar foto"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+
+            {/* Datos del Vehículo & SUTRAPPA */}
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <div className="space-y-3 rounded-2xl border border-slate-200 p-4 bg-white">
+                <h4 className="text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><Car className="h-3.5 w-3.5" /> Datos del Vehículo</h4>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Marca</label>
+                    <input type="text" value={vehicleForm.make} onChange={(e) => setVehicleForm((p) => ({ ...p, make: e.target.value }))} placeholder="Ej: Fiat" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Modelo</label>
+                    <input type="text" value={vehicleForm.model} onChange={(e) => setVehicleForm((p) => ({ ...p, model: e.target.value }))} placeholder="Ej: Cronos" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Año</label>
+                    <input type="number" value={vehicleForm.year} onChange={(e) => setVehicleForm((p) => ({ ...p, year: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Color</label>
+                    <input type="text" value={vehicleForm.color} onChange={(e) => setVehicleForm((p) => ({ ...p, color: e.target.value }))} placeholder="Ej: Blanco" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue" />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Patente (Dominio)</label>
+                    <input type="text" value={vehicleForm.licensePlate} onChange={(e) => setVehicleForm((p) => ({ ...p, licensePlate: e.target.value.toUpperCase() }))} placeholder="Ej: AE 123 TR" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono font-bold uppercase outline-none focus:border-tech-blue" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-slate-200 p-4 bg-white">
+                <h4 className="text-xs font-black uppercase tracking-wide text-slate-400 flex items-center gap-1.5"><Star className="h-3.5 w-3.5" /> Habilitación SUTRAPPA / Taxi</h4>
+                <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={vehicleForm.sutrappaActive}
+                    onChange={(e) => setVehicleForm((p) => ({ ...p, sutrappaActive: e.target.checked }))}
+                  />
+                  <span>Vehículo con licencia municipal SUTRAPPA activa</span>
+                </label>
+                <div className="grid grid-cols-1 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">N° Licencia SUTRAPPA</label>
+                    <input type="text" value={vehicleForm.sutrappaLicenseNumber} onChange={(e) => setVehicleForm((p) => ({ ...p, sutrappaLicenseNumber: e.target.value }))} disabled={!vehicleForm.sutrappaActive} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue disabled:bg-slate-50 disabled:text-slate-400" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Titular de Licencia</label>
+                    <input type="text" value={vehicleForm.sutrappaHolder} onChange={(e) => setVehicleForm((p) => ({ ...p, sutrappaHolder: e.target.value }))} disabled={!vehicleForm.sutrappaActive} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold outline-none focus:border-tech-blue disabled:bg-slate-50 disabled:text-slate-400" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </form>
         )}
 
-        {/* Docs */}
+        {/* Docs (Subida y Reemplazo de Legajo del Chofer y Vehículo) */}
         {activeTab === 'docs' && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <DocItem label="Licencia de Conducir" url={partner.driverLicenseUrl} />
-            <DocItem label="Certificado de Reincidencia" url={partner.criminalRecordUrl} />
-            <DocItem label="Buena Conducta" url={partner.conductCertificateUrl} />
-            <DocItem label="Certificado de Sanidad" url={partner.healthCertificateUrl} />
+          <div className="space-y-6">
+            <div>
+              <h3 className="mb-3 text-xs font-black uppercase tracking-wide text-slate-500">Documentación del Conductor</h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {([
+                  { field: 'driverLicenseUrl', label: 'Licencia de Conducir', url: partner.driverLicenseUrl },
+                  { field: 'criminalRecordUrl', label: 'Certificado de Reincidencia', url: partner.criminalRecordUrl },
+                  { field: 'conductCertificateUrl', label: 'Buena Conducta', url: partner.conductCertificateUrl },
+                  { field: 'healthCertificateUrl', label: 'Certificado de Sanidad', url: partner.healthCertificateUrl },
+                ] as const).map((item) => (
+                  <DocUploadCard
+                    key={item.field}
+                    label={item.label}
+                    url={item.url}
+                    uploading={uploadingKey === item.field}
+                    onSelectFile={(file) => handleUploadDoc(item.field, file)}
+                    onRemove={() => handleRemoveDoc(item.field)}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h3 className="mb-3 text-xs font-black uppercase tracking-wide text-slate-500">Documentación del Vehículo</h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {([
+                  { field: 'vehicle.cedularFrontUrl', label: 'Cédula Verde / Azul (Frente)', url: partner.vehicle?.cedularFrontUrl },
+                  { field: 'vehicle.cedularBackUrl', label: 'Cédula Verde / Azul (Dorso)', url: partner.vehicle?.cedularBackUrl },
+                  { field: 'vehicle.insurancePdfUrl', label: 'Póliza de Seguro Comercial', url: partner.vehicle?.insurancePdfUrl },
+                  { field: 'vehicle.rtoUrl', label: 'VTV / RTO Vigente', url: partner.vehicle?.rtoUrl },
+                ] as const).map((item) => (
+                  <DocUploadCard
+                    key={item.field}
+                    label={item.label}
+                    url={item.url}
+                    uploading={uploadingKey === item.field}
+                    onSelectFile={(file) => handleUploadDoc(item.field, file)}
+                    onRemove={() => handleRemoveDoc(item.field)}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
         )}
 
@@ -711,15 +1404,22 @@ export default function TravelCabPartnerProfilePage({ params }: { params: Promis
                   Iniciá viaje directo con taxímetro o vinculá tu destino al instante
                 </p>
 
-                {/* Código QR Generado */}
-                <div className="p-3 bg-white border-2 border-slate-200 rounded-2xl shadow-sm mb-4">
+                {/* Código QR Generado con Logo TravelCab al centro (ecc=H) */}
+                <div className="relative inline-flex items-center justify-center p-3 bg-white border-2 border-slate-200 rounded-2xl shadow-sm mb-4">
                   <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=4&data=${encodeURIComponent(
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=320x320&ecc=H&margin=6&data=${encodeURIComponent(
                       `travelapp:driver:${partner.id}:${(partner.vehicle?.licensePlate || 'TAXI').replace(/\s+/g, '')}`
                     )}`}
                     alt="QR Conductor"
                     className="w-56 h-56 object-contain"
                   />
+                  <div className="absolute w-14 h-14 rounded-2xl bg-white p-1 shadow-md border-2 border-white flex items-center justify-center">
+                    <img
+                      src="/assets/favicom.png"
+                      alt="TravelCab"
+                      className="w-full h-full object-contain rounded-xl"
+                    />
+                  </div>
                 </div>
 
                 {/* Badge con Patente y Código de Conductor */}

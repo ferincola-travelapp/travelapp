@@ -84,6 +84,7 @@ export default function TravelCabDriversPage() {
             licensePlate: data.activeVehicle.plate || '',
             color: data.activeVehicle.color || '',
             year: Number(data.activeVehicle.year) || 2020,
+            photoFrontUrl: data.vehicle?.photoFrontUrl || data.activeVehicle.photoUrl || '',
             sutrappa: { isActive: false }
           } : (data.vehicle || undefined)
         };
@@ -171,7 +172,8 @@ export default function TravelCabDriversPage() {
           brand: `${assignForm.make} ${assignForm.model}`.trim() || 'Vehículo Habilitado',
           plate: assignForm.licensePlate,
           color: assignForm.color,
-          year: Number(assignForm.year) || 2020
+          year: Number(assignForm.year) || 2020,
+          ...(selectedDriver.vehicle?.photoFrontUrl ? { photoUrl: selectedDriver.vehicle.photoFrontUrl } : {})
         }
       };
 
@@ -394,9 +396,18 @@ export default function TravelCabDriversPage() {
                   {/* Vehículo */}
                   <td className="px-4 py-3.5">
                     {partner.vehicle ? (
-                      <div>
-                        <p className="font-bold text-slate-800">{partner.vehicle.make} {partner.vehicle.model}</p>
-                        <p className="text-[10px] text-slate-400 font-mono font-bold uppercase">{partner.vehicle.licensePlate} ({partner.vehicle.color || 'Color n/d'})</p>
+                      <div className="flex items-center gap-2.5">
+                        {partner.vehicle.photoFrontUrl && (
+                          <img
+                            src={partner.vehicle.photoFrontUrl}
+                            alt="Vehículo"
+                            className="h-9 w-12 rounded-lg object-cover border border-slate-200 shrink-0"
+                          />
+                        )}
+                        <div>
+                          <p className="font-bold text-slate-800">{partner.vehicle.make} {partner.vehicle.model}</p>
+                          <p className="text-[10px] text-slate-400 font-mono font-bold uppercase">{partner.vehicle.licensePlate} ({partner.vehicle.color || 'Color n/d'})</p>
+                        </div>
                       </div>
                     ) : (
                       <span className="text-slate-400 italic">Sin Vehículo</span>
@@ -423,10 +434,11 @@ export default function TravelCabDriversPage() {
 
                       <Link
                         href={`/travelcab/drivers/${partner.id}`}
-                        className="inline-flex items-center p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-tech-blue hover:text-tech-blue transition-all"
-                        title="Ver Perfil Detallado"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-tech-blue hover:text-tech-blue text-[11px] font-bold transition-all"
+                        title="Editar Datos, Fotos y Documentos"
                       >
-                        <Eye className="h-3.5 w-3.5" />
+                        <Edit2 className="h-3 w-3" />
+                        <span>Editar / Fotos</span>
                       </Link>
 
                       <button
@@ -839,15 +851,22 @@ export default function TravelCabDriversPage() {
                   Iniciá viaje directo con taxímetro o vinculá tu destino al instante
                 </p>
 
-                {/* Código QR Generado */}
-                <div className="p-3 bg-white border-2 border-slate-200 rounded-2xl shadow-sm mb-4">
+                {/* Código QR Generado con Logo TravelCab al centro (ecc=H) */}
+                <div className="relative inline-flex items-center justify-center p-3 bg-white border-2 border-slate-200 rounded-2xl shadow-sm mb-4">
                   <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=4&data=${encodeURIComponent(
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=320x320&ecc=H&margin=6&data=${encodeURIComponent(
                       `travelapp:driver:${qrDriverForPrint.id}:${(qrDriverForPrint.vehicle?.licensePlate || 'TAXI').replace(/\s+/g, '')}`
                     )}`}
                     alt="QR Conductor"
                     className="w-56 h-56 object-contain"
                   />
+                  <div className="absolute w-14 h-14 rounded-2xl bg-white p-1 shadow-md border-2 border-white flex items-center justify-center">
+                    <img
+                      src="/assets/favicom.png"
+                      alt="TravelCab"
+                      className="w-full h-full object-contain rounded-xl"
+                    />
+                  </div>
                 </div>
 
                 {/* Badge con Patente y Código de Conductor */}
