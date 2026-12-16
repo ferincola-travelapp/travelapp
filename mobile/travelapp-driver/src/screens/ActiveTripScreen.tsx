@@ -20,10 +20,14 @@ import { presentDriverLocalNotification } from '../lib/notificationsService';
 import { PanicSosButton } from '../components/PanicSosButton';
 
 const STEPS = [
+  { status: 'accepted', label: 'Esperando confirmación de pago', action: 'Esperando pago Mercado Pago...', next: 'on_way' },
   { status: 'on_way', label: 'En camino al pasajero', action: 'Llegué al punto de encuentro', next: 'arrived' },
   { status: 'arrived', label: 'En punto de encuentro', action: 'Iniciar viaje', next: 'in_progress' },
   { status: 'in_progress', label: 'Viaje en curso', action: 'Completar viaje', next: 'completed' },
 ];
+
+const isUnpaidMp = (t: any): boolean =>
+  String(t?.paymentMethod || '').toLowerCase().includes('mercado') && t?.paymentStatus !== 'paid';
 
 const QUICK_REPLIES_DRIVER = [
   '¡Hola! Ya salgo para tu ubicación 🚗',
@@ -46,6 +50,8 @@ export default function ActiveTripScreen() {
   const [showPinModal, setShowPinModal] = useState(false);
   const [inputPin, setInputPin] = useState('');
   const pinInitializedRef = useRef(false);
+  const tripEndedRef = useRef(false);
+  const [checkingMpPayment, setCheckingMpPayment] = useState(false);
 
   // Configuración dinámica y monitores de seguridad (2 min llegada + desvío)
   const [driverExpCfg, setDriverExpCfg] = useState<any>({
@@ -142,6 +148,10 @@ export default function ActiveTripScreen() {
       }
     });
 
+    tripEndedRef.current = false;
+    let interval: ReturnType<typeof setInterval> | null = null;
+    let unsubMsgs: () => void = () => {};
+
     const unsub = onSnapshot(doc(db, 'trips', tripId), snap => {
       if (!snap.exists()) return;
       const data: any = { id: snap.id, ...snap.data() };
@@ -152,25 +162,54 @@ export default function ActiveTripScreen() {
           setRequirePin(data.requirePin);
         }
       }
-      // Si recién fue aceptado, pasarlo automáticamente a on_way sin pisar arrived o in_progress
-      if (data.status === 'accepted') {
-        updateDoc(doc(db, 'trips', tripId), { status: 'on_way', updatedAt: Timestamp.now() }).catch(() => {});
-      }
-      if (data.status === 'cancelled' && data.cancelledBy !== 'driver') {
+
+      if (data.status === 'cancelled') {
+        if (tripEndedRef.current) return;
+        tripEndedRef.current = true;
+        if (interval) {
+          clearInterval(interval);
+          interval = null;
+        }
+        unsub();
+        unsubMsgs();
         const uid = auth.currentUser?.uid;
         if (uid) {
           updateDoc(doc(db, 'drivers', uid), { currentTripId: null, updatedAt: Timestamp.now() }).catch(() => {});
           setDoc(doc(db, 'drivers_public', uid), { currentTripId: null, updatedAt: Timestamp.now() }, { merge: true }).catch(() => {});
         }
-        Alert.alert('Viaje cancelado', 'El pasajero o la central canceló el viaje.', [
-          { text: 'Volver al Panel', onPress: () => navigation.navigate('Dashboard') },
-        ]);
+        if (data.cancelledBy !== 'driver') {
+          Alert.alert(
+            'Viaje cancelado',
+            'El pasajero o la central canceló el viaje.',
+            [
+              {
+                text: 'Volver al Panel',
+                onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Dashboard' }] }),
+              },
+            ],
+            { cancelable: false }
+          );
+        }
+        return;
+      }
+
+      if (data.status === 'completed') {
+        tripEndedRef.current = true;
+        if (interval) {
+          clearInterval(interval);
+          interval = null;
+        }
+      }
+
+      // Solo avanzar a on_way cuando NO haya un cobro de Mercado Pago pendiente
+      if (data.status === 'accepted' && !isUnpaidMp(data)) {
+        updateDoc(doc(db, 'trips', tripId), { status: 'on_way', updatedAt: Timestamp.now() }).catch(() => {});
       }
     });
 
     // Suscripción en tiempo real a los mensajes del viaje
     const qMsgs = query(collection(db, 'trips', tripId, 'messages'), orderBy('createdAt', 'asc'));
-    const unsubMsgs = onSnapshot(qMsgs, snap => {
+    unsubMsgs = onSnapshot(qMsgs, snap => {
       const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setChatMessages(list);
       const passengerMsgs = list.filter((m: any) => m.senderRole === 'passenger');
@@ -184,17 +223,26 @@ export default function ActiveTripScreen() {
 
     // Tracking GPS frecuente (cada 4s) para alimentar aviso 2 min y desvío en ambas apps
     const trackLocation = async () => {
+      if (tripEndedRef.current) return;
       try {
         const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        if (tripEndedRef.current) return;
         const coords = { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
         setDriverLocation(coords);
         await updateDoc(doc(db, 'trips', tripId), { driverLocation: coords });
       } catch {}
     };
     trackLocation();
-    const interval = setInterval(trackLocation, 4000);
+    interval = setInterval(trackLocation, 4000);
 
-    return () => { unsubDriverExp(); unsubSharedExp(); unsub(); unsubMsgs(); clearInterval(interval); };
+    return () => {
+      tripEndedRef.current = true;
+      unsubDriverExp();
+      unsubSharedExp();
+      unsub();
+      unsubMsgs();
+      if (interval) clearInterval(interval);
+    };
   }, [tripId]);
 
   // Inicializar PIN por defecto si la config del dashboard lo requiere
@@ -385,19 +433,42 @@ export default function ActiveTripScreen() {
     }
   };
 
+  const handleVerifyMpPayment = async () => {
+    if (checkingMpPayment) return;
+    setCheckingMpPayment(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      const res = await fetch(
+        `${API_BASE_URL}/api/checkout/verify-trip-payment?tripId=${encodeURIComponent(tripId)}`,
+        {
+          headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.paid) {
+        Alert.alert('¡Pago confirmado!', 'El pago de Mercado Pago se acreditó correctamente. Ya podés iniciar el traslado.');
+      } else {
+        Alert.alert(
+          'Todavía pendiente',
+          'El pasajero aún no completó el pago en Mercado Pago. Cuando lo abone se habilitará automáticamente.'
+        );
+      }
+    } catch {
+      Alert.alert('Sin conexión', 'No pudimos consultar el estado del pago con el servidor.');
+    } finally {
+      setCheckingMpPayment(false);
+    }
+  };
+
   const advanceStep = async () => {
     const currentStep = STEPS.find(s => s.status === trip?.status);
     if (!currentStep) return;
 
-    // Bloqueo previo: si el pago es por Mercado Pago, exigir confirmación antes de iniciar el viaje
-    if (
-      currentStep.next === 'in_progress' &&
-      trip?.paymentMethod === 'Mercado Pago' &&
-      trip?.paymentStatus !== 'paid'
-    ) {
+    // Bloqueo estricto: si el pago es por Mercado Pago, exigir acreditación antes de avanzar cualquier paso
+    if (isUnpaidMp(trip)) {
       Alert.alert(
         'Pago pendiente en Mercado Pago',
-        'El pasajero todavía no confirmó el pago del viaje. Esperá la confirmación automática antes de arrancar o cancelá el viaje si corresponde.',
+        'El pasajero todavía no confirmó el pago del viaje. Esperá la confirmación automática antes de ir a buscarlo o iniciar el viaje.',
         [{ text: 'Entendido', style: 'cancel' }]
       );
       return;
@@ -463,10 +534,18 @@ export default function ActiveTripScreen() {
       } else if (nextStatus === 'in_progress') {
         update.startedAt = Timestamp.now();
       } else if (nextStatus === 'completed') {
+        if (isUnpaidMp(trip)) {
+          Alert.alert(
+            'Pago pendiente en Mercado Pago',
+            'Este viaje está configurado con Mercado Pago y el pago todavía no figura acreditado.'
+          );
+          return;
+        }
         const finalPrice = Number(trip.estimatedPrice || trip.price || 0);
         const driverUid = auth.currentUser?.uid || trip?.driverId;
         const idToken = await auth.currentUser?.getIdToken().catch(() => null);
         let backendOk = false;
+        let resErrMsg = '';
 
         if (idToken) {
           try {
@@ -479,10 +558,25 @@ export default function ActiveTripScreen() {
               body: JSON.stringify({ tripId, finalPrice }),
             });
             backendOk = res.ok;
+            if (!res.ok) {
+              const errJson = await res.json().catch(() => ({}));
+              resErrMsg = errJson?.error || '';
+            }
           } catch {}
         }
 
         if (!backendOk) {
+          const isMercadoPagoTrip = String(trip?.paymentMethod || '')
+            .toLowerCase()
+            .includes('mercado');
+          if (isMercadoPagoTrip) {
+            Alert.alert(
+              'No se pudo cerrar el viaje',
+              resErrMsg || 'No se pudo verificar el pago de Mercado Pago con el servidor. Intentá nuevamente en unos segundos.'
+            );
+            return;
+          }
+
           const isCashTrip =
             !trip?.paymentMethod ||
             String(trip.paymentMethod).toLowerCase() === 'efectivo';
@@ -507,6 +601,8 @@ export default function ActiveTripScreen() {
             'El viaje finalizó, pero hubo demora sincronizando tu liquidación con el servidor. Revisá tu billetera en unos minutos.'
           );
         }
+
+        tripEndedRef.current = true;
 
         if (driverUid) {
           setDoc(
@@ -545,6 +641,7 @@ export default function ActiveTripScreen() {
           text: 'Sí, cancelar viaje',
           style: 'destructive',
           onPress: async () => {
+            tripEndedRef.current = true;
             setLoading(true);
             try {
               await updateDoc(doc(db, 'trips', tripId), {
@@ -565,8 +662,9 @@ export default function ActiveTripScreen() {
                   { merge: true }
                 ).catch(() => {});
               }
-              navigation.navigate('Dashboard');
+              navigation.reset({ index: 0, routes: [{ name: 'Dashboard' }] });
             } catch {
+              tripEndedRef.current = false;
               Alert.alert('Error', 'No se pudo cancelar el viaje.');
             } finally {
               setLoading(false);
@@ -844,51 +942,69 @@ export default function ActiveTripScreen() {
           </View>
         </View>
 
-        {/* Estado de Pago Mercado Pago (bloqueo previo a iniciar viaje) */}
-        {trip.paymentMethod === 'Mercado Pago' && (
+        {/* Estado de Pago Mercado Pago (bloqueo estricto previo a buscar/iniciar viaje) */}
+        {String(trip.paymentMethod || '').toLowerCase().includes('mercado') && (
           <View
             style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 10,
               padding: 12,
               borderRadius: 14,
               borderWidth: 1.5,
               borderColor: trip.paymentStatus === 'paid' ? '#86EFAC' : '#FCD34D',
               backgroundColor: trip.paymentStatus === 'paid' ? '#F0FDF4' : '#FFFBEB',
+              gap: 8,
             }}
           >
-            <Ionicons
-              name={trip.paymentStatus === 'paid' ? 'checkmark-circle' : 'time'}
-              size={22}
-              color={trip.paymentStatus === 'paid' ? '#16A34A' : '#D97706'}
-            />
-            <View style={{ flex: 1 }}>
-              <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: '800',
-                  color: trip.paymentStatus === 'paid' ? '#15803D' : '#B45309',
-                }}
-              >
-                {trip.paymentStatus === 'paid'
-                  ? trip.mpSplitApplied || trip.mpSplitConfirmed
-                    ? '✅ Pago confirmado en Mercado Pago (Split acreditado)'
-                    : '✅ Pago confirmado en Mercado Pago'
-                  : '⏳ Esperando pago del pasajero en Mercado Pago'}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: trip.paymentStatus === 'paid' ? '#166534' : '#92400E',
-                  marginTop: 2,
-                }}
-              >
-                {trip.paymentStatus === 'paid'
-                  ? 'Fondos verificados. Podés iniciar y completar el viaje con seguridad.'
-                  : 'Por seguridad, el botón "Iniciar viaje" se habilita automáticamente cuando el pasajero confirme el pago.'}
-              </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Ionicons
+                name={trip.paymentStatus === 'paid' ? 'checkmark-circle' : 'time'}
+                size={22}
+                color={trip.paymentStatus === 'paid' ? '#16A34A' : '#D97706'}
+              />
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '800',
+                    color: trip.paymentStatus === 'paid' ? '#15803D' : '#B45309',
+                  }}
+                >
+                  {trip.paymentStatus === 'paid'
+                    ? trip.mpSplitApplied || trip.mpSplitConfirmed
+                      ? '✅ Pago confirmado en Mercado Pago (Split acreditado)'
+                      : '✅ Pago confirmado en Mercado Pago'
+                    : '⏳ Esperando pago del pasajero en Mercado Pago'}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: trip.paymentStatus === 'paid' ? '#166534' : '#92400E',
+                    marginTop: 2,
+                  }}
+                >
+                  {trip.paymentStatus === 'paid'
+                    ? 'Fondos verificados. Podés ir al punto de encuentro e iniciar el viaje con seguridad.'
+                    : 'El pasajero recibió el botón de pago. No te desplaces hasta que figure acreditado aquí.'}
+                </Text>
+              </View>
             </View>
+            {trip.paymentStatus !== 'paid' && (
+              <TouchableOpacity
+                onPress={handleVerifyMpPayment}
+                disabled={checkingMpPayment}
+                style={{
+                  backgroundColor: '#FEF3C7',
+                  borderWidth: 1,
+                  borderColor: '#F59E0B',
+                  borderRadius: 10,
+                  paddingVertical: 8,
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#92400E' }}>
+                  {checkingMpPayment ? 'Consultando Mercado Pago...' : 'Verificar pago ahora'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
@@ -898,9 +1014,7 @@ export default function ActiveTripScreen() {
             style={[
               styles.actionBtn,
               currentStep.next === 'completed' && styles.actionBtnComplete,
-              currentStep.next === 'in_progress' &&
-                trip.paymentMethod === 'Mercado Pago' &&
-                trip.paymentStatus !== 'paid' && { backgroundColor: '#94A3B8' },
+              isUnpaidMp(trip) && { backgroundColor: '#94A3B8' },
             ]}
             onPress={advanceStep}
             disabled={loading}>
@@ -910,9 +1024,7 @@ export default function ActiveTripScreen() {
               <>
                 <Ionicons
                   name={
-                    currentStep.next === 'in_progress' &&
-                    trip.paymentMethod === 'Mercado Pago' &&
-                    trip.paymentStatus !== 'paid'
+                    isUnpaidMp(trip)
                       ? 'lock-closed'
                       : currentStep.next === 'completed'
                         ? 'checkmark-done'
@@ -920,9 +1032,7 @@ export default function ActiveTripScreen() {
                   }
                   size={20} color={Colors.white} />
                 <Text style={styles.actionBtnText}>
-                  {currentStep.next === 'in_progress' &&
-                  trip.paymentMethod === 'Mercado Pago' &&
-                  trip.paymentStatus !== 'paid'
+                  {isUnpaidMp(trip)
                     ? 'Esperando pago Mercado Pago...'
                     : currentStep.action}
                 </Text>

@@ -263,6 +263,7 @@ export default function HomeScreen() {
   const activeSafetyAlertIdRef = useRef<string | null>(null);
   const deviationDismissedTripRef = useRef<string | null>(null);
   const lastAssignedTripShownRef = useRef<string | null>(null);
+  const lastAutoOpenedMpTripRef = useRef<string | null>(null);
   const lastCompletedAudioTripRef = useRef<string | null>(null);
   const lastAssignedNotifiedTripRef = useRef<string | null>(null);
 
@@ -2140,8 +2141,13 @@ export default function HomeScreen() {
           searchTimerRef.current = null;
         }
 
-        const isNewAccepted = lastTripStatusRef.current !== 'accepted' && data.status === 'accepted';
         const prevStatus = lastTripStatusRef.current;
+        const isFirstAssignment =
+          prevStatus === 'searching' ||
+          prevStatus === null ||
+          (prevStatus !== 'accepted' && data.status === 'accepted');
+        const needsMpPayment =
+          data.paymentMethod === 'Mercado Pago' && data.paymentStatus !== 'paid';
         lastTripStatusRef.current = data.status;
 
         let fallbackDriverDoc: any = null;
@@ -2195,37 +2201,56 @@ export default function HomeScreen() {
         setActiveTrip({ id: snap.id, ...data });
         setRequestFlowStep('active');
 
-        if (isNewAccepted || (prevStatus === null && data.status === 'accepted')) {
-          if (data.paymentMethod === 'Mercado Pago' && data.paymentStatus === 'awaiting_payment') {
-            showOverlayNotification('Conductor asignado. Confirmá el pago en Mercado Pago para iniciar el viaje.');
+        if (isFirstAssignment) {
+          if (needsMpPayment) {
+            showOverlayNotification('¡Conductor asignado! Abriendo Mercado Pago para confirmar tu viaje...');
+            playNotificationSoundAndVibrate();
+            if (lastAutoOpenedMpTripRef.current !== snap.id) {
+              lastAutoOpenedMpTripRef.current = snap.id;
+              setTimeout(() => {
+                handlePayTripWithMercadoPago({ id: snap.id, ...data });
+              }, 450);
+            }
           } else {
             showOverlayNotification(
               `¡Viaje aceptado! ${driverDetailsObj.name} (⭐ ${driverDetailsObj.rating}) está en camino en ${driverDetailsObj.model} · Dominio: ${maskedPlateVal}`
             );
+            playNotificationSoundAndVibrate();
+            playPassengerDriverAssignedPrompt();
+
+            if (expConfig.driverAssignedModal.enabled && lastAssignedTripShownRef.current !== snap.id) {
+              lastAssignedTripShownRef.current = snap.id;
+              setDriverAssignedModalVisible(true);
+            }
+
+            if (expConfig.driverAssignedModal.enabled && lastAssignedNotifiedTripRef.current !== snap.id) {
+              lastAssignedNotifiedTripRef.current = snap.id;
+              if (AppState.currentState !== 'active') {
+                presentLocalNotification({
+                  title: expConfig.driverAssignedModal.title || '¡Tu conductor está en camino!',
+                  body: `${driverDetailsObj.name} (⭐ ${driverDetailsObj.rating} · ${driverDetailsObj.totalTrips} viajes) va en ${driverDetailsObj.brand} ${driverDetailsObj.vehicleModelName} ${driverDetailsObj.color} · Dominio ${maskedPlateVal}. Tocá para ver foto de perfil y vehículo.`,
+                  channelId: 'trip_updates',
+                  imageUrl: driverDetailsObj.avatar || driverDetailsObj.carPhoto || undefined,
+                  data: {
+                    category: 'driver_assigned',
+                    tripId: snap.id,
+                    driver: driverDetailsObj,
+                  },
+                });
+              }
+            }
           }
+        } else if (
+          data.paymentMethod === 'Mercado Pago' &&
+          data.paymentStatus === 'paid' &&
+          lastAssignedTripShownRef.current !== snap.id
+        ) {
+          showOverlayNotification('¡Pago con Mercado Pago acreditado ✓! Tu conductor está en camino.');
           playNotificationSoundAndVibrate();
           playPassengerDriverAssignedPrompt();
-
-          if (expConfig.driverAssignedModal.enabled && lastAssignedTripShownRef.current !== snap.id) {
+          if (expConfig.driverAssignedModal.enabled) {
             lastAssignedTripShownRef.current = snap.id;
             setDriverAssignedModalVisible(true);
-          }
-
-          if (expConfig.driverAssignedModal.enabled && lastAssignedNotifiedTripRef.current !== snap.id) {
-            lastAssignedNotifiedTripRef.current = snap.id;
-            if (AppState.currentState !== 'active') {
-              presentLocalNotification({
-                title: expConfig.driverAssignedModal.title || '¡Tu conductor está en camino!',
-                body: `${driverDetailsObj.name} (⭐ ${driverDetailsObj.rating} · ${driverDetailsObj.totalTrips} viajes) va en ${driverDetailsObj.brand} ${driverDetailsObj.vehicleModelName} ${driverDetailsObj.color} · Dominio ${maskedPlateVal}. Tocá para ver foto de perfil y vehículo.`,
-                channelId: 'trip_updates',
-                imageUrl: driverDetailsObj.avatar || driverDetailsObj.carPhoto || undefined,
-                data: {
-                  category: 'driver_assigned',
-                  tripId: snap.id,
-                  driver: driverDetailsObj,
-                },
-              });
-            }
           }
         } else if (data.status === 'arrived' && prevStatus !== 'arrived') {
           showOverlayNotification("¡Tu conductor ha llegado! Te espera en el punto de encuentro.");
@@ -2983,79 +3008,7 @@ export default function HomeScreen() {
           {/* 50% Inferior: Panel de información y deslizable */}
           <View style={[styles.bottomHalfContainer, { paddingBottom: insets.bottom }]}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.bottomHalfScrollContent}>
-              {/* Tarjeta del Chofer Asignado y Vehículo */}
-              <View style={styles.driverTrackingCard}>
-                <View style={styles.driverPanelHeader}>
-                  {driverDetails.avatar || driverDetails.photoUrl ? (
-                    <Image
-                      source={{ uri: driverDetails.avatar || driverDetails.photoUrl }}
-                      style={styles.driverAvatarImg}
-                    />
-                  ) : (
-                    <View style={[styles.driverAvatarImg, { backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' }]}>
-                      <Text style={{ color: Colors.white, fontSize: 22, fontFamily: 'Quicksand-Bold' }}>
-                        {formatDriverName(driverDetails.name).charAt(0).toUpperCase()}
-                      </Text>
-                    </View>
-                  )}
-                  <View style={styles.driverInfoCol}>
-                    <Text style={styles.driverNameLabel}>{formatDriverName(driverDetails.name)}</Text>
-                    <Text style={styles.driverCarPlate}>
-                      {driverDetails.model || 'Vehículo Habilitado'} · Dominio:{' '}
-                      <Text style={{ fontFamily: 'Quicksand-Bold', color: Colors.primary }}>
-                        {formatPlate(driverDetails.plate, expConfig.driverAssignedModal.maskPlateVisibleLastChars)}
-                      </Text>
-                    </Text>
-                    <Text style={styles.driverRatingText}>
-                      ⭐ {driverDetails.rating || '5.0'} · <Text style={{ color: Colors.textMuted }}>{driverDetails.totalTrips ?? 0} viajes realizados</Text>
-                    </Text>
-                  </View>
-                </View>
-
-                {driverDetails.carPhoto ? (
-                  <View style={{ marginTop: 6 }}>
-                    <Text style={{ fontSize: 10, fontFamily: 'Quicksand-Bold', color: Colors.textMuted, marginBottom: 4 }}>
-                      Foto real del vehículo ({formatPlate(driverDetails.plate, expConfig.driverAssignedModal.maskPlateVisibleLastChars)}):
-                    </Text>
-                    <Image source={{ uri: driverDetails.carPhoto }} style={styles.carPhotoTrackingImg} />
-                  </View>
-                ) : null}
-
-                {/* PIN de Seguridad para abordar (Opcional) */}
-                <View style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  backgroundColor: '#F0FDF4',
-                  borderWidth: 1.5,
-                  borderColor: '#86EFAC',
-                  borderRadius: 12,
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  marginTop: 10
-                }}>
-                  <View style={{ flex: 1, paddingRight: 8 }}>
-                    <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Bold', color: '#15803D' }}>
-                      🔑 PIN DE ABORDAJE (OPCIONAL)
-                    </Text>
-                    <Text style={{ fontSize: 10, fontFamily: 'Quicksand-Medium', color: '#166534', marginTop: 1 }}>
-                      Dictáselo al chofer solo si te lo solicita antes de arrancar.
-                    </Text>
-                  </View>
-                  <View style={{
-                    backgroundColor: '#16A34A',
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderRadius: 8,
-                  }}>
-                    <Text style={{ fontSize: 15, fontFamily: 'Quicksand-Bold', color: '#FFFFFF', letterSpacing: 2 }}>
-                      {activeTrip?.securityPin || '----'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              {/* Pago Previo con Mercado Pago (Estilo Uber — antes de iniciar el viaje) */}
+              {/* Pago Previo con Mercado Pago ARRIBA DE TODO (inmediatamente visible sin scrollear) */}
               {(activeTrip?.paymentMethod === 'Mercado Pago' || selectedPayment === 'Mercado Pago') && (
                 activeTrip?.paymentStatus === 'paid' ? (
                   <View
@@ -3143,6 +3096,78 @@ export default function HomeScreen() {
                   </View>
                 )
               )}
+
+              {/* Tarjeta del Chofer Asignado y Vehículo */}
+              <View style={styles.driverTrackingCard}>
+                <View style={styles.driverPanelHeader}>
+                  {driverDetails.avatar || driverDetails.photoUrl ? (
+                    <Image
+                      source={{ uri: driverDetails.avatar || driverDetails.photoUrl }}
+                      style={styles.driverAvatarImg}
+                    />
+                  ) : (
+                    <View style={[styles.driverAvatarImg, { backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' }]}>
+                      <Text style={{ color: Colors.white, fontSize: 22, fontFamily: 'Quicksand-Bold' }}>
+                        {formatDriverName(driverDetails.name).charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={styles.driverInfoCol}>
+                    <Text style={styles.driverNameLabel}>{formatDriverName(driverDetails.name)}</Text>
+                    <Text style={styles.driverCarPlate}>
+                      {driverDetails.model || 'Vehículo Habilitado'} · Dominio:{' '}
+                      <Text style={{ fontFamily: 'Quicksand-Bold', color: Colors.primary }}>
+                        {formatPlate(driverDetails.plate, expConfig.driverAssignedModal.maskPlateVisibleLastChars)}
+                      </Text>
+                    </Text>
+                    <Text style={styles.driverRatingText}>
+                      ⭐ {driverDetails.rating || '5.0'} · <Text style={{ color: Colors.textMuted }}>{driverDetails.totalTrips ?? 0} viajes realizados</Text>
+                    </Text>
+                  </View>
+                </View>
+
+                {driverDetails.carPhoto ? (
+                  <View style={{ marginTop: 6 }}>
+                    <Text style={{ fontSize: 10, fontFamily: 'Quicksand-Bold', color: Colors.textMuted, marginBottom: 4 }}>
+                      Foto real del vehículo ({formatPlate(driverDetails.plate, expConfig.driverAssignedModal.maskPlateVisibleLastChars)}):
+                    </Text>
+                    <Image source={{ uri: driverDetails.carPhoto }} style={styles.carPhotoTrackingImg} />
+                  </View>
+                ) : null}
+
+                {/* PIN de Seguridad para abordar (Opcional) */}
+                <View style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  backgroundColor: '#F0FDF4',
+                  borderWidth: 1.5,
+                  borderColor: '#86EFAC',
+                  borderRadius: 12,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  marginTop: 10
+                }}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Bold', color: '#15803D' }}>
+                      🔑 PIN DE ABORDAJE (OPCIONAL)
+                    </Text>
+                    <Text style={{ fontSize: 10, fontFamily: 'Quicksand-Medium', color: '#166534', marginTop: 1 }}>
+                      Dictáselo al chofer solo si te lo solicita antes de arrancar.
+                    </Text>
+                  </View>
+                  <View style={{
+                    backgroundColor: '#16A34A',
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: 8,
+                  }}>
+                    <Text style={{ fontSize: 15, fontFamily: 'Quicksand-Bold', color: '#FFFFFF', letterSpacing: 2 }}>
+                      {activeTrip?.securityPin || '----'}
+                    </Text>
+                  </View>
+                </View>
+              </View>
 
               {/* Controles de Viaje (Fila Horizontal) */}
               <View style={styles.tripControlsRow}>
