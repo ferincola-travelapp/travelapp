@@ -10,6 +10,7 @@ import {
   getValidDriverMpToken,
   verifyTripCheckoutSig,
 } from '@/lib/mp-oauth';
+import { issueAndSendTripReceipt } from '@/lib/receipt-mailer';
 
 // GET /api/checkout/verify-trip-payment?tripId=...&payment_id=...&sig=...
 // Requiere Bearer token del participante/admin O firma HMAC ?sig= generada al crear la preferencia.
@@ -159,16 +160,43 @@ export async function GET(req: NextRequest) {
       const alreadyPaidTrip =
         trip.paymentStatus === 'paid' && String(trip.mpPaymentId || '') === mpIdStr;
 
+      const nowVerifyTs = Date.now();
       await adminAwareUpdateDoc('trips', tripId, {
+        ...(trip.channel === 'window_qr'
+          ? {
+              status: 'completed',
+              completedAt: trip.completedAt || nowVerifyTs,
+            }
+          : {}),
         paymentStatus: 'paid',
         mpPaymentId: mpIdStr,
         paymentId: mpIdStr,
         mpPaymentMethodDetail: paymentMethodDetail,
         mpSplitConfirmed: Boolean(trip.mpSplitApplied),
-        paidAt: Date.now(),
+        paidAt: nowVerifyTs,
       }).catch((err) => {
         console.warn('[verify-trip-payment] Error actualizando trip:', err);
       });
+
+      if (
+        !alreadyPaidTrip &&
+        trip.channel === 'window_qr' &&
+        String(trip.passengerEmail || '').includes('@')
+      ) {
+        issueAndSendTripReceipt({
+          tripId,
+          passengerEmail: String(trip.passengerEmail),
+          passengerName: String(trip.passengerName || 'Pasajero TravelCab'),
+          amount: Number(paidAmount || expectedFare || 0),
+          origin: String(trip.origin || 'Pago QR en Unidad TravelCab'),
+          destination: String(trip.destination || 'Cobro Directo Ventanilla'),
+          driverName: String(trip.driverName || 'Conductor Oficial TravelCab'),
+          vehiclePlate: String(trip.vehiclePlate || ''),
+          paymentMethod: `Mercado Pago (${paymentMethodDetail})`,
+        }).catch((mailErr) => {
+          console.warn('[verify-trip-payment] No se pudo emitir comprobante QR:', mailErr);
+        });
+      }
 
       if (!alreadyPaidTrip) {
         const feeAmount = Number(

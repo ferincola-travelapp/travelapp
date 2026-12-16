@@ -10,7 +10,7 @@ import {
 } from '@/lib/legal-content';
 import { OtaPromoPushPop } from '@/components/ota/OtaPromoPushPop';
 import dynamic from 'next/dynamic';
-import { collection, onSnapshot, query, where, doc, addDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, onSnapshot, query, where, doc, addDoc, setDoc, updateDoc, Timestamp, getDoc } from 'firebase/firestore';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { db, auth } from '@/lib/firebase';
 import { MUTariff, VehicleCategory } from '@/types/logistics';
@@ -593,13 +593,15 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
     driverInfo: any;
     amount: number;
     paymentUrl: string;
+    verifyingPayment?: boolean;
   }>({
     isOpen: false,
     tripId: '',
     status: 'searching',
     driverInfo: null,
     amount: 0,
-    paymentUrl: ''
+    paymentUrl: '',
+    verifyingPayment: false
   });
 
   // Alerta de sonido y vibración controlada (detención automática para no quedar tildado)
@@ -959,29 +961,68 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
     const formattedPrice = formatCurrency(priceAmount);
     setCalculatedPrice(formattedPrice);
 
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      alert('Iniciá sesión en tu cuenta TravelApp para pedir un móvil en vivo y seguir tu viaje en tiempo real.');
+      return;
+    }
+
+    const baseOriginCoords = pickupCoords || { lat: -26.8241, lng: -65.2226 };
+    const baseDestCoords = dropoffCoords || { lat: -26.8241, lng: -65.2226 };
+    const normalizedOriginCoords = {
+      lat: baseOriginCoords.lat,
+      lng: baseOriginCoords.lng,
+      latitude: baseOriginCoords.lat,
+      longitude: baseOriginCoords.lng,
+    };
+    const normalizedDestCoords = {
+      lat: baseDestCoords.lat,
+      lng: baseDestCoords.lng,
+      latitude: baseDestCoords.lat,
+      longitude: baseDestCoords.lng,
+    };
+
     setLoadingPayment(true);
     try {
-      // 1. Crear el viaje en la base de datos de Firestore
+      const idToken = await currentUser.getIdToken().catch(() => null);
+
+      // 1. Crear el viaje en Firestore alineado 100% con la App Móvil
       const tripsRef = collection(db, 'trips');
       const tripDocRef = await addDoc(tripsRef, {
-        passengerName,
-        passengerPhone,
+        passengerId: currentUser.uid,
+        userId: currentUser.uid,
+        passengerName: passengerName || currentUser.displayName || 'Pasajero Web',
+        passengerEmail: currentUser.email || '',
+        passengerPhone: passengerPhone || '',
         origin: pickupLocation,
         destination: dropoffLocation,
-        originCoords: pickupCoords || { lat: -34.6037, lng: -58.3816 },
-        destinationCoords: dropoffCoords || { lat: -34.6037, lng: -58.3816 },
-        status: 'Buscando Chofer',
+        originCoords: normalizedOriginCoords,
+        destinationCoords: normalizedDestCoords,
+        status: 'searching',
         price: priceAmount,
-        distanceKm: distanceKm || 8.5,
-        durationMinutes: durationMin || 15,
+        estimatedPrice: priceAmount,
+        distanceKm: distanceKm || 4.5,
+        durationMinutes: durationMin || 12,
         serviceType: modality,
         seats: modality === 'ARC' ? selectedSeats : 1,
         paymentMethod: paymentMethod,
         paymentStatus: paymentMethod === 'Efectivo' ? 'pending' : 'awaiting_payment',
         category: vehicle.id || 'estandar',
-        createdAt: Date.now(),
-        source: 'landing_page_booking'
+        createdAt: Timestamp.now(),
+        source: 'web_dispatcher'
       });
+
+      // Disparar alerta push de prioridad máxima a conductores online cercanos
+      if (idToken) {
+        fetch('/api/trips/dispatch-push', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ tripId: tripDocRef.id }),
+        }).catch(() => {});
+      }
 
       // 2. Abrir el modal inteligente de búsqueda
       setSearchingDriverModal({
@@ -990,104 +1031,174 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
         status: 'searching',
         driverInfo: null,
         amount: priceAmount,
-        paymentUrl: ''
+        paymentUrl: '',
+        verifyingPayment: false
       });
 
       // 3. Escuchar el estado de asignación de chofer en tiempo real
       let currentPaymentUrlGenerated = false;
+      let whatsappOpened = false;
+      let enrichedDriverId = '';
+      let enrichedPublicDriver: Record<string, any> | null = null;
+
       const unsub = onSnapshot(doc(db, 'trips', tripDocRef.id), async (snap) => {
-        if (snap.exists()) {
-          const tripData = snap.data();
+        if (!snap.exists()) return;
+        const tripData = snap.data();
 
-          // A) Si un conductor acepta el viaje
-          if (tripData.status === 'accepted' || tripData.driverId) {
-            
-            // Si el método es Mercado Pago y aún está pendiente de pago
-            if (tripData.paymentMethod === 'Mercado Pago' && tripData.paymentStatus !== 'paid') {
-              if (tripData.paymentStatus === 'failed') {
-                setSearchingDriverModal(prev => ({ ...prev, status: 'failed' }));
-                unsub();
-                return;
-              }
-
-              // Generar link de Mercado Pago para el cobro si no se ha generado
-              if (!currentPaymentUrlGenerated) {
-                currentPaymentUrlGenerated = true;
-                try {
-                  const response = await fetch('/api/checkout/preference', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      amount: priceAmount,
-                      description: `Viaje TravelCab de ${pickupLocation} a ${dropoffLocation}`,
-                      passengerEmail: 'cliente_web@travelapp.ar',
-                      tripId: tripDocRef.id
-                    })
-                  });
-                  const data = await response.json();
-                  if (data.success && data.initPoint) {
-                    setSearchingDriverModal(prev => ({
-                      ...prev,
-                      status: 'payment_required',
-                      paymentUrl: data.initPoint,
-                      driverInfo: tripData
-                    }));
-                  }
-                } catch (err) {
-                  console.error('Error generando preferencia de pago:', err);
-                }
-              }
-            } else {
-              // Si ya está pagado o es en Efectivo, confirmar viaje y asignar conductor
-              setSearchingDriverModal(prev => ({
-                ...prev,
-                status: 'driver_assigned',
-                driverInfo: tripData
-              }));
-
-              // Formatear patente (dominio) tapando los 3 primeros caracteres
-              const rawPlate = tripData.vehiclePlate || 'AF123JK';
-              const maskedPlate = 'XXX ' + rawPlate.substring(Math.max(3, rawPlate.length - 3));
-
-              // Abrir confirmación por WhatsApp automáticamente enviada al Pasajero (Solicitante)
-              const modalityText = modality === 'MU' ? 'Movilidad Urbana (Privado)' : 'Auto Rural Compartido (ARC)';
-              const whatsappMsg = `¡Tu viaje en TravelCab está confirmado! 🚖\n\n` +
-                `👤 *Pasajero:* ${tripData.passengerName}\n` +
-                `🛣️ *Servicio:* ${modalityText}\n` +
-                `📍 *Origen:* ${tripData.origin}\n` +
-                `🏁 *Destino:* ${tripData.destination}\n\n` +
-                `🚘 *Vehículo:* ${tripData.vehicleModel || 'Fiat Cronos'} (Gris)\n` +
-                `🔢 *Patente:* ${maskedPlate}\n` +
-                `👨‍✈️ *Conductor:* ${tripData.driverName} (⭐ ${tripData.driverRating || '4.8'})\n` +
-                `💵 *Tarifa:* ${formatCurrency(tripData.price)} (${tripData.paymentMethod})\n\n` +
-                `_¡Tu conductor ya está en camino!_`;
-
-              const cleanPhone = tripData.passengerPhone.replace(/[^0-9]/g, '');
-              const whatsappUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(whatsappMsg)}`;
-              window.open(whatsappUrl, '_blank');
-
-              setDispatcherStep(3);
-              unsub();
+        // Enriquecer fotos/patente desde drivers_public si faltan en el doc del viaje
+        let mergedDriverInfo: Record<string, any> = { ...tripData };
+        if (tripData.driverId) {
+          if (enrichedDriverId !== tripData.driverId) {
+            enrichedDriverId = tripData.driverId;
+            try {
+              const pubSnap = await getDoc(doc(db, 'drivers_public', tripData.driverId));
+              enrichedPublicDriver = pubSnap.exists() ? pubSnap.data() : null;
+            } catch {
+              enrichedPublicDriver = null;
             }
           }
+          if (enrichedPublicDriver) {
+            mergedDriverInfo = {
+              ...mergedDriverInfo,
+              driverName: mergedDriverInfo.driverName || enrichedPublicDriver.name,
+              driverProfilePhoto:
+                mergedDriverInfo.driverProfilePhoto ||
+                enrichedPublicDriver.photoUrl ||
+                enrichedPublicDriver.profilePhoto ||
+                '',
+              driverCarPhoto:
+                mergedDriverInfo.driverCarPhoto ||
+                enrichedPublicDriver.vehiclePhotoUrl ||
+                '',
+              vehicleModel:
+                mergedDriverInfo.vehicleModel ||
+                enrichedPublicDriver.vehicleBrand ||
+                enrichedPublicDriver.vehicleModel ||
+                '',
+              vehiclePlate:
+                mergedDriverInfo.vehiclePlate || enrichedPublicDriver.vehiclePlate || '',
+              driverRating:
+                mergedDriverInfo.driverRating || enrichedPublicDriver.rating || '4.9',
+            };
+          }
+        }
 
-          // B) Si el estado de pago cambia a acreditado
-          if (tripData.paymentStatus === 'paid' && (tripData.status === 'accepted' || tripData.driverId)) {
+        // A) Si un conductor acepta el viaje
+        if (
+          tripData.status === 'accepted' ||
+          tripData.status === 'on_way' ||
+          tripData.status === 'arrived' ||
+          tripData.status === 'in_progress' ||
+          tripData.status === 'completed' ||
+          tripData.driverId
+        ) {
+          // Si el método es Mercado Pago y aún está pendiente de pago
+          if (tripData.paymentMethod === 'Mercado Pago' && tripData.paymentStatus !== 'paid') {
+            if (tripData.paymentStatus === 'failed') {
+              setSearchingDriverModal(prev => ({ ...prev, status: 'failed' }));
+              unsub();
+              return;
+            }
+
+            // Generar link de Mercado Pago con Bearer token oficial (Split automático)
+            if (!currentPaymentUrlGenerated) {
+              currentPaymentUrlGenerated = true;
+              try {
+                const freshToken = await auth.currentUser?.getIdToken().catch(() => idToken);
+                const response = await fetch('/api/checkout/preference', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(freshToken ? { Authorization: `Bearer ${freshToken}` } : {}),
+                  },
+                  body: JSON.stringify({
+                    amount: priceAmount,
+                    description: `Viaje TravelCab de ${pickupLocation} a ${dropoffLocation}`,
+                    passengerEmail: auth.currentUser?.email || 'pagos@travelapp.ar',
+                    tripId: tripDocRef.id,
+                    businessUnit: 'travelcab',
+                  })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (response.ok && data.success && data.initPoint) {
+                  setSearchingDriverModal(prev => ({
+                    ...prev,
+                    status: 'payment_required',
+                    paymentUrl: data.initPoint,
+                    driverInfo: mergedDriverInfo
+                  }));
+                } else if (tripData.driverId) {
+                  // Fallback seguro al link directo de cobro QR del chofer
+                  setSearchingDriverModal(prev => ({
+                    ...prev,
+                    status: 'payment_required',
+                    paymentUrl: `/pagar/${encodeURIComponent(tripData.driverId)}`,
+                    driverInfo: mergedDriverInfo
+                  }));
+                }
+              } catch (err) {
+                console.error('Error generando preferencia de pago:', err);
+              }
+            }
+          } else {
+            // Si ya está pagado o es en Efectivo, confirmar viaje y asignar conductor
             setSearchingDriverModal(prev => ({
               ...prev,
               status: 'driver_assigned',
-              driverInfo: tripData
+              driverInfo: mergedDriverInfo
             }));
-          }
 
-          // C) Si el pago falla
-          if (tripData.paymentStatus === 'failed') {
-            setSearchingDriverModal(prev => ({
-              ...prev,
-              status: 'failed'
-            }));
-            unsub();
+            if (!whatsappOpened) {
+              whatsappOpened = true;
+              const rawPlate = mergedDriverInfo.vehiclePlate || 'TAXI';
+              const maskedPlate =
+                rawPlate.length > 3
+                  ? 'XXX ' + rawPlate.substring(rawPlate.length - 3)
+                  : rawPlate;
+              const modalityText =
+                modality === 'MU'
+                  ? 'Movilidad Urbana (Privado)'
+                  : 'Auto Rural Compartido (ARC)';
+              const whatsappMsg =
+                `¡Tu viaje en TravelCab está confirmado! 🚖\n\n` +
+                `👤 *Pasajero:* ${tripData.passengerName || passengerName}\n` +
+                `🛣️ *Servicio:* ${modalityText}\n` +
+                `📍 *Origen:* ${tripData.origin}\n` +
+                `🏁 *Destino:* ${tripData.destination}\n\n` +
+                `🚘 *Vehículo:* ${mergedDriverInfo.vehicleModel || 'Móvil Habilitado'}\n` +
+                `🔢 *Patente:* ${maskedPlate}\n` +
+                `👨‍✈️ *Conductor:* ${mergedDriverInfo.driverName || 'Conductor Oficial'} (⭐ ${mergedDriverInfo.driverRating || '4.9'})\n` +
+                `💵 *Tarifa:* ${formatCurrency(tripData.price || priceAmount)} (${tripData.paymentMethod})\n\n` +
+                `_¡Tu conductor ya está en camino!_`;
+
+              const cleanPhone = String(tripData.passengerPhone || passengerPhone || '').replace(/[^0-9]/g, '');
+              if (cleanPhone) {
+                const whatsappUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(whatsappMsg)}`;
+                window.open(whatsappUrl, '_blank');
+              }
+              setDispatcherStep(3);
+            }
           }
+        }
+
+        // B) Si el estado de pago cambia a acreditado
+        if (tripData.paymentStatus === 'paid' && (tripData.status === 'accepted' || tripData.driverId)) {
+          setSearchingDriverModal(prev => ({
+            ...prev,
+            status: 'driver_assigned',
+            driverInfo: mergedDriverInfo
+          }));
+        }
+
+        // C) Si el viaje se canceló o el pago falló
+        if (tripData.paymentStatus === 'failed' || tripData.status === 'cancelled') {
+          setSearchingDriverModal(prev => ({
+            ...prev,
+            status: 'failed'
+          }));
+          unsub();
+        } else if (tripData.status === 'completed') {
+          unsub();
         }
       });
 
@@ -2738,8 +2849,40 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                   >
                     Pagar con Mercado Pago
                   </a>
+
+                  <button
+                    type="button"
+                    disabled={searchingDriverModal.verifyingPayment}
+                    onClick={async () => {
+                      setSearchingDriverModal(prev => ({ ...prev, verifyingPayment: true }));
+                      try {
+                        const tok = await auth.currentUser?.getIdToken().catch(() => null);
+                        const res = await fetch(
+                          `/api/checkout/verify-trip-payment?tripId=${encodeURIComponent(searchingDriverModal.tripId)}`,
+                          {
+                            headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+                          }
+                        );
+                        const data = await res.json().catch(() => ({}));
+                        if (data?.paid) {
+                          setSearchingDriverModal(prev => ({
+                            ...prev,
+                            status: 'driver_assigned',
+                            verifyingPayment: false,
+                          }));
+                        } else {
+                          setSearchingDriverModal(prev => ({ ...prev, verifyingPayment: false }));
+                        }
+                      } catch {
+                        setSearchingDriverModal(prev => ({ ...prev, verifyingPayment: false }));
+                      }
+                    }}
+                    className="w-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-extrabold py-3 rounded-2xl hover:bg-emerald-100 transition-all text-center text-xs uppercase tracking-wider disabled:opacity-60"
+                  >
+                    {searchingDriverModal.verifyingPayment ? 'Verificando acreditación...' : 'Ya pagué — Verificar estado'}
+                  </button>
                   
-                  {/* Botón exclusivo de pruebas/desarrollo */}
+                  {/* Cancelar solicitud */}
                   <button
                     onClick={async () => {
                       try {
@@ -2765,42 +2908,60 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                 </div>
 
                 <div>
-                  <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">¡Viaje Confirmado!</h3>
-                  <p className="text-xs text-slate-500 mt-1">El conductor ya fue asignado y se notificó a tu teléfono.</p>
+                  <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">
+                    {searchingDriverModal.driverInfo?.status === 'completed'
+                      ? '¡Viaje Finalizado!'
+                      : '¡Viaje Confirmado!'}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {searchingDriverModal.driverInfo?.status === 'completed'
+                      ? 'Gracias por viajar con TravelCab. Podés descargar tu comprobante.'
+                      : 'El conductor ya fue asignado y está en camino.'}
+                  </p>
                 </div>
 
                 {/* Tarjeta del Conductor */}
                 <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 space-y-4">
                   <div className="flex items-center gap-3">
                     <img 
-                      src={searchingDriverModal.driverInfo?.driverProfilePhoto || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200"}
-                      className="h-14 w-14 rounded-full object-cover border border-slate-200 shadow-sm"
+                      src={searchingDriverModal.driverInfo?.driverProfilePhoto || "/assets/favicom.png"}
+                      className="h-14 w-14 rounded-full object-cover border border-slate-200 shadow-sm bg-white"
                       alt="Perfil"
                     />
                     <div className="text-left flex-1">
                       <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">Conductor Asignado</p>
-                      <p className="text-sm font-black text-slate-800">{searchingDriverModal.driverInfo?.driverName || 'Roberto Gómez'}</p>
-                      <p className="text-xs text-vial-orange font-extrabold">⭐ {searchingDriverModal.driverInfo?.driverRating || '4.8'} Reputación</p>
+                      <p className="text-sm font-black text-slate-800">{searchingDriverModal.driverInfo?.driverName || 'Conductor Oficial'}</p>
+                      <p className="text-xs text-vial-orange font-extrabold">⭐ {searchingDriverModal.driverInfo?.driverRating || '4.9'} Reputación</p>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-3 border-t border-slate-200/60 pt-3">
                     <img 
-                      src={searchingDriverModal.driverInfo?.driverCarPhoto || "https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&q=80&w=400"}
-                      className="h-14 w-20 rounded-xl object-cover border border-slate-200 shadow-sm"
+                      src={searchingDriverModal.driverInfo?.driverCarPhoto || "/assets/favicom.png"}
+                      className="h-14 w-20 rounded-xl object-cover border border-slate-200 shadow-sm bg-white"
                       alt="Vehículo"
                     />
                     <div className="text-left">
                       <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">Vehículo</p>
-                      <p className="text-xs font-black text-slate-800">{searchingDriverModal.driverInfo?.vehicleModel || 'Fiat Cronos (Gris)'}</p>
+                      <p className="text-xs font-black text-slate-800">{searchingDriverModal.driverInfo?.vehicleModel || 'Móvil Habilitado TravelCab'}</p>
                       <p className="text-xs font-extrabold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 mt-1 inline-block">
-                        Patente: XXX {searchingDriverModal.driverInfo?.vehiclePlate?.substring(Math.max(0, (searchingDriverModal.driverInfo?.vehiclePlate?.length || 7) - 3)) || '123'}
+                        Patente: XXX {searchingDriverModal.driverInfo?.vehiclePlate?.substring(Math.max(0, (searchingDriverModal.driverInfo?.vehiclePlate?.length || 7) - 3)) || '---'}
                       </p>
                     </div>
                   </div>
                 </div>
 
                 <div className="flex flex-col gap-2">
+                  {(searchingDriverModal.driverInfo?.status === 'completed' ||
+                    searchingDriverModal.driverInfo?.paymentStatus === 'paid') && (
+                    <Link
+                      href={`/recibo/trip_${encodeURIComponent(searchingDriverModal.tripId)}`}
+                      target="_blank"
+                      className="w-full bg-emerald-600 text-white font-black py-3.5 rounded-2xl shadow-lg hover:bg-emerald-700 transition-all text-center text-xs uppercase tracking-wider"
+                    >
+                      Ver / Imprimir Comprobante
+                    </Link>
+                  )}
                   <button
                     onClick={() => {
                       setSearchingDriverModal(prev => ({ ...prev, isOpen: false }));

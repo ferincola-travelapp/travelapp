@@ -1514,7 +1514,7 @@ export default function DashboardScreen() {
               <Image
                 source={{
                   uri: `https://api.qrserver.com/v1/create-qr-code/?size=300x300&ecc=H&margin=8&data=${encodeURIComponent(
-                    `travelapp:driver:${user?.uid || ''}:${(activeVehicle?.plate || 'TAXI').replace(/\s+/g, '')}`
+                    `https://www.travelapp.ar/pagar/${user?.uid || ''}`
                   )}`
                 }}
                 style={styles.qrCodeImage}

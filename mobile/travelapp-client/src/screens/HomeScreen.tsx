@@ -2617,20 +2617,29 @@ export default function HomeScreen() {
   // Vincular pasajero con chofer vía QR o código de ventanilla
   const handleLinkDriver = async (directCode?: string) => {
     if (!user?.uid) return;
-    const raw = (typeof directCode === 'string' && directCode ? directCode : driverCodeInput).trim().toUpperCase();
-    if (!raw) {
+    const rawOrig = (typeof directCode === 'string' && directCode ? directCode : driverCodeInput).trim();
+    const raw = rawOrig.toUpperCase();
+    if (!rawOrig) {
       Alert.alert('Código requerido', 'Por favor ingresá la patente o el código del chofer que figura en la ventanilla.');
       return;
     }
 
-    // Normalizar si viene con prefijo travelapp:driver:UID:PLATE
+    // Normalizar URL pública https://www.travelapp.ar/pagar/<uid> o prefijo legacy travelapp:driver:UID:PLATE
     let targetPlate = raw;
-    let targetUid = raw;
-    if (raw.includes(':')) {
-      const parts = raw.split(':');
+    let targetUid = rawOrig;
+    const qrUrlMatch = rawOrig.match(/\/pagar\/([^/?#]+)/i);
+    if (qrUrlMatch && qrUrlMatch[1]) {
+      try {
+        targetUid = decodeURIComponent(qrUrlMatch[1].trim());
+      } catch {
+        targetUid = qrUrlMatch[1].trim();
+      }
+      targetPlate = targetUid.toUpperCase();
+    } else if (rawOrig.includes(':')) {
+      const parts = rawOrig.split(':');
       if (parts.length >= 3) {
         targetUid = parts[2];
-        targetPlate = parts[3] || parts[2];
+        targetPlate = (parts[3] || parts[2]).toUpperCase();
       }
     }
 

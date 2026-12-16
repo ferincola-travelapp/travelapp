@@ -20,9 +20,32 @@ import {
   Save,
   ShieldCheck,
   AlertCircle,
+  Wallet,
+  Award,
+  Car,
+  QrCode,
+  Printer,
+  Phone,
+  Mail,
+  MessageCircle,
+  ExternalLink,
+  Copy,
+  Check,
+  MapPin,
+  Receipt,
 } from "lucide-react";
 import { onAuthStateChanged, signOut, User as FirebaseUser } from "firebase/auth";
-import { doc, getDoc, setDoc, Timestamp } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  setDoc,
+  Timestamp,
+  where,
+} from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 
 interface FamilyMember {
@@ -35,7 +58,44 @@ interface FamilyMember {
   dob: string;
 }
 
-type ProfileSection = "identity" | "family" | "fiscal" | "medical" | "prefs";
+type ProfileSection =
+  | "summary"
+  | "trips"
+  | "driver"
+  | "support"
+  | "identity"
+  | "family"
+  | "fiscal"
+  | "medical"
+  | "prefs";
+
+function toTimestampMs(raw: any): number {
+  if (typeof raw === "number") return raw;
+  if (raw && typeof raw.toMillis === "function") return raw.toMillis();
+  if (raw && typeof raw._seconds === "number") return raw._seconds * 1000;
+  return 0;
+}
+
+function formatArs(value: number): string {
+  return new Intl.NumberFormat("es-AR", {
+    style: "currency",
+    currency: "ARS",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(Number(value || 0));
+}
+
+function formatTripDate(raw: any): string {
+  const ms = toTimestampMs(raw);
+  if (!ms) return "Fecha reciente";
+  return new Intl.DateTimeFormat("es-AR", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(ms));
+}
 
 export default function PublicMiPerfilPage() {
   const router = useRouter();
@@ -43,8 +103,19 @@ export default function PublicMiPerfilPage() {
   const [authReady, setAuthReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [activeSection, setActiveSection] = useState<ProfileSection>("identity");
+  const [activeSection, setActiveSection] = useState<ProfileSection>("summary");
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  // Saldos, Puntos, Viajes y Perfil Conductor
+  const [rewardsPoints, setRewardsPoints] = useState<number>(0);
+  const [walletBalance, setWalletBalance] = useState<number>(0);
+  const [membershipTier, setMembershipTier] = useState<string>("Viajero");
+  const [userTrips, setUserTrips] = useState<any[]>([]);
+  const [userReceipts, setUserReceipts] = useState<any[]>([]);
+  const [driverProfile, setDriverProfile] = useState<any | null>(null);
+  const [driverTransactions, setDriverTransactions] = useState<any[]>([]);
+  const [driverTrips, setDriverTrips] = useState<any[]>([]);
+  const [copiedQrUrl, setCopiedQrUrl] = useState(false);
 
   // 1. Identidad y Domicilio
   const [fullName, setFullName] = useState("");
@@ -112,10 +183,23 @@ export default function PublicMiPerfilPage() {
       }
 
       try {
-        const snap = await getDoc(doc(db, "users", firebaseUser.uid));
-        if (snap.exists()) {
-          const data = snap.data();
+        const [userSnap, driverSnap, passengerTripsSnap, userReceiptsSnap] = await Promise.all([
+          getDoc(doc(db, "users", firebaseUser.uid)),
+          getDoc(doc(db, "drivers", firebaseUser.uid)).catch(() => null),
+          getDocs(
+            query(collection(db, "trips"), where("passengerId", "==", firebaseUser.uid), limit(30))
+          ).catch(() => null),
+          getDocs(
+            query(collection(db, "receipts"), where("userId", "==", firebaseUser.uid), limit(30))
+          ).catch(() => null),
+        ]);
+
+        if (userSnap.exists()) {
+          const data = userSnap.data();
           setFullName(data.customerName || firebaseUser.displayName || "");
+          setRewardsPoints(Number(data.rewardsPoints ?? data.travelPoints ?? data.points ?? 0));
+          setWalletBalance(Number(data.walletBalance ?? data.cashBalance ?? data.balance ?? 0));
+          setMembershipTier(String(data.membershipTier || data.customerStatus || "Viajero"));
           if (data.document) {
             setDocType(data.document.type || "DNI");
             setDocNumber(data.document.number || "");
@@ -175,6 +259,57 @@ export default function PublicMiPerfilPage() {
           }
         } else {
           setFullName(firebaseUser.displayName || "");
+        }
+
+        if (passengerTripsSnap && !passengerTripsSnap.empty) {
+          const sortedTrips = passengerTripsSnap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a: any, b: any) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt));
+          setUserTrips(sortedTrips);
+        } else {
+          setUserTrips([]);
+        }
+
+        if (userReceiptsSnap && !userReceiptsSnap.empty) {
+          const sortedReceipts = userReceiptsSnap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a: any, b: any) => toTimestampMs(b.issuedAt) - toTimestampMs(a.issuedAt));
+          setUserReceipts(sortedReceipts);
+        } else {
+          setUserReceipts([]);
+        }
+
+        if (driverSnap?.exists()) {
+          const drvData = { id: driverSnap.id, ...driverSnap.data() };
+          setDriverProfile(drvData);
+          const [drvTxSnap, drvTripsSnap] = await Promise.all([
+            getDocs(
+              query(collection(db, "drivers", firebaseUser.uid, "transactions"), limit(20))
+            ).catch(() => null),
+            getDocs(
+              query(collection(db, "trips"), where("driverId", "==", firebaseUser.uid), limit(25))
+            ).catch(() => null),
+          ]);
+          if (drvTxSnap && !drvTxSnap.empty) {
+            const txs = drvTxSnap.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a: any, b: any) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt));
+            setDriverTransactions(txs);
+          } else {
+            setDriverTransactions([]);
+          }
+          if (drvTripsSnap && !drvTripsSnap.empty) {
+            const dTrips = drvTripsSnap.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a: any, b: any) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt));
+            setDriverTrips(dTrips);
+          } else {
+            setDriverTrips([]);
+          }
+        } else {
+          setDriverProfile(null);
+          setDriverTransactions([]);
+          setDriverTrips([]);
         }
       } catch (err) {
         console.error("Error loading traveler profile:", err);
@@ -341,12 +476,25 @@ export default function PublicMiPerfilPage() {
   };
 
   const tabs: { id: ProfileSection; label: string; icon: React.ReactNode }[] = [
+    { id: "summary", label: "Resumen y Saldos", icon: <Wallet className="w-4 h-4" /> },
+    { id: "trips", label: `Viajes y Recibos (${userTrips.length})`, icon: <Receipt className="w-4 h-4" /> },
+    ...(driverProfile
+      ? [{ id: "driver" as ProfileSection, label: "Panel Conductor", icon: <Car className="w-4 h-4" /> }]
+      : []),
     { id: "identity", label: "Identidad", icon: <User className="w-4 h-4" /> },
     { id: "family", label: `Grupo Familiar (${familyMembers.length})`, icon: <Users className="w-4 h-4" /> },
     { id: "fiscal", label: "Fiscal / AFIP", icon: <FileText className="w-4 h-4" /> },
     { id: "medical", label: "Médico y Seguridad", icon: <HeartPulse className="w-4 h-4" /> },
     { id: "prefs", label: "Preferencias", icon: <Sliders className="w-4 h-4" /> },
+    { id: "support", label: "Contactos y Soporte", icon: <Phone className="w-4 h-4" /> },
   ];
+
+  const isEditableTab =
+    activeSection === "identity" ||
+    activeSection === "family" ||
+    activeSection === "fiscal" ||
+    activeSection === "medical" ||
+    activeSection === "prefs";
 
   return (
     <div className="min-h-screen bg-[#f4f6f9] flex flex-col">
@@ -477,6 +625,522 @@ export default function PublicMiPerfilPage() {
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6">
+              {activeSection === "summary" && (
+                <div className="space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div>
+                      <h2 className="text-base font-black text-[#0A2A5B]">
+                        Tu Ecosistema TravelApp
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Nivel actual: <strong className="text-[#FF5A19]">{membershipTier}</strong> · {user.email}
+                      </p>
+                    </div>
+                    {driverProfile && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection("driver")}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-extrabold hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <Car className="w-4 h-4" />
+                        <span>Cuenta Conductor Habilitada</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+                      <div className="flex items-center justify-between text-amber-700 mb-1">
+                        <span className="text-xs font-bold uppercase tracking-wider">Puntos Rewards</span>
+                        <Award className="w-4 h-4" />
+                      </div>
+                      <p className="text-2xl font-black text-[#0A2A5B]">
+                        {rewardsPoints.toLocaleString("es-AR")} pts
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Acumulados en viajes y experiencias
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4">
+                      <div className="flex items-center justify-between text-sky-700 mb-1">
+                        <span className="text-xs font-bold uppercase tracking-wider">Saldo Billetera</span>
+                        <Wallet className="w-4 h-4" />
+                      </div>
+                      <p className="text-2xl font-black text-[#0A2A5B]">
+                        {formatArs(walletBalance)}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Disponible para traslados y reservas
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                      <div className="flex items-center justify-between text-slate-600 mb-1">
+                        <span className="text-xs font-bold uppercase tracking-wider">Viajes Realizados</span>
+                        <Receipt className="w-4 h-4" />
+                      </div>
+                      <p className="text-2xl font-black text-[#0A2A5B]">
+                        {userTrips.length}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection("trips")}
+                        className="text-[11px] font-bold text-[#FF5A19] hover:underline mt-1 cursor-pointer"
+                      >
+                        Ver historial y recibos →
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+                    <Link
+                      href="/landing/travelcab"
+                      className="rounded-2xl border border-slate-200 hover:border-[#0A2A5B] p-4 flex items-center justify-between transition-colors bg-white"
+                    >
+                      <div>
+                        <p className="text-sm font-black text-[#0A2A5B]">Pedir TravelCab</p>
+                        <p className="text-[11px] text-slate-500">Cotizar y solicitar móvil en vivo</p>
+                      </div>
+                      <Car className="w-5 h-5 text-[#FF5A19]" />
+                    </Link>
+
+                    <Link
+                      href="/mi-reserva"
+                      className="rounded-2xl border border-slate-200 hover:border-[#0A2A5B] p-4 flex items-center justify-between transition-colors bg-white"
+                    >
+                      <div>
+                        <p className="text-sm font-black text-[#0A2A5B]">Reservas Turismo</p>
+                        <p className="text-[11px] text-slate-500">Seguir paquete o excursión</p>
+                      </div>
+                      <Plane className="w-5 h-5 text-[#0A2A5B]" />
+                    </Link>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection("identity")}
+                      className="rounded-2xl border border-slate-200 hover:border-[#0A2A5B] p-4 flex items-center justify-between text-left transition-colors bg-white cursor-pointer"
+                    >
+                      <div>
+                        <p className="text-sm font-black text-[#0A2A5B]">Ficha de Viajero ({progress}%)</p>
+                        <p className="text-[11px] text-slate-500">DNI, AFIP y grupo familiar</p>
+                      </div>
+                      <User className="w-5 h-5 text-[#0A2A5B]" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeSection === "trips" && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                    <h2 className="text-base font-black text-[#0A2A5B]">
+                      Mis Viajes y Comprobantes
+                    </h2>
+                    <Link
+                      href="/landing/travelcab"
+                      className="text-xs font-bold text-[#FF5A19] hover:underline"
+                    >
+                      + Solicitar nuevo viaje
+                    </Link>
+                  </div>
+
+                  {userTrips.length === 0 && userReceipts.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center space-y-2">
+                      <Receipt className="w-8 h-8 text-slate-400 mx-auto" />
+                      <p className="text-sm font-bold text-slate-700">Todavía no tenés viajes registrados</p>
+                      <p className="text-xs text-slate-500">
+                        Cuando realices viajes en TravelCab vas a ver acá tus trayectos y recibos oficiales listos para descargar o imprimir.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {userTrips.map((trip) => {
+                        const amount = Number(trip.finalPrice || trip.estimatedPrice || trip.price || 0);
+                        const canPrintReceipt =
+                          trip.status === "completed" || trip.paymentStatus === "paid";
+                        return (
+                          <div
+                            key={trip.id}
+                            className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[11px] font-bold text-slate-400">
+                                  {formatTripDate(trip.completedAt || trip.createdAt)}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                                    trip.status === "completed"
+                                      ? "bg-emerald-100 text-emerald-700"
+                                      : trip.status === "cancelled"
+                                      ? "bg-rose-100 text-rose-700"
+                                      : "bg-sky-100 text-sky-700"
+                                  }`}
+                                >
+                                  {trip.status || "En curso"}
+                                </span>
+                                <span className="text-[10px] font-bold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-full">
+                                  {trip.paymentMethod || "Efectivo"}
+                                </span>
+                              </div>
+                              <p className="text-xs font-extrabold text-[#0A2A5B] truncate flex items-center gap-1.5">
+                                <MapPin className="w-3.5 h-3.5 text-[#FF5A19] shrink-0" />
+                                <span>
+                                  {trip.origin || "Origen"} → {trip.destination || "Destino"}
+                                </span>
+                              </p>
+                              {trip.driverName && (
+                                <p className="text-[11px] text-slate-500">
+                                  Conductor: <strong>{trip.driverName}</strong>
+                                  {trip.vehiclePlate ? ` · Patente ${trip.vehiclePlate}` : ""}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center sm:flex-col sm:items-end justify-between gap-2 shrink-0">
+                              <span className="text-base font-black text-[#0A2A5B]">
+                                {formatArs(amount)}
+                              </span>
+                              {canPrintReceipt && (
+                                <Link
+                                  href={`/recibo/trip_${encodeURIComponent(trip.id)}`}
+                                  target="_blank"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0A2A5B] hover:bg-[#071f45] text-white text-[11px] font-bold transition-colors"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  <span>Ver Recibo</span>
+                                </Link>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeSection === "driver" && driverProfile && (
+                <div className="space-y-6">
+                  {(() => {
+                    const commBalance = Number(driverProfile.currentCommissionBalance || 0);
+                    const maxNeg = Number(driverProfile.maxNegativeBalance ?? -10000);
+                    const mpActive = Boolean(
+                      (driverProfile.mpLinked ||
+                        driverProfile.mercadoPagoLinked ||
+                        driverProfile.mpDriverUserId) &&
+                        driverProfile.mpStatus !== "reconnect_required"
+                    );
+                    const firstVehicle =
+                      Array.isArray(driverProfile.vehicles) && driverProfile.vehicles.length > 0
+                        ? driverProfile.vehicles[0]
+                        : null;
+                    const vBrand =
+                      firstVehicle?.brand ||
+                      driverProfile.vehicle?.make ||
+                      driverProfile.activeVehicle?.brand ||
+                      "Vehículo";
+                    const vModel =
+                      firstVehicle?.model ||
+                      driverProfile.vehicle?.model ||
+                      driverProfile.activeVehicle?.model ||
+                      "";
+                    const vPlate =
+                      firstVehicle?.plate ||
+                      driverProfile.vehicle?.licensePlate ||
+                      driverProfile.activeVehicle?.plate ||
+                      driverProfile.vehiclePlate ||
+                      "";
+                    const vPhoto =
+                      firstVehicle?.photoFrontUrl ||
+                      driverProfile.photoFrontUrl ||
+                      driverProfile.vehiclePhotoUrl ||
+                      "";
+                    const qrPayLink = `https://www.travelapp.ar/pagar/${user.uid}`;
+
+                    return (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                          <div>
+                            <h2 className="text-base font-black text-[#0A2A5B]">
+                              Panel de Conductor TravelCab
+                            </h2>
+                            <p className="text-xs text-slate-500">
+                              Estado: <strong className="text-emerald-600">{driverProfile.status || "Activo"}</strong>
+                              {driverProfile.supervisorCode ? ` · Supervisor: ${driverProfile.supervisorCode}` : ""}
+                            </p>
+                          </div>
+                          <Link
+                            href={`/imprimir/qr/${encodeURIComponent(user.uid)}`}
+                            target="_blank"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0A2A5B] hover:bg-[#071f45] text-white text-xs font-bold"
+                          >
+                            <QrCode className="w-4 h-4 text-[#FF5A19]" />
+                            <span>Imprimir Cartel QR</span>
+                          </Link>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                          <div
+                            className={`rounded-2xl border p-4 ${
+                              commBalance < 0
+                                ? "border-rose-200 bg-rose-50/70"
+                                : "border-emerald-200 bg-emerald-50/70"
+                            }`}
+                          >
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                              Saldo de Comisiones
+                            </span>
+                            <p
+                              className={`text-2xl font-black mt-1 ${
+                                commBalance < 0 ? "text-rose-700" : "text-emerald-700"
+                              }`}
+                            >
+                              {formatArs(commBalance)}
+                            </p>
+                            <p className="text-[11px] text-slate-500 mt-1">
+                              Tope negativo operativo: {formatArs(maxNeg)}
+                            </p>
+                          </div>
+
+                          <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                              Mercado Pago Split
+                            </span>
+                            <p className="text-lg font-black text-[#0A2A5B] mt-1">
+                              {mpActive ? "Vinculado · Split Activo" : "Pendiente / Reconectar"}
+                            </p>
+                            <p className="text-[11px] text-slate-500 mt-1">
+                              Cobros directos 85% / 15% desde la App o QR
+                            </p>
+                          </div>
+
+                          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                              Viajes Totales
+                            </span>
+                            <p className="text-2xl font-black text-[#0A2A5B] mt-1">
+                              {Number(driverProfile.totalTrips || driverTrips.length)}
+                            </p>
+                            <p className="text-[11px] text-slate-500 mt-1">
+                              Ganancias acumuladas: {formatArs(Number(driverProfile.totalEarnings || 0))}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Tarjeta Cobro QR Ventanilla + Vehículo */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                            <div className="flex items-center gap-2 text-sm font-black text-[#0A2A5B]">
+                              <QrCode className="w-4 h-4 text-[#FF5A19]" />
+                              <span>Cobro con QR de Ventanilla</span>
+                            </div>
+                            <p className="text-xs text-slate-600">
+                              Cualquier pasajero que escanee tu cartel desde la cámara del celular puede abonarte con Mercado Pago (Split automático).
+                            </p>
+                            <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-600">
+                              <span className="truncate flex-1">{qrPayLink}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(qrPayLink);
+                                  setCopiedQrUrl(true);
+                                  setTimeout(() => setCopiedQrUrl(false), 2000);
+                                }}
+                                className="inline-flex items-center gap-1 text-[#0A2A5B] font-bold shrink-0 cursor-pointer"
+                              >
+                                {copiedQrUrl ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span>Copiado</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>Copiar</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <Link
+                                href={`/imprimir/qr/${encodeURIComponent(user.uid)}`}
+                                target="_blank"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0A2A5B] text-white text-xs font-bold"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>Imprimir Cartel</span>
+                              </Link>
+                              <Link
+                                href={`/pagar/${encodeURIComponent(user.uid)}`}
+                                target="_blank"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#009EE3] text-white text-xs font-bold"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>Probar Link de Cobro</span>
+                              </Link>
+                            </div>
+                          </div>
+
+                          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 flex items-center gap-4">
+                            {vPhoto ? (
+                              <img
+                                src={vPhoto}
+                                alt={vBrand}
+                                className="w-24 h-20 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+                              />
+                            ) : (
+                              <div className="w-24 h-20 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                                <Car className="w-7 h-7 text-[#0A2A5B]" />
+                              </div>
+                            )}
+                            <div className="space-y-1 min-w-0">
+                              <p className="text-[11px] font-bold uppercase text-slate-400">
+                                Vehículo Asignado
+                              </p>
+                              <p className="text-sm font-black text-[#0A2A5B] truncate">
+                                {vBrand} {vModel}
+                              </p>
+                              {vPlate && (
+                                <span className="inline-block px-2.5 py-0.5 rounded-md bg-white border border-slate-300 font-mono text-xs font-black text-[#0A2A5B]">
+                                  {String(vPlate).toUpperCase()}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Últimos movimientos de comisión / viajes del chofer */}
+                        <div className="space-y-2">
+                          <h3 className="text-sm font-bold text-[#0A2A5B]">
+                            Últimos Movimientos de Billetera Conductor
+                          </h3>
+                          {driverTransactions.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              Aún no registrás movimientos de comisiones en esta cuenta.
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {driverTransactions.slice(0, 8).map((tx) => {
+                                const amt = Number(tx.amount || 0);
+                                return (
+                                  <div
+                                    key={tx.id}
+                                    className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="font-bold text-slate-800 truncate">
+                                        {tx.concept || tx.type || "Movimiento"}
+                                      </p>
+                                      <p className="text-[11px] text-slate-400">
+                                        {formatTripDate(tx.createdAt)}
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`font-black shrink-0 ${
+                                        amt >= 0 ? "text-emerald-600" : "text-rose-600"
+                                      }`}
+                                    >
+                                      {amt >= 0 ? `+${formatArs(amt)}` : formatArs(amt)}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {activeSection === "support" && (
+                <div className="space-y-6">
+                  <h2 className="text-base font-black text-[#0A2A5B] border-b border-slate-100 pb-2">
+                    Contactos, Ayuda y Legales
+                  </h2>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <a
+                      href="https://wa.me/5493812000712"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 flex items-center gap-3 hover:bg-emerald-100/70 transition-colors"
+                    >
+                      <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                        <MessageCircle className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-black text-[#0A2A5B]">WhatsApp Soporte & Travis 24/7</p>
+                        <p className="text-xs text-slate-600">+54 9 381 200-0712</p>
+                      </div>
+                    </a>
+
+                    <a
+                      href="mailto:hola@travelapp.ar"
+                      className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 flex items-center gap-3 hover:bg-sky-100/70 transition-colors"
+                    >
+                      <div className="w-10 h-10 rounded-xl bg-[#0A2A5B] text-white flex items-center justify-center shrink-0">
+                        <Mail className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-black text-[#0A2A5B]">Central de Atención y Flota</p>
+                        <p className="text-xs text-slate-600">hola@travelapp.ar</p>
+                      </div>
+                    </a>
+
+                    <a
+                      href="mailto:comprobantes@travelapp.ar"
+                      className="rounded-2xl border border-slate-200 bg-slate-50 p-4 flex items-center gap-3 hover:bg-slate-100 transition-colors"
+                    >
+                      <div className="w-10 h-10 rounded-xl bg-[#FF5A19] text-white flex items-center justify-center shrink-0">
+                        <Receipt className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-black text-[#0A2A5B]">Recibos y Comprobantes</p>
+                        <p className="text-xs text-slate-600">comprobantes@travelapp.ar</p>
+                      </div>
+                    </a>
+
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                      <p className="text-sm font-black text-[#0A2A5B]">TravelApp S.A.S.</p>
+                      <p className="text-xs text-slate-600 mt-1">
+                        CUIT 30-71922034-3 · San Miguel de Tucumán, Argentina.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 text-xs font-bold">
+                    <Link
+                      href="/terminos/travelcab"
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 text-[#0A2A5B] hover:bg-slate-200"
+                    >
+                      Términos TravelCab
+                    </Link>
+                    <Link
+                      href="/privacidad/travelcab"
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 text-[#0A2A5B] hover:bg-slate-200"
+                    >
+                      Privacidad Pasajeros
+                    </Link>
+                    <Link
+                      href="/privacidad/conductores"
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 text-[#0A2A5B] hover:bg-slate-200"
+                    >
+                      Privacidad Conductores
+                    </Link>
+                    <Link
+                      href="/eliminacion-de-datos"
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 text-rose-700 hover:bg-rose-50"
+                    >
+                      Eliminación de Datos
+                    </Link>
+                  </div>
+                </div>
+              )}
+
               {activeSection === "identity" && (
                 <div className="space-y-5">
                   <h2 className="text-base font-black text-[#0A2A5B] border-b border-slate-100 pb-2">
@@ -992,17 +1656,19 @@ export default function PublicMiPerfilPage() {
                 </div>
               )}
 
-              <div className="pt-4 border-t border-slate-100 flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleSaveProfile}
-                  disabled={saving}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FF5A19] hover:bg-[#e04d12] text-white font-bold text-sm shadow-md transition-all disabled:opacity-60 cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>{saving ? "Guardando..." : "Guardar Perfil Completo"}</span>
-                </button>
-              </div>
+              {isEditableTab && (
+                <div className="pt-4 border-t border-slate-100 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveProfile}
+                    disabled={saving}
+                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FF5A19] hover:bg-[#e04d12] text-white font-bold text-sm shadow-md transition-all disabled:opacity-60 cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{saving ? "Guardando..." : "Guardar Perfil Completo"}</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}

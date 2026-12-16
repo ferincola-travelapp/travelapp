@@ -21,6 +21,7 @@ import {
   findDriverAccessTokenByMpUserId,
   getMpTokenForBusinessUnit,
 } from '@/lib/mp-oauth';
+import { issueAndSendTripReceipt } from '@/lib/receipt-mailer';
 
 // Verificación estricta de firma HMAC x-signature con timingSafeEqual (fail-closed en producción)
 function verifyMercadoPagoSignature(req: NextRequest, dataId: string): boolean {
@@ -256,6 +257,12 @@ export async function POST(req: NextRequest) {
             String(matchedTripData?.mpPaymentId || '') === paymentId;
 
           await adminAwareUpdateDoc('trips', matchedTripId, {
+            ...(matchedTripData?.channel === 'window_qr'
+              ? {
+                  status: 'completed',
+                  completedAt: matchedTripData?.completedAt || timestamp,
+                }
+              : {}),
             paymentStatus: 'paid',
             mpPaymentId: paymentId,
             paymentId,
@@ -265,6 +272,26 @@ export async function POST(req: NextRequest) {
             ),
             paidAt: matchedTripData?.paidAt || timestamp,
           });
+
+          if (
+            !alreadyPaidTrip &&
+            matchedTripData?.channel === 'window_qr' &&
+            String(matchedTripData?.passengerEmail || '').includes('@')
+          ) {
+            issueAndSendTripReceipt({
+              tripId: matchedTripId,
+              passengerEmail: String(matchedTripData.passengerEmail),
+              passengerName: String(matchedTripData.passengerName || 'Pasajero TravelCab'),
+              amount: Number(amount || expectedFare || 0),
+              origin: String(matchedTripData.origin || 'Pago QR en Unidad TravelCab'),
+              destination: String(matchedTripData.destination || 'Cobro Directo Ventanilla'),
+              driverName: String(matchedTripData.driverName || 'Conductor Oficial TravelCab'),
+              vehiclePlate: String(matchedTripData.vehiclePlate || ''),
+              paymentMethod: `Mercado Pago (${paymentMethodDetail})`,
+            }).catch((mailErr) => {
+              console.warn('[MP Webhook] No se pudo emitir comprobante QR:', mailErr);
+            });
+          }
 
           if (!alreadyPaidTrip) {
             const feeAmount = Number(
