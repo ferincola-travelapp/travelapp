@@ -312,6 +312,14 @@ export async function POST(req: NextRequest) {
           failure: failureUrl,
         },
         auto_return: 'approved',
+        ...(isTravelCab
+          ? {
+              binary_mode: true,
+              payment_methods: {
+                excluded_payment_types: [{ id: 'ticket' }, { id: 'atm' }],
+              },
+            }
+          : {}),
         external_reference: resolvedExternalRef,
         statement_descriptor: isTravelCab ? 'TRAVELCAB' : 'TRAVELAPP',
         metadata: {
