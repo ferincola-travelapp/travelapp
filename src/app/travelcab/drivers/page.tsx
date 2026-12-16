@@ -815,7 +815,13 @@ export default function TravelCabDriversPage() {
               </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => window.print()}
+                  onClick={() =>
+                    window.open(
+                      `/imprimir/qr/${encodeURIComponent(qrDriverForPrint.id)}`,
+                      '_blank',
+                      'noopener,noreferrer'
+                    )
+                  }
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-vial-orange text-gray-950 text-xs font-black hover:bg-[#ff7b1a] shadow-sm transition-all cursor-pointer"
                 >
                   <Printer className="h-4 w-4" />
@@ -855,7 +861,7 @@ export default function TravelCabDriversPage() {
                 <div className="relative inline-flex items-center justify-center p-3 bg-white border-2 border-slate-200 rounded-2xl shadow-sm mb-4">
                   <img
                     src={`https://api.qrserver.com/v1/create-qr-code/?size=320x320&ecc=H&margin=6&data=${encodeURIComponent(
-                      `travelapp:driver:${qrDriverForPrint.id}:${(qrDriverForPrint.vehicle?.licensePlate || 'TAXI').replace(/\s+/g, '')}`
+                      `https://www.travelapp.ar/pagar/${qrDriverForPrint.id}`
                     )}`}
                     alt="QR Conductor"
                     className="w-56 h-56 object-contain"

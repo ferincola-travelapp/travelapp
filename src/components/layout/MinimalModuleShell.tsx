@@ -73,14 +73,14 @@ export function MinimalModuleShell({
 
   return (
     <div
-      className="flex min-h-screen bg-gradient-to-b from-white via-[#F5F7FA] to-[#ECEFF4] text-slate-800"
+      className="flex min-h-screen bg-gradient-to-b from-white via-[#F5F7FA] to-[#ECEFF4] text-slate-800 print:bg-white print:bg-none"
       style={{ fontFamily: "'Quicksand', sans-serif" }}
     >
-      <div className="fixed top-0 left-0 right-0 h-1 bg-[#0a2a5b] z-40" />
+      <div className="fixed top-0 left-0 right-0 h-1 bg-[#0a2a5b] z-40 print:hidden" />
 
       {/* Sidebar Lateral */}
       <aside
-        className={`fixed inset-y-0 left-0 z-30 w-64 bg-white/95 border-r border-slate-200/90 flex flex-col justify-between pt-6 pb-5 px-4 transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-30 w-64 bg-white/95 border-r border-slate-200/90 flex flex-col justify-between pt-6 pb-5 px-4 transition-transform duration-200 lg:static lg:translate-x-0 print:hidden ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -145,9 +145,11 @@ export function MinimalModuleShell({
 
       {/* Contenedor Principal */}
       <div className="flex-1 flex flex-col min-w-0">
-        <RouteDeviationAlertBanner />
+        <div className="print:hidden">
+          <RouteDeviationAlertBanner />
+        </div>
         {/* Header Minimalista: Campana, Idioma, Perfil y Salir */}
-        <header className="sticky top-1 z-20 bg-white/80 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
+        <header className="sticky top-1 z-20 bg-white/80 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between print:hidden">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -239,7 +241,7 @@ export function MinimalModuleShell({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6 print:p-0 print:max-w-none print:bg-white">
           {children}
         </main>
       </div>

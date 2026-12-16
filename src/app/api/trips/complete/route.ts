@@ -13,6 +13,7 @@ import {
   adminAwareSetDoc,
   adminAwareUpdateDoc,
 } from '@/lib/firebase-admin';
+import { issueAndSendTripReceipt } from '@/lib/receipt-mailer';
 
 export async function POST(req: NextRequest) {
   try {
@@ -129,6 +130,22 @@ export async function POST(req: NextRequest) {
             driverAuth.idToken
           ).catch(() => {});
         }
+      }
+
+      if (body?.passengerEmail) {
+        issueAndSendTripReceipt({
+          tripId,
+          passengerEmail: String(body.passengerEmail),
+          passengerName: String(body?.passengerName || 'Pasajero TravelCab'),
+          amount: finalPrice,
+          origin: tripPayload.origin,
+          destination: tripPayload.destination,
+          driverName: tripPayload.driverName,
+          vehiclePlate: driverData.activeVehicle?.plate || driverData.vehicle?.licensePlate || '',
+          paymentMethod: 'Efectivo',
+          distanceKm: tripPayload.distanceKm,
+          durationMinutes: tripPayload.durationMinutes,
+        }).catch(() => {});
       }
 
       return NextResponse.json({
@@ -326,6 +343,36 @@ export async function POST(req: NextRequest) {
       await adminAwareUpdateDoc('drivers_public', driverId, {
         currentTripId: null,
         updatedAt: now,
+      }).catch(() => {});
+    }
+
+    // Emisión y envío automático del comprobante de viaje por correo (idempotente, no bloquea el cierre)
+    let autoEmail = String(trip.passengerEmail || '').trim();
+    const passengerUid = String(trip.passengerId || trip.userId || '').trim();
+    if (!autoEmail && passengerUid) {
+      const paxSnap = await adminAwareGetDoc('users', passengerUid).catch(() => null);
+      if (paxSnap?.exists) {
+        autoEmail = String(paxSnap.data()?.email || '').trim();
+      }
+    }
+    if (autoEmail) {
+      issueAndSendTripReceipt({
+        tripId,
+        passengerEmail: autoEmail,
+        passengerName: String(trip.passengerName || trip.userName || 'Pasajero TravelCab'),
+        amount: finalPrice,
+        origin: String(trip.origin || ''),
+        destination: String(trip.destination || ''),
+        driverName: String(trip.driverName || driverData?.name || 'Conductor Oficial TravelCab'),
+        vehiclePlate: String(
+          trip.vehiclePlate ||
+            driverData?.activeVehicle?.plate ||
+            driverData?.vehicle?.licensePlate ||
+            ''
+        ),
+        paymentMethod: paymentMethodRaw,
+        distanceKm: Number(trip.distanceKm || 0),
+        durationMinutes: Number(trip.durationMinutes || 0),
       }).catch(() => {});
     }
 

@@ -74,3 +74,23 @@ body {
 .travelcab-minimal-scope .rounded-3xl {
   border-radius: 0.75rem !important;
 }
+
+/* Impresión limpia global (oculta widgets externos, chrome y fondos) */
+@media print {
+  @page {
+    margin: 10mm;
+  }
+  .mcwidget-embed,
+  [id*="manychat"],
+  .print-hide {
+    display: none !important;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}

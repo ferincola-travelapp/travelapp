@@ -85,7 +85,10 @@ function AppShell({
     pathname === "/terminos" ||
     pathname.startsWith("/terminos/") ||
     pathname === "/eliminacion-de-datos" ||
-    pathname.startsWith("/eliminacion-de-datos/");
+    pathname.startsWith("/eliminacion-de-datos/") ||
+    pathname.startsWith("/imprimir/") ||
+    pathname.startsWith("/recibo/") ||
+    pathname.startsWith("/pagar/");
 
   if (hideShell) {
     // Login (and other standalone pages) render without any chrome
@@ -93,12 +96,16 @@ function AppShell({
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-tech-blue">
-      <RouteDeviationAlertBanner />
-      <TopNavbar />
-      <div className="flex flex-1 overflow-hidden">
-        <Sidebar />
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-tech-blue print:bg-white">
+      <div className="print:hidden">
+        <RouteDeviationAlertBanner />
+        <TopNavbar />
+      </div>
+      <div className="flex flex-1 overflow-hidden print:overflow-visible">
+        <div className="print:hidden flex">
+          <Sidebar />
+        </div>
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 print:overflow-visible print:p-0">
           {children}
         </main>
       </div>
