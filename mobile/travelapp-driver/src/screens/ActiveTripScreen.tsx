@@ -8,7 +8,13 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import { db, auth } from '../lib/firebase';
 import { API_BASE_URL, Colors, GOOGLE_MAPS_KEY } from '../lib/constants';
 import { InteractiveMapView } from '../components/InteractiveMapView';
-import { playSeatbeltSafetyPrompt, playCustomVoiceNotification } from '../lib/audioService';
+import {
+  playSeatbeltSafetyPrompt,
+  playCustomVoiceNotification,
+  playArrivalPrompt,
+  playArrivingSoonPrompt,
+  playRouteDeviationPrompt,
+} from '../lib/audioService';
 import { decodePolyline, distanceToPolylineKm, estimateEtaMinutes, haversineDistanceKm } from '../lib/geoUtils';
 import { presentDriverLocalNotification } from '../lib/notificationsService';
 import { PanicSosButton } from '../components/PanicSosButton';
@@ -223,9 +229,7 @@ export default function ActiveTripScreen() {
         const spoken = String(driverExpCfg.arrivingSoonAlert.voiceMessage || '')
           .replace(/\{eta\}/gi, String(eta))
           .replace(/\{pasajero\}/gi, paxName);
-        if (spoken) {
-          playCustomVoiceNotification(spoken);
-        }
+        playArrivingSoonPrompt(spoken);
         presentDriverLocalNotification({
           title: `⏱️ Estás a ${eta} min del pasajero`,
           body: `Próximo al punto de encuentro con ${paxName}.`,
@@ -256,7 +260,7 @@ export default function ActiveTripScreen() {
               deviationAlertedRef.current = true;
               const voiceMsg = String(driverExpCfg.routeDeviationAlert.voiceMessage || '')
                 .replace(/\{km\}/gi, devKm.toFixed(1));
-              if (voiceMsg) playCustomVoiceNotification(voiceMsg);
+              playRouteDeviationPrompt(voiceMsg);
               presentDriverLocalNotification({
                 title: '⚠️ Desvío de recorrido detectado',
                 body: `Te apartaste ${devKm.toFixed(1)} km de la ruta recomendada.`,
@@ -512,6 +516,7 @@ export default function ActiveTripScreen() {
           ).catch(() => {});
         }
 
+        playArrivalPrompt();
         setShowPinModal(false);
         setInputPin('');
         setShowPassengerRatingModal(true);

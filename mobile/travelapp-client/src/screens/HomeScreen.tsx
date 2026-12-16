@@ -15,7 +15,12 @@ import { auth, db, uploadClientImageToStorage, resolveProfilePhotoUrl, syncProfi
 import { Colors, Fonts, GOOGLE_MAPS_KEY, API_BASE_URL } from '../lib/constants';
 import { TravelCabLogo, TravelAppLogo, TravelExperienceLogo } from '../components/BrandLogos';
 import { InteractiveMapView } from '../components/InteractiveMapView';
-import { playSeatbeltSafetyPrompt, playCustomVoiceNotification } from '../lib/audioService';
+import {
+  playSeatbeltSafetyPrompt,
+  playCustomVoiceNotification,
+  playArrivalPrompt,
+  playPassengerDriverAssignedPrompt,
+} from '../lib/audioService';
 import { WebView } from 'react-native-webview';
 import * as Notifications from 'expo-notifications';
 import {
@@ -258,6 +263,7 @@ export default function HomeScreen() {
   const activeSafetyAlertIdRef = useRef<string | null>(null);
   const deviationDismissedTripRef = useRef<string | null>(null);
   const lastAssignedTripShownRef = useRef<string | null>(null);
+  const lastCompletedAudioTripRef = useRef<string | null>(null);
   const lastAssignedNotifiedTripRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -602,6 +608,7 @@ export default function HomeScreen() {
               .replace('{eta}', String(etaMins));
             showOverlayNotification(msgBody);
             playNotificationSoundAndVibrate();
+          playPassengerDriverAssignedPrompt();
             presentLocalNotification({
               title: expConfig.arrivingSoonAlert.title,
               body: msgBody,
@@ -634,6 +641,7 @@ export default function HomeScreen() {
             setDeviationSecondsLeft(timeoutSecs);
             setDeviationModalVisible(true);
             playNotificationSoundAndVibrate();
+          playPassengerDriverAssignedPrompt();
 
             activeSafetyAlertIdRef.current = 'pending';
             addDoc(collection(db, 'safety_alerts'), {
@@ -2196,6 +2204,7 @@ export default function HomeScreen() {
             );
           }
           playNotificationSoundAndVibrate();
+          playPassengerDriverAssignedPrompt();
 
           if (expConfig.driverAssignedModal.enabled && lastAssignedTripShownRef.current !== snap.id) {
             lastAssignedTripShownRef.current = snap.id;
@@ -2221,9 +2230,11 @@ export default function HomeScreen() {
         } else if (data.status === 'arrived' && prevStatus !== 'arrived') {
           showOverlayNotification("¡Tu conductor ha llegado! Te espera en el punto de encuentro.");
           playNotificationSoundAndVibrate();
+          playPassengerDriverAssignedPrompt();
         } else if (data.status === 'in_progress' && prevStatus !== 'in_progress') {
           showOverlayNotification("Viaje iniciado. ¡Disfrutá tu viaje!");
           playNotificationSoundAndVibrate();
+          playPassengerDriverAssignedPrompt();
           playSeatbeltSafetyPrompt();
         }
       }
@@ -2241,6 +2252,10 @@ export default function HomeScreen() {
         const userEmail = auth.currentUser?.email || 'tu correo';
         showOverlayNotification(`¡Viaje finalizado! Comprobante registrado para ${userEmail} 📧`);
         playNotificationSoundAndVibrate();
+        if (lastCompletedAudioTripRef.current !== snap.id) {
+          lastCompletedAudioTripRef.current = snap.id;
+          playArrivalPrompt();
+        }
 
         if (auth.currentUser?.email) {
           const idToken = await auth.currentUser.getIdToken().catch(() => null);
