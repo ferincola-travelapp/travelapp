@@ -330,6 +330,9 @@ export default function TripRequestScreen() {
         driverData?.activeVehicle?.photoUrl ||
         driverData?.activeVehicle?.vehiclePhoto ||
         driverData?.vehiclePhotoUrl ||
+        driverData?.vehicle?.photoFrontUrl ||
+        (Array.isArray(driverData?.vehicles) ? driverData.vehicles[0]?.photoFrontUrl : '') ||
+        driverData?.photoFrontUrl ||
         '';
 
       const isMercadoPago = trip?.paymentMethod === 'Mercado Pago';

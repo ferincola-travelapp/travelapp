@@ -2175,11 +2175,18 @@ export default function HomeScreen() {
           data.driverProfilePhoto ||
           data.driverAvatar ||
           data.driverPhoto ||
+          fallbackDriverDoc?.photoUrl ||
+          fallbackDriverDoc?.profilePhoto ||
+          fallbackDriverDoc?.avatar ||
           '';
         const realCarPhoto =
           data.driverCarPhoto ||
           data.vehiclePhoto ||
           data.vehiclePhotoUrl ||
+          fallbackDriverDoc?.vehiclePhotoUrl ||
+          fallbackDriverDoc?.photoFrontUrl ||
+          fallbackDriverDoc?.carPhoto ||
+          fallbackDriverDoc?.vehiclePhoto ||
           '';
 
         const driverDetailsObj: AcceptedDriverInfo & { phone?: string } = {
@@ -2361,17 +2368,29 @@ export default function HomeScreen() {
         const snap = await getDocs(qResume);
         if (cancelled || snap.empty || activeTripRef.current) return;
 
+        const getTsMs = (raw: any): number =>
+          raw?.toMillis?.() ??
+          (typeof raw?.seconds === 'number' ? raw.seconds * 1000 : typeof raw === 'number' ? raw : 0);
+
         const now = Date.now();
         const docs = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as any) }))
           .filter((t) => {
             if (t.status === 'searching') {
-              const createdMs = t.createdAt?.toMillis?.() ?? (typeof t.createdAt === 'number' ? t.createdAt : 0);
+              const createdMs = getTsMs(t.createdAt);
               if (createdMs > 0 && now - createdMs > 15 * 60 * 1000) return false;
+              return true;
             }
+            const activityMs = Math.max(
+              getTsMs(t.updatedAt),
+              getTsMs(t.startedAt),
+              getTsMs(t.acceptedAt),
+              getTsMs(t.createdAt)
+            );
+            if (activityMs > 0 && now - activityMs > 4 * 60 * 60 * 1000) return false;
             return true;
           })
-          .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+          .sort((a, b) => getTsMs(b.createdAt) - getTsMs(a.createdAt));
 
         const target = docs[0];
         if (!target) return;
