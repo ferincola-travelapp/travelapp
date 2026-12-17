@@ -140,6 +140,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Firma de seguridad no válida' }, { status: 401 });
     }
 
+    if (body?.live_mode === false && paymentId === '123456') {
+      return NextResponse.json(
+        { status: 'ok', received: true, simulated: true, paymentId, timestamp },
+        { status: 200 }
+      );
+    }
+
     await adminAwareAddDoc('payment_webhooks_log', {
       provider: 'mercadopago',
       paymentId,
@@ -182,7 +189,7 @@ export async function POST(req: NextRequest) {
       console.warn('[MP Webhook] Pago no verificable en API de Mercado Pago:', paymentId);
       return NextResponse.json(
         { status: 'ignored', reason: 'payment_not_verified_in_mp', paymentId, timestamp },
-        { status: 202 }
+        { status: 200 }
       );
     }
 
