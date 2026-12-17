@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Switch, Modal, TextInput, Linking, ScrollView, KeyboardAvoidingView, Platform, Image } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { doc, onSnapshot, updateDoc, setDoc, Timestamp, collection, query, orderBy, addDoc } from 'firebase/firestore';
+import { doc, onSnapshot, updateDoc, setDoc, Timestamp, collection, query, orderBy, addDoc, getDocs } from 'firebase/firestore';
 import * as Location from 'expo-location';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { db, auth } from '../lib/firebase';
@@ -94,10 +94,27 @@ export default function ActiveTripScreen() {
   const [hasSpokenTrafficAlert, setHasSpokenTrafficAlert] = useState(false);
   const lastDirectionsFetchRef = useRef<{ at: number; lat: number; lng: number; status: string } | null>(null);
   const [waitSeconds, setWaitSeconds] = useState(0);
+  const [matchedTariff, setMatchedTariff] = useState<any>(null);
+  const [actualDistanceKm, setActualDistanceKm] = useState(0);
+  const actualDistanceKmRef = useRef(0);
+  const lastInProgressCoordsRef = useRef<{ latitude: number; longitude: number } | null>(null);
+  const tripStatusRef = useRef<string>('');
+  const waitSecondsAtPickupRef = useRef(0);
+  const [inProgressSeconds, setInProgressSeconds] = useState(0);
+  const [showCashCollectModal, setShowCashCollectModal] = useState(false);
+  const [cashCollectedInput, setCashCollectedInput] = useState('');
 
   useEffect(() => {
     showChatModalRef.current = showChatModal;
   }, [showChatModal]);
+
+  useEffect(() => {
+    const st = String(trip?.status || '');
+    tripStatusRef.current = st;
+    if (st !== 'in_progress') {
+      lastInProgressCoordsRef.current = null;
+    }
+  }, [trip?.status]);
 
   useEffect(() => {
     if (trip?.status !== 'arrived' || !trip?.arrivedAt) {
@@ -108,12 +125,101 @@ export default function ActiveTripScreen() {
       trip.arrivedAt?.toMillis?.() ??
       (trip.arrivedAt?.seconds ? trip.arrivedAt.seconds * 1000 : Date.now());
     const updateWait = () => {
-      setWaitSeconds(Math.max(0, Math.floor((Date.now() - arrivedMs) / 1000)));
+      const nextWait = Math.max(0, Math.floor((Date.now() - arrivedMs) / 1000));
+      waitSecondsAtPickupRef.current = nextWait;
+      setWaitSeconds(nextWait);
     };
     updateWait();
     const t = setInterval(updateWait, 1000);
     return () => clearInterval(t);
   }, [trip?.status, trip?.arrivedAt]);
+
+  useEffect(() => {
+    if (trip?.status !== 'in_progress') {
+      setInProgressSeconds(0);
+      return;
+    }
+    const startedMs =
+      trip.startedAt?.toMillis?.() ??
+      (trip.startedAt?.seconds ? trip.startedAt.seconds * 1000 : Date.now());
+    const updateElapsed = () => {
+      setInProgressSeconds(Math.max(0, Math.floor((Date.now() - startedMs) / 1000)));
+    };
+    updateElapsed();
+    const t = setInterval(updateElapsed, 1000);
+    return () => clearInterval(t);
+  }, [trip?.status, trip?.startedAt]);
+
+  useEffect(() => {
+    if (!trip?.id) return;
+    let cancelled = false;
+    const norm = (val: any) =>
+      String(val || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    getDocs(collection(db, 'tariffs'))
+      .then((snap) => {
+        if (cancelled) return;
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() } as any))
+          .filter((t) => t.isActive !== false && !String(t.id).endsWith('_active') && (!t.type || t.type === 'mu'));
+        const targetCat = norm(trip.serviceType || trip.category || 'estandar');
+        const found =
+          list.find((t) => norm(t.category) === targetCat) ||
+          list.find((t) => norm(t.category).includes('estandar') || norm(t.category).includes('standard')) ||
+          list[0] ||
+          null;
+        setMatchedTariff(found);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [trip?.id, trip?.serviceType]);
+
+  const dynamicFareInfo = useMemo(() => {
+    const initialFare = Math.round(Number(trip?.estimatedPrice || trip?.price || 0));
+    const toleranceKm = Math.max(0, Number(matchedTariff?.dynamicDistanceToleranceMeters ?? 400)) / 1000;
+    const toleranceDurMins = Math.max(0, Number(matchedTariff?.dynamicDurationToleranceMinutes ?? 5));
+    const courtesyWaitMins = Math.max(0, Number(matchedTariff?.courtesyTimeMinutes ?? 3));
+
+    const arrivedMs =
+      trip?.arrivedAt?.toMillis?.() ??
+      (trip?.arrivedAt?.seconds ? trip.arrivedAt.seconds * 1000 : 0);
+    const startedMs =
+      trip?.startedAt?.toMillis?.() ??
+      (trip?.startedAt?.seconds ? trip.startedAt.seconds * 1000 : 0);
+    const waitMinsTotal =
+      arrivedMs > 0 && startedMs > arrivedMs
+        ? (startedMs - arrivedMs) / 60000
+        : trip?.status === 'arrived'
+          ? waitSeconds / 60
+          : waitSecondsAtPickupRef.current / 60;
+
+    const excessWaitMins = Math.max(0, Math.floor(waitMinsTotal - courtesyWaitMins));
+    const estDistKm = Number(trip?.estimatedDistanceKm || trip?.routeDistance || 0);
+    const estDurMins = Number(trip?.estimatedDurationMins || trip?.routeDuration || 0);
+    const actualDurMins = trip?.status === 'in_progress' ? Math.floor(inProgressSeconds / 60) : 0;
+
+    const billableExtraKm =
+      estDistKm > 0 && actualDistanceKm - estDistKm > toleranceKm
+        ? actualDistanceKm - estDistKm - toleranceKm
+        : 0;
+    const billableExtraDurMins =
+      estDurMins > 0 && actualDurMins - estDurMins > toleranceDurMins
+        ? actualDurMins - estDurMins - toleranceDurMins
+        : 0;
+
+    const extraWaitArs = Math.round(excessWaitMins * Number(matchedTariff?.waitMinutePrice || 0));
+    const extraDistArs = Math.round(billableExtraKm * Number(matchedTariff?.pricePerKm || 0));
+    const extraDurArs = Math.round(billableExtraDurMins * Number(matchedTariff?.travelMinutePrice || 0));
+    const dynamicExtraArs = extraWaitArs + extraDistArs + extraDurArs;
+    const finalDynamicFare = initialFare + dynamicExtraArs;
+
+    return {
+      initialFare,
+      dynamicExtraArs,
+      finalDynamicFare,
+    };
+  }, [trip, matchedTariff, waitSeconds, inProgressSeconds, actualDistanceKm]);
 
   useEffect(() => {
     const unsubDriverExp = onSnapshot(doc(db, 'system_config', 'driver_experience'), (snap) => {
@@ -228,6 +334,18 @@ export default function ActiveTripScreen() {
         const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
         if (tripEndedRef.current) return;
         const coords = { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+        if (tripStatusRef.current === 'in_progress') {
+          if (lastInProgressCoordsRef.current) {
+            const stepKm = haversineDistanceKm(lastInProgressCoordsRef.current, coords);
+            if (stepKm >= 0.008 && stepKm <= 0.5) {
+              actualDistanceKmRef.current += stepKm;
+              setActualDistanceKm(actualDistanceKmRef.current);
+            }
+          }
+          lastInProgressCoordsRef.current = coords;
+        } else {
+          lastInProgressCoordsRef.current = null;
+        }
         setDriverLocation(coords);
         await updateDoc(doc(db, 'trips', tripId), { driverLocation: coords });
       } catch {}
@@ -480,6 +598,19 @@ export default function ActiveTripScreen() {
       return;
     }
 
+    if (currentStep.next === 'completed') {
+      const methodLower = String(trip?.paymentMethod || '').toLowerCase();
+      const isCashMethod =
+        !methodLower.includes('mercado') &&
+        !methodLower.includes('billetera') &&
+        !methodLower.includes('wallet');
+      if (isCashMethod && dynamicFareInfo.finalDynamicFare > dynamicFareInfo.initialFare) {
+        setCashCollectedInput(String(dynamicFareInfo.finalDynamicFare));
+        setShowCashCollectModal(true);
+        return;
+      }
+    }
+
     executeStepAdvance(currentStep.next);
   };
 
@@ -524,7 +655,7 @@ export default function ActiveTripScreen() {
     });
   };
 
-  const executeStepAdvance = async (nextStatus: string) => {
+  const executeStepAdvance = async (nextStatus: string, cashCollectedOverride?: number) => {
     if (loading || (nextStatus === 'completed' && trip?.status === 'completed')) return;
     setLoading(true);
     try {
@@ -541,7 +672,7 @@ export default function ActiveTripScreen() {
           );
           return;
         }
-        const finalPrice = Number(trip.estimatedPrice || trip.price || 0);
+        const finalPrice = dynamicFareInfo.finalDynamicFare || Number(trip.estimatedPrice || trip.price || 0);
         const driverUid = auth.currentUser?.uid || trip?.driverId;
         const idToken = await auth.currentUser?.getIdToken().catch(() => null);
         let backendOk = false;
@@ -555,7 +686,13 @@ export default function ActiveTripScreen() {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${idToken}`,
               },
-              body: JSON.stringify({ tripId, finalPrice }),
+              body: JSON.stringify({
+                tripId,
+                finalPrice,
+                ...(typeof cashCollectedOverride === 'number'
+                  ? { cashCollectedArs: cashCollectedOverride }
+                  : {}),
+              }),
             });
             backendOk = res.ok;
             if (!res.ok) {
@@ -937,8 +1074,15 @@ export default function ActiveTripScreen() {
           <View style={{ alignItems: 'flex-end' }}>
             <Text style={{ fontSize: 10, fontWeight: '700', color: Colors.textMuted }}>COBRAR</Text>
             <Text style={styles.earnings}>
-              ${Number(trip.estimatedPrice || trip.price || 0).toLocaleString('es-AR')}
+              ${dynamicFareInfo.finalDynamicFare.toLocaleString('es-AR')}
             </Text>
+            {dynamicFareInfo.dynamicExtraArs > 0 && (
+              <View style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, marginTop: 2 }}>
+                <Text style={{ fontSize: 10, fontWeight: '800', color: '#B45309' }}>
+                  +${dynamicFareInfo.dynamicExtraArs.toLocaleString('es-AR')} ajuste dinámico (espera/recorrido)
+                </Text>
+              </View>
+            )}
           </View>
         </View>
 
@@ -1005,6 +1149,27 @@ export default function ActiveTripScreen() {
                 </Text>
               </TouchableOpacity>
             )}
+          </View>
+        )}
+
+        {(String(trip.paymentMethod || '').toLowerCase().includes('billetera') ||
+          String(trip.paymentMethod || '').toLowerCase().includes('wallet')) && (
+          <View
+            style={{
+              padding: 12,
+              borderRadius: 14,
+              borderWidth: 1.5,
+              borderColor: '#86EFAC',
+              backgroundColor: '#F0FDF4',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <Ionicons name="checkmark-circle" size={22} color="#16A34A" />
+            <Text style={{ flex: 1, fontSize: 11, fontWeight: '700', color: '#15803D' }}>
+              ✅ Abonado con Billetera TravelCab — El pasajero ya pagó con saldo prepago. Tu ganancia neta se acredita automáticamente al finalizar.
+            </Text>
           </View>
         )}
 
@@ -1090,6 +1255,76 @@ export default function ActiveTripScreen() {
                   onPress={handleVerifyPin}
                 >
                   <Text style={styles.modalConfirmText}>Verificar & Iniciar</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+
+        {/* Modal de Cobro Efectivo con Ajuste Dinámico y Deuda Parcial */}
+        <Modal
+          visible={showCashCollectModal}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setShowCashCollectModal(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalContent}>
+              <Ionicons name="cash-outline" size={44} color="#15803D" />
+              <Text style={styles.modalTitle}>Importe Cobrado en Efectivo</Text>
+              <Text style={styles.modalSub}>
+                Tarifa inicial: ${dynamicFareInfo.initialFare.toLocaleString('es-AR')} ARS · Tarifa dinámica actualizada: ${dynamicFareInfo.finalDynamicFare.toLocaleString('es-AR')} ARS
+              </Text>
+
+              <TextInput
+                style={styles.pinInput}
+                keyboardType="numeric"
+                placeholder="Importe recibido"
+                placeholderTextColor={Colors.textMuted}
+                value={cashCollectedInput}
+                onChangeText={(txt) => setCashCollectedInput(txt.replace(/[^0-9]/g, ''))}
+              />
+
+              <TouchableOpacity
+                onPress={() => setCashCollectedInput(String(dynamicFareInfo.initialFare))}
+                style={{
+                  backgroundColor: '#FEF3C7',
+                  borderWidth: 1,
+                  borderColor: '#F59E0B',
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  marginBottom: 8,
+                  width: '100%',
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#92400E' }}>
+                  Solo pagó monto inicial (${dynamicFareInfo.initialFare.toLocaleString('es-AR')})
+                </Text>
+              </TouchableOpacity>
+
+              <Text style={{ fontSize: 11, color: Colors.textSecondary, textAlign: 'center', marginBottom: 12 }}>
+                Si cobrás menos de ${dynamicFareInfo.finalDynamicFare.toLocaleString('es-AR')}, la diferencia se acredita en tu saldo de comisión y se registra como saldo pendiente en la cuenta del pasajero.
+              </Text>
+
+              <View style={styles.modalBtnsRow}>
+                <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setShowCashCollectModal(false)}>
+                  <Text style={styles.modalCancelText}>Volver</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.modalConfirmBtn}
+                  onPress={() => {
+                    const parsedAmount = Number(cashCollectedInput);
+                    if (cashCollectedInput.trim() === '' || Number.isNaN(parsedAmount) || parsedAmount < 0) {
+                      Alert.alert('Importe inválido', 'Ingresá un monto válido mayor o igual a 0.');
+                      return;
+                    }
+                    setShowCashCollectModal(false);
+                    executeStepAdvance('completed', parsedAmount);
+                  }}
+                >
+                  <Text style={styles.modalConfirmText}>Confirmar & Finalizar</Text>
                 </TouchableOpacity>
               </View>
             </View>

@@ -47,6 +47,14 @@ import {
   AcceptedDriverInfo,
   maskPlate,
 } from '../components/PassengerExperienceModals';
+import {
+  evaluateSurprisePromotion,
+  computeTripPricing,
+  DEFAULT_PREPAID_PACKS,
+  TravelCabPromotion,
+  PrepaidPack,
+  TripPaymentMethod,
+} from '../lib/pricingHelpers';
 
 import { OverlappingNativeCarousel } from '../components/OverlappingNativeCarousel';
 
@@ -193,7 +201,7 @@ export default function HomeScreen() {
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Estandar');
-  const [selectedPayment, setSelectedPayment] = useState('Efectivo');
+  const [selectedPayment, setSelectedPayment] = useState<TripPaymentMethod>('Mercado Pago');
   
   // Autocomplete y Ruta
   const [originSuggestions, setOriginSuggestions] = useState<any[]>([]);
@@ -856,6 +864,20 @@ export default function HomeScreen() {
 
   // Estados de Billetera TravelPay y Perfil
   const [walletBalance, setWalletBalance] = useState<number>(0);
+  const [userGender, setUserGender] = useState<string>('');
+  const [userDob, setUserDob] = useState<string>('');
+  const [pendingDebtArs, setPendingDebtArs] = useState<number>(0);
+  const [promotions, setPromotions] = useState<TravelCabPromotion[]>([]);
+  const [prepaidPacks, setPrepaidPacks] = useState<PrepaidPack[]>(DEFAULT_PREPAID_PACKS);
+  const [appliedStepPromo, setAppliedStepPromo] = useState<TravelCabPromotion | null>(null);
+  const [surprisePromoModal, setSurprisePromoModal] = useState<{
+    visible: boolean;
+    promo: TravelCabPromotion | null;
+    beforePrice: number;
+    afterPrice: number;
+  }>({ visible: false, promo: null, beforePrice: 0, afterPrice: 0 });
+  const [packsModalVisible, setPacksModalVisible] = useState(false);
+  const [buyingPackId, setBuyingPackId] = useState<string | null>(null);
   const [userPhone, setUserPhone] = useState<string>('');
   const [userPhotoURL, setUserPhotoURL] = useState<string>(() =>
     resolveProfilePhotoUrl(auth.currentUser?.photoURL)
@@ -1052,6 +1074,9 @@ export default function HomeScreen() {
           if (data.walletBalance !== undefined) {
             setWalletBalance(data.walletBalance);
           }
+          setUserGender(String(data.gender || ''));
+          setUserDob(String(data.dob || ''));
+          setPendingDebtArs(Math.max(0, Number(data.pendingDebtArs || 0)));
           const resolvedPhone = data.phoneNumber || data.phone || user?.phoneNumber || '';
           if (resolvedPhone) {
             setUserPhone(resolvedPhone);
@@ -1666,6 +1691,29 @@ export default function HomeScreen() {
       }
     }, (err) => console.log("Error fetching logistics config:", err));
 
+    // 7. Promociones sorpresa sectorizadas y Packs prepagos TravelCab
+    const unsubPromos = onSnapshot(doc(db, 'system_config', 'travelcab_promotions'), (snap) => {
+      if (snap.exists()) {
+        const list = snap.data()?.promotions;
+        setPromotions(Array.isArray(list) ? list : []);
+      } else {
+        setPromotions([]);
+      }
+    }, () => {});
+
+    const unsubPacks = onSnapshot(doc(db, 'system_config', 'travelcab_prepaid_packs'), (snap) => {
+      if (snap.exists()) {
+        const raw = snap.data()?.packs;
+        if (Array.isArray(raw) && raw.length > 0) {
+          setPrepaidPacks(
+            raw.filter((p: any) => p && p.active !== false).sort((a: any, b: any) => Number(a.order || 99) - Number(b.order || 99))
+          );
+          return;
+        }
+      }
+      setPrepaidPacks(DEFAULT_PREPAID_PACKS);
+    }, () => {});
+
     return () => {
       unsubCategories();
       unsubCMS();
@@ -1674,6 +1722,8 @@ export default function HomeScreen() {
       unsubOtaPackages();
       unsubTariffs();
       unsubLogistics();
+      unsubPromos();
+      unsubPacks();
     };
   }, []);
 
@@ -2425,7 +2475,34 @@ export default function HomeScreen() {
     setCreatingTrip(true);
 
     try {
-      const estimatedPrice = calculateFare(selectedCategory);
+      const chosenMethod: TripPaymentMethod =
+        selectedPayment === 'Mercado Pago'
+          ? 'Mercado Pago'
+          : selectedPayment === 'Billetera TravelCab'
+            ? 'Billetera TravelCab'
+            : 'Efectivo';
+      const activePromoForSubmit =
+        chosenMethod === selectedPayment ? appliedStepPromo : null;
+      const pricing = calculateCategoryPricing(
+        selectedCategory,
+        chosenMethod,
+        activePromoForSubmit
+      );
+      const debtToCollect = Math.max(0, Math.round(pendingDebtArs));
+      const estimatedPrice = pricing.finalPrice + debtToCollect;
+
+      if (chosenMethod === 'Billetera TravelCab' && walletBalance < estimatedPrice) {
+        Alert.alert(
+          'Saldo insuficiente en Billetera',
+          `Este traslado cuesta $${estimatedPrice.toLocaleString('es-AR')} ARS y tu saldo actual es $${Math.round(walletBalance).toLocaleString('es-AR')} ARS.`,
+          [
+            { text: 'Cargar Pack con Bono', onPress: () => setPacksModalVisible(true) },
+            { text: 'Cambiar medio de pago', style: 'cancel' },
+          ]
+        );
+        return;
+      }
+
       const randomPin = String(Math.floor(1000 + Math.random() * 9000));
       const cat = activeSubMode === 'traslados' ? 'TRANSFER' : activeSubMode === 'interurbano' ? 'ARC' : 'MU';
       const isTripScheduled = isScheduled || Boolean(scheduleDate && scheduleTime);
@@ -2453,8 +2530,6 @@ export default function HomeScreen() {
       const validStopCoords = intermediateStopCoords
         .filter((pt): pt is { latitude: number; longitude: number } => Boolean(pt))
         .map(pt => ({ lat: pt.latitude, lng: pt.longitude, latitude: pt.latitude, longitude: pt.longitude }));
-
-      const chosenMethod = selectedPayment === 'Mercado Pago' ? 'Mercado Pago' : 'Efectivo';
 
       const tripData: any = {
         passengerId: user.uid,
@@ -2491,6 +2566,14 @@ export default function HomeScreen() {
         scheduledDateTime: parsedScheduledDate ? Timestamp.fromDate(parsedScheduledDate) : null,
         scheduledTimestamp: parsedScheduledDate ? parsedScheduledDate.getTime() : null,
         estimatedPrice,
+        baseNetFare: pricing.baseNetFare,
+        digitalFeePct: pricing.digitalFeePct,
+        commissionBaseFare: pricing.commissionBaseFare,
+        debtIncludedArs: debtToCollect,
+        appliedPromoId: pricing.appliedPromo?.id || null,
+        appliedPromoName: pricing.appliedPromo?.name || null,
+        promoDiscountPct: pricing.appliedPromo ? Number(pricing.appliedPromo.discountPct || 0) : 0,
+        promoDiscountAmount: pricing.discountAmount || 0,
         driverId: null,
         securityPin: randomPin,
         paymentMethod: chosenMethod,
@@ -2500,6 +2583,38 @@ export default function HomeScreen() {
       };
 
       const docRef = await addDoc(collection(db, 'trips'), tripData);
+
+      if (chosenMethod === 'Billetera TravelCab') {
+        const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+        const walletRes = await fetch(`${API_BASE_URL}/api/wallet/pay-trip`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
+          body: JSON.stringify({ tripId: docRef.id }),
+        });
+        const walletData = await walletRes.json().catch(() => ({}));
+        if (!walletRes.ok || !walletData?.success) {
+          await updateDoc(doc(db, 'trips', docRef.id), {
+            status: 'cancelled',
+            cancelledBy: 'wallet_payment_failed',
+            cancelledAt: Timestamp.now(),
+          }).catch(() => {});
+          Alert.alert(
+            'Error al debitar Billetera',
+            walletData?.error || 'No pudimos completar el pago con tu Billetera TravelCab.',
+            [
+              { text: 'Cargar Saldo', onPress: () => setPacksModalVisible(true) },
+              { text: 'Cerrar', style: 'cancel' },
+            ]
+          );
+          return;
+        }
+        tripData.paymentStatus = 'paid';
+        tripData.walletPaidAmount = estimatedPrice;
+        showOverlayNotification(`Abonado $${estimatedPrice.toLocaleString('es-AR')} con Billetera TravelCab ✓`);
+      }
 
       if (isTripScheduled) {
         setIsScheduled(false);
@@ -2803,16 +2918,13 @@ export default function HomeScreen() {
     }
   };
 
-  // Cálculo de tarifa real usando tarifario o fallback sincronizado 1:1 con el Dashboard Web
-  const calculateFare = (categoryName: string) => {
+  // Cálculo de tarifa base neta + precio de lista digital / promo sorpresa / billetera
+  const calculateNetFare = (categoryName: string): { baseNetFare: number; electronicFeePct: number } => {
     const norm = (s: any) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
     const targetNorm = norm(categoryName);
 
-    // 1. Encontrar la categoría seleccionada
     const selectedCat = categories.find(c => norm(c.name) === targetNorm || norm(c.id) === targetNorm) || { id: targetNorm, name: categoryName, basePrice: 400, multiplier: 1 };
-    
-    // 2. Buscar si hay una tarifa activa de Firestore para esta categoría o la estándar por defecto
-    const matchedTariff = 
+    const matchedTariff =
       activeTariffs.find((t: any) => norm(t.category) === norm(selectedCat.id) || norm(t.category) === targetNorm) ||
       activeTariffs.find((t: any) => norm(t.category).includes('estandar') || norm(t.category).includes('standard')) ||
       activeTariffs[0];
@@ -2822,14 +2934,15 @@ export default function HomeScreen() {
     const validStopsCount = intermediateStops.filter(s => s.trim().length > 0).length;
 
     if (!matchedTariff) {
-      // Fallback si la base de datos no tiene tarifarios creados aún
       const baseFare = targetNorm.includes('prem') ? 600 : targetNorm.includes('tax') ? 450 : 400;
       const pricePerKm = targetNorm.includes('prem') ? 550 : targetNorm.includes('tax') ? 450 : 350;
       const fallbackStopPrice = 300;
-      return Math.round(baseFare + pricePerKm * distance + validStopsCount * fallbackStopPrice);
+      return {
+        baseNetFare: Math.round(baseFare + pricePerKm * distance + validStopsCount * fallbackStopPrice),
+        electronicFeePct: 0,
+      };
     }
 
-    // 3. Usar valores del tarifario real configurado en el Dashboard
     const baseFare = Number(matchedTariff.baseFare || 0);
     const pricePerKm = Number(matchedTariff.pricePerKm || 0);
     const travelMinutePrice = Number(matchedTariff.travelMinutePrice || 0);
@@ -2843,7 +2956,6 @@ export default function HomeScreen() {
       validStopsCount * additionalStopPrice;
     let base = Math.max(minimumFare, Math.round(calculatedFare));
 
-    // Aplicar recargo de tarifa especial (días y horarios / nocturno) si está configurado
     if (matchedTariff.specialRates && Array.isArray(matchedTariff.specialRates) && base > 0) {
       const DAYS_MAP = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
       const now = new Date();
@@ -2871,12 +2983,99 @@ export default function HomeScreen() {
       }
     }
 
-    // Aplicar recargo por pago electrónico si no es Efectivo
-    if (selectedPayment !== 'Efectivo' && matchedTariff.electronicPaymentFee) {
-      base = Math.round(base * (1 + Number(matchedTariff.electronicPaymentFee) / 100));
-    }
+    return {
+      baseNetFare: Math.max(minimumFare, base),
+      electronicFeePct: Math.max(0, Number(matchedTariff.electronicPaymentFee || 0)),
+    };
+  };
 
-    return Math.max(minimumFare, base);
+  const calculateCategoryPricing = (
+    categoryName: string,
+    methodOverride?: TripPaymentMethod,
+    promoOverride?: TravelCabPromotion | null
+  ) => {
+    const { baseNetFare, electronicFeePct } = calculateNetFare(categoryName);
+    const method = methodOverride ?? selectedPayment;
+    const promo = promoOverride !== undefined
+      ? promoOverride
+      : (method === selectedPayment ? appliedStepPromo : null);
+    return computeTripPricing({
+      baseNetFare,
+      electronicPaymentFeePct: electronicFeePct,
+      paymentMethod: method,
+      matchedPromo: promo,
+    });
+  };
+
+  const calculateFare = (categoryName: string) => {
+    return calculateCategoryPricing(categoryName).finalPrice;
+  };
+
+  const handleSelectPaymentInStep2 = (method: TripPaymentMethod) => {
+    setSelectedPayment(method);
+    if (method === 'Billetera TravelCab') {
+      setAppliedStepPromo(null);
+      return;
+    }
+    const matched = evaluateSurprisePromotion(promotions, {
+      paymentMethod: method,
+      category: selectedCategory,
+      userGender,
+      userDob,
+    });
+    setAppliedStepPromo(matched);
+    if (matched) {
+      const { baseNetFare, electronicFeePct } = calculateNetFare(selectedCategory);
+      const beforePricing = computeTripPricing({
+        baseNetFare,
+        electronicPaymentFeePct: electronicFeePct,
+        paymentMethod: 'Mercado Pago',
+        matchedPromo: null,
+      });
+      const afterPricing = computeTripPricing({
+        baseNetFare,
+        electronicPaymentFeePct: electronicFeePct,
+        paymentMethod: method,
+        matchedPromo: matched,
+      });
+      if (afterPricing.discountAmount > 0) {
+        setSurprisePromoModal({
+          visible: true,
+          promo: matched,
+          beforePrice: beforePricing.digitalListPrice,
+          afterPrice: afterPricing.finalPrice,
+        });
+      }
+    }
+  };
+
+  const handleBuyPrepaidPack = async (pack: PrepaidPack) => {
+    if (!user?.uid) {
+      Alert.alert('Iniciá sesión', 'Necesitás iniciar sesión para cargar saldo en tu Billetera TravelCab.');
+      return;
+    }
+    setBuyingPackId(pack.id);
+    try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      const res = await fetch(`${API_BASE_URL}/api/wallet/topup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({ packId: pack.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.initPoint) {
+        Alert.alert('Billetera TravelCab', data?.error || 'No se pudo generar el enlace de pago con Mercado Pago.');
+        return;
+      }
+      await Linking.openURL(data.initPoint);
+    } catch {
+      Alert.alert('Sin conexión', 'No pudimos conectar con Mercado Pago para recargar tu billetera.');
+    } finally {
+      setBuyingPackId(null);
+    }
   };
 
   const getDaysRemaining = (dateStr: string) => {
@@ -3405,7 +3604,18 @@ export default function HomeScreen() {
                         key={cat.id} 
                         activeOpacity={0.9}
                         style={[styles.canvaCategoryBtn, isSelected && styles.canvaCategoryBtnActive]}
-                        onPress={() => setSelectedCategory(cat.name)}
+                        onPress={() => {
+                          setSelectedCategory(cat.name);
+                          if (selectedPayment === 'Efectivo' || selectedPayment === 'Mercado Pago') {
+                            const matched = evaluateSurprisePromotion(promotions, {
+                              paymentMethod: selectedPayment,
+                              category: cat.name,
+                              userGender,
+                              userDob,
+                            });
+                            setAppliedStepPromo(matched);
+                          }
+                        }}
                       >
                         {/* Header: Nombre, ETA y Precio */}
                         <View style={styles.canvaCategoryHeaderRow}>
@@ -3432,7 +3642,7 @@ export default function HomeScreen() {
                           <Text style={styles.canvaCategoryDesc} numberOfLines={1}>
                             {cat.description || 'Sedán moderno, climatizado y confortable'}
                           </Text>
-                          <Text style={styles.canvaEtaText}>Efectivo / MP</Text>
+                          <Text style={styles.canvaEtaText}>{selectedPayment === 'Billetera TravelCab' ? 'Billetera' : selectedPayment}</Text>
                         </View>
                       </TouchableOpacity>
                     );
@@ -3454,6 +3664,72 @@ export default function HomeScreen() {
                 <Ionicons name="calendar-outline" size={20} color={Colors.accent} style={{ marginRight: 8 }} />
                 <Text style={styles.canvaAgendaBtnText}>Agenda tu viaje</Text>
               </TouchableOpacity>
+
+              {/* Selector de Forma de Pago (Paso 2: Billetera / Mercado Pago / Efectivo) */}
+              <View style={{ marginTop: 12 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <Text style={[styles.canvaPaymentTitle, { marginTop: 0, marginBottom: 0, textAlign: 'left', color: '#E2E8F0' }]}>
+                    ¿Cómo querés abonar?
+                  </Text>
+                  <TouchableOpacity onPress={() => setPacksModalVisible(true)}>
+                    <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Bold', color: '#38BDF8' }}>
+                      + Cargar Billetera
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {[
+                    { id: 'Billetera TravelCab' as TripPaymentMethod, label: 'Billetera', sub: `$${Math.round(walletBalance).toLocaleString('es-AR')}`, color: '#0F766E', icon: 'wallet-outline' },
+                    { id: 'Mercado Pago' as TripPaymentMethod, label: 'Mercado Pago', sub: 'Digital', color: '#009EE3', icon: 'card-outline' },
+                    { id: 'Efectivo' as TripPaymentMethod, label: 'Efectivo', sub: 'Al chofer', color: '#15803D', icon: 'cash-outline' },
+                  ].map((opt) => {
+                    const active = selectedPayment === opt.id;
+                    return (
+                      <TouchableOpacity
+                        key={opt.id}
+                        activeOpacity={0.85}
+                        onPress={() => handleSelectPaymentInStep2(opt.id)}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 8,
+                          paddingHorizontal: 6,
+                          borderRadius: 12,
+                          borderWidth: 1.5,
+                          borderColor: active ? opt.color : 'rgba(255,255,255,0.2)',
+                          backgroundColor: active ? opt.color : 'rgba(15, 23, 42, 0.55)',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <Ionicons name={getSafeIoniconsName(opt.icon, 'wallet-outline')} size={16} color="#FFFFFF" />
+                        <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Bold', color: '#FFFFFF', marginTop: 2 }} numberOfLines={1}>
+                          {opt.label}
+                        </Text>
+                        <Text style={{ fontSize: 10, fontFamily: 'Quicksand-Medium', color: active ? '#F8FAFC' : '#94A3B8' }} numberOfLines={1}>
+                          {opt.sub}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {appliedStepPromo && (selectedPayment === 'Efectivo' || selectedPayment === 'Mercado Pago') && (
+                  <View style={{ marginTop: 8, backgroundColor: 'rgba(16, 185, 129, 0.2)', borderColor: '#10B981', borderWidth: 1, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Ionicons name="gift" size={15} color="#34D399" />
+                    <Text style={{ flex: 1, fontSize: 11, fontFamily: 'Quicksand-Bold', color: '#D1FAE5' }}>
+                      {appliedStepPromo.name}: -{appliedStepPromo.discountPct}% aplicado en tu tarifa
+                    </Text>
+                  </View>
+                )}
+
+                {pendingDebtArs > 0 && (
+                  <View style={{ marginTop: 6, backgroundColor: 'rgba(245, 158, 11, 0.2)', borderColor: '#F59E0B', borderWidth: 1, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Ionicons name="alert-circle-outline" size={15} color="#FBBF24" />
+                    <Text style={{ flex: 1, fontSize: 11, fontFamily: 'Quicksand-Bold', color: '#FEF3C7' }}>
+                      Incluye saldo pendiente anterior: +${Math.round(pendingDebtArs).toLocaleString('es-AR')} ARS
+                    </Text>
+                  </View>
+                )}
+              </View>
 
               {/* Botones de acción */}
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
@@ -4007,42 +4283,6 @@ export default function HomeScreen() {
                   </View>
                 )}
 
-                {/* Selector Sutil de Forma de Pago (MVP: Efectivo + Mercado Pago) */}
-                <Text style={styles.canvaPaymentTitle}>Forma de pago</Text>
-                <View style={styles.canvaPaymentCompactBar}>
-                  {[
-                    { id: 'Efectivo', label: 'Efectivo', icon: 'cash-outline', isMP: false, color: '#15803D' },
-                    { id: 'Mercado Pago', label: 'Mercado Pago', icon: null, isMP: true, color: '#009EE3' },
-                  ].map(m => {
-                    const isSelected = selectedPayment === m.id;
-                    return (
-                      <TouchableOpacity 
-                        key={m.id}
-                        style={[
-                          styles.canvaPaymentCompactItem,
-                          isSelected && { backgroundColor: m.color, borderColor: m.color }
-                        ]}
-                        onPress={() => setSelectedPayment(m.id)}
-                      >
-                        {m.isMP ? (
-                          <Image 
-                            source={{ uri: 'https://http2.mlstatic.com/frontend-assets/ui-navigation/5.19.1/mercadopago/logo__small@2x.png' }} 
-                            style={{ width: 18, height: 18, resizeMode: 'contain', borderRadius: 4 }} 
-                          />
-                        ) : (
-                          <Ionicons name={getSafeIoniconsName(m.icon, 'wallet-outline')} size={16} color={isSelected ? Colors.white : '#475569'} />
-                        )}
-                        <Text style={[
-                          styles.canvaPaymentCompactLabel,
-                          isSelected && { color: Colors.white, fontFamily: Fonts.bold }
-                        ]}>
-                          {m.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
                 {/* Botón Calcular Viaje Naranja Redondeado */}
                 <TouchableOpacity 
                   style={[styles.canvaCalcularBtn, calculatingRoute && { opacity: 0.7 }]}
@@ -4055,6 +4295,8 @@ export default function HomeScreen() {
                     try {
                       const ok = await ensureCoordsAndRoute();
                       if (ok) {
+                        setSelectedPayment('Mercado Pago');
+                        setAppliedStepPromo(null);
                         setRequestFlowStep('pricing');
                       }
                     } finally {
@@ -5130,15 +5372,15 @@ export default function HomeScreen() {
               <TravelExperienceLogo size={140} textColor="#0B192C" />
             </TouchableOpacity>
 
-            {/* Billetera TravelPay (Saldo a Favor) */}
+            {/* Billetera TravelCab (Saldo Prepago con Bonificación) */}
             <View style={styles.walletCard}>
               <View style={styles.walletHeaderRow}>
                 <View style={styles.walletIconBox}>
                   <Ionicons name="wallet-outline" size={22} color={Colors.accent} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.walletCardTitle}>Billetera TravelPay</Text>
-                  <Text style={styles.walletCardSub}>Saldo a favor recargable</Text>
+                  <Text style={styles.walletCardTitle}>Billetera TravelCab</Text>
+                  <Text style={styles.walletCardSub}>Viajes prepagos con saldo bonificado</Text>
                 </View>
                 <View style={styles.walletBalanceBadge}>
                   <Text style={styles.walletBalanceValue}>
@@ -5146,12 +5388,40 @@ export default function HomeScreen() {
                   </Text>
                 </View>
               </View>
+              {pendingDebtArs > 0 && (
+                <View style={{ marginBottom: 8, backgroundColor: '#FEF3C7', borderRadius: 10, padding: 8, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Ionicons name="alert-circle" size={16} color="#D97706" />
+                  <Text style={{ flex: 1, fontSize: 11, fontFamily: 'Quicksand-Bold', color: '#92400E' }}>
+                    Saldo pendiente por diferencia de viaje: ${Math.round(pendingDebtArs).toLocaleString('es-AR')} ARS
+                  </Text>
+                </View>
+              )}
               <View style={styles.walletInfoBox}>
                 <Ionicons name="information-circle-outline" size={16} color={Colors.textSecondary} style={{ marginRight: 6 }} />
                 <Text style={styles.walletInfoText}>
-                  Saldo cargado desde Administración. Se aplicará automáticamente para abonar tu próximo viaje.
+                  Cargá un Pack Prepago y recibí saldo extra de regalo. Al viajar con Billetera pagás tarifa neta sin recargo digital y en 1 clic.
                 </Text>
               </View>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => setPacksModalVisible(true)}
+                style={{
+                  marginTop: 10,
+                  backgroundColor: '#0F766E',
+                  borderRadius: 12,
+                  paddingVertical: 10,
+                  paddingHorizontal: 14,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <Ionicons name="flash" size={16} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontFamily: 'Quicksand-Bold' }}>
+                  Cargar Packs Prepagos con Bonificación
+                </Text>
+              </TouchableOpacity>
             </View>
 
             {/* Tarjeta Informativa Mercado Pago (Checkout Pro con Dinero en Cuenta y Tarjetas) */}
@@ -6475,6 +6745,143 @@ export default function HomeScreen() {
         onSubmit={handleSubmitPendingRating}
         onSkip={handleSkipPendingRating}
       />
+
+      {/* Modal Sorpresa de Promoción Sectorizada (Paso 2) */}
+      <Modal
+        visible={surprisePromoModal.visible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSurprisePromoModal((prev) => ({ ...prev, visible: false }))}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(2, 6, 23, 0.72)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <View style={{ width: '100%', maxWidth: 380, backgroundColor: '#FFFFFF', borderRadius: 24, padding: 22, alignItems: 'center' }}>
+            <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: '#DCFCE7', justifyContent: 'center', alignItems: 'center', marginBottom: 12 }}>
+              <Ionicons name="gift" size={34} color="#16A34A" />
+            </View>
+            <Text style={{ fontSize: 19, fontFamily: 'Quicksand-Bold', color: '#0F172A', textAlign: 'center' }}>
+              {surprisePromoModal.promo?.modalTitle || '¡Felicitaciones! Tenés un descuento sorpresa'}
+            </Text>
+            <Text style={{ fontSize: 13, fontFamily: 'Quicksand-Medium', color: '#475569', textAlign: 'center', marginTop: 8, lineHeight: 19 }}>
+              {surprisePromoModal.promo?.modalMessage ||
+                `Por abonar este viaje recibís un ${surprisePromoModal.promo?.discountPct || 0}% de descuento automático.`}
+            </Text>
+            <View style={{ width: '100%', backgroundColor: '#F0FDF4', borderRadius: 16, padding: 14, marginTop: 14, borderWidth: 1, borderColor: '#BBF7D0', alignItems: 'center' }}>
+              <Text style={{ fontSize: 12, fontFamily: 'Quicksand-Medium', color: '#64748B', textDecorationLine: 'line-through' }}>
+                Precio lista digital: ${surprisePromoModal.beforePrice.toLocaleString('es-AR')}
+              </Text>
+              <Text style={{ fontSize: 24, fontFamily: 'Quicksand-Bold', color: '#15803D', marginTop: 2 }}>
+                ${surprisePromoModal.afterPrice.toLocaleString('es-AR')} ARS
+              </Text>
+              <View style={{ backgroundColor: '#16A34A', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, marginTop: 6 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 11, fontFamily: 'Quicksand-Bold' }}>
+                  -{surprisePromoModal.promo?.discountPct || 0}% DESCUENTO APLICADO
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              style={{ width: '100%', marginTop: 16, backgroundColor: '#0A2A5B', borderRadius: 14, paddingVertical: 13, alignItems: 'center' }}
+              onPress={() => setSurprisePromoModal((prev) => ({ ...prev, visible: false }))}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 14, fontFamily: 'Quicksand-Bold' }}>
+                ¡Genial, seguir con mi viaje!
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal de Packs Prepagos con Bonificación (Billetera TravelCab) */}
+      <Modal
+        visible={packsModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPacksModalVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(2, 6, 23, 0.72)', justifyContent: 'flex-end' }}>
+          <View style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: '85%' }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <View>
+                <Text style={{ fontSize: 18, fontFamily: 'Quicksand-Bold', color: '#0F172A' }}>
+                  Packs Prepagos TravelCab
+                </Text>
+                <Text style={{ fontSize: 12, fontFamily: 'Quicksand-Medium', color: '#64748B' }}>
+                  Saldo actual: ${Math.round(walletBalance).toLocaleString('es-AR')} ARS
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setPacksModalVisible(false)} style={{ padding: 6 }}>
+                <Ionicons name="close" size={24} color="#475569" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {prepaidPacks.map((pack) => {
+                const isBuying = buyingPackId === pack.id;
+                return (
+                  <View
+                    key={pack.id}
+                    style={{
+                      borderWidth: 1.5,
+                      borderColor: '#E2E8F0',
+                      borderRadius: 16,
+                      padding: 14,
+                      marginBottom: 10,
+                      backgroundColor: '#F8FAFC',
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Text style={{ fontSize: 15, fontFamily: 'Quicksand-Bold', color: '#0F172A', flex: 1 }}>
+                        {pack.name}
+                      </Text>
+                      {!!pack.badge && (
+                        <View style={{ backgroundColor: '#0F766E', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
+                          <Text style={{ color: '#FFFFFF', fontSize: 10, fontFamily: 'Quicksand-Bold' }}>
+                            {pack.badge}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={{ fontSize: 12, fontFamily: 'Quicksand-Medium', color: '#475569', marginTop: 4 }}>
+                      {pack.description}
+                    </Text>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 }}>
+                      <View>
+                        <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Medium', color: '#64748B' }}>
+                          Pagás ${Number(pack.priceArs).toLocaleString('es-AR')}
+                        </Text>
+                        <Text style={{ fontSize: 16, fontFamily: 'Quicksand-Bold', color: '#0F766E' }}>
+                          Recibís ${Number(pack.creditArs).toLocaleString('es-AR')} ARS
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        disabled={Boolean(buyingPackId)}
+                        onPress={() => handleBuyPrepaidPack(pack)}
+                        style={{
+                          backgroundColor: '#009EE3',
+                          borderRadius: 12,
+                          paddingVertical: 10,
+                          paddingHorizontal: 14,
+                          opacity: isBuying ? 0.7 : 1,
+                        }}
+                      >
+                        {isBuying ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={{ color: '#FFFFFF', fontSize: 12, fontFamily: 'Quicksand-Bold' }}>
+                            Cargar con MP
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })}
+              <Text style={{ fontSize: 11, fontFamily: 'Quicksand-Medium', color: '#64748B', textAlign: 'center', marginTop: 4, marginBottom: 14 }}>
+                También podés abonar en efectivo o transferencia en administración TravelApp y se acredita al instante.
+              </Text>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

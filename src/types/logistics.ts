@@ -65,6 +65,8 @@ export interface MUTariff {
   courtesyTimeMinutes: number;  // Tiempo de Cortesía en espera
   travelMinutePrice: number;    // Minuto en Viaje
   additionalStopPrice?: number; // Precio fijo adicional por cada parada intermedia ($)
+  dynamicDistanceToleranceMeters?: number;  // Tolerancia GPS en metros antes de recalcular (ej: 400 m)
+  dynamicDurationToleranceMinutes?: number; // Tolerancia en minutos de demora antes de recalcular (ej: 5 min)
   penalties?: TariffPenalties;  // Políticas de penalidades pasajero y chofer
   iva: number;                  // IVA % sobre comisión de plataforma (ej: 21)
   iibb: number;                 // IIBB % sobre comisión de plataforma (ej: 3.5)
@@ -119,6 +121,40 @@ export interface Branch {
   activeTransferTariffId?: string;
   enabledARCRouteIds?: string[];
   createdAt?: number;
+}
+
+export interface TravelCabPromotion {
+  id: string;
+  name: string;
+  modalTitle: string;
+  modalMessage: string;
+  discountPct: number;
+  enabled: boolean;
+  paymentMethods: ('Efectivo' | 'Mercado Pago' | 'Billetera TravelCab')[];
+  specificDate?: string;
+  startDate?: string;
+  endDate?: string;
+  daysOfWeek: string[];
+  startTime?: string;
+  endTime?: string;
+  targetGender: 'all' | 'Femenino' | 'Masculino' | 'Otro';
+  birthdayOnly?: boolean;
+  minAge?: number | null;
+  maxAge?: number | null;
+  categories: string[];
+  createdAt?: number;
+}
+
+export interface PrepaidPack {
+  id: string;
+  name: string;
+  description: string;
+  priceArs: number;
+  bonusPct: number;
+  creditArs: number;
+  badge?: string;
+  active: boolean;
+  order?: number;
 }
 
 

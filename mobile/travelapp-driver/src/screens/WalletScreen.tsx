@@ -97,7 +97,7 @@ export default function WalletScreen() {
           const method = String(t.paymentMethod || '').toLowerCase();
           if (method.includes('reward') || method.includes('punto')) {
             todayRewards += fare;
-          } else if (method.includes('mercado') || method.includes('mp') || method.includes('tarjeta') || method.includes('digital') || method.includes('transferencia')) {
+          } else if (method.includes('mercado') || method.includes('mp') || method.includes('tarjeta') || method.includes('digital') || method.includes('transferencia') || method.includes('billetera') || method.includes('wallet')) {
             todayDigital += fare;
           } else {
             todayCash += fare;

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { requireAuth } from '@/lib/api-auth';
 import {
   adminAwareGetDoc,
@@ -171,6 +172,8 @@ export async function POST(req: NextRequest) {
     let driverCollectorId: string | null = null;
 
     let pendingDriverDebt = 0;
+    let tariffElectronicFeePct = 0;
+    let customDriverOverride = false;
     if (resolvedDriverId) {
       try {
         const [driverMp, driverSnap] = await Promise.all([
@@ -186,9 +189,14 @@ export async function POST(req: NextRequest) {
           sellerOAuthConnected = true;
           driverCollectorId = driverMp.collectorId;
         }
-        const rawBalance = Number(driverSnap?.exists ? driverSnap.data()?.currentCommissionBalance || 0 : 0);
+        const dData = driverSnap?.exists ? driverSnap.data() : null;
+        const rawBalance = Number(dData?.currentCommissionBalance || 0);
         if (rawBalance < 0) {
           pendingDriverDebt = Math.abs(Math.round(rawBalance));
+        }
+        if (dData?.useCustomCommission === true && typeof dData?.commissionPct === 'number') {
+          commissionPct = Number(dData.commissionPct);
+          customDriverOverride = true;
         }
       } catch (err) {
         console.warn('[MP Preference] No se pudo consultar token MP / saldo del conductor:', err);
@@ -197,64 +205,95 @@ export async function POST(req: NextRequest) {
 
     if (tripData) {
       try {
-        let tariffData: any = null;
+        const category = String(tripData.category || tripData.serviceType || 'estandar');
+        const rawType = String(tripData.serviceCategory || tripData.serviceType || '').toLowerCase();
+        let normalizedType = 'mu';
         if (
-          typeof tripData.driverCommissionPct === 'number' &&
-          tripData.driverCommissionPct >= 0
+          rawType.includes('arc') ||
+          rawType.includes('interurban') ||
+          rawType.includes('compartido')
         ) {
-          commissionPct = tripData.driverCommissionPct;
+          normalizedType = 'arc';
+        } else if (
+          rawType.includes('transfer') ||
+          rawType.includes('traslado') ||
+          rawType.includes('punto')
+        ) {
+          normalizedType = 'transfers';
+        }
+
+        // Prioridad 1: Tarifario activo por categoría y modalidad en Dashboard (salvo excepción expresa del chofer)
+        let tariffData: any = null;
+        const qSnap = await adminAwareGetDocs('tariffs', {
+          where: [
+            ['type', '==', normalizedType],
+            ['category', '==', category],
+            ['isActive', '==', true],
+          ],
+          limit: 1,
+        });
+        if (!qSnap.empty) {
+          tariffData = qSnap.docs[0].data();
         } else {
-          const category = tripData.category || 'estandar';
-          const rawType = (tripData.serviceType || '').toLowerCase();
-          let normalizedType = 'mu';
-          if (
-            rawType.includes('arc') ||
-            rawType.includes('interurban') ||
-            rawType.includes('compartido')
-          ) {
-            normalizedType = 'arc';
-          } else if (
-            rawType.includes('transfer') ||
-            rawType.includes('traslado') ||
-            rawType.includes('punto')
-          ) {
-            normalizedType = 'transfers';
-          }
-          const qSnap = await adminAwareGetDocs('tariffs', {
+          const allTypeSnap = await adminAwareGetDocs('tariffs', {
             where: [
               ['type', '==', normalizedType],
-              ['category', '==', category],
               ['isActive', '==', true],
             ],
-            limit: 1,
+            limit: 10,
+          }).catch(() => null);
+          const normCat = category.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+          const matched = allTypeSnap?.docs.find((d) => {
+            const c = String(d.data()?.category || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+            return c === normCat;
           });
-          if (!qSnap.empty) {
-            tariffData = qSnap.docs[0].data();
+          if (matched) {
+            tariffData = matched.data();
           } else {
             const tariffDoc = await adminAwareGetDoc('tariffs', 'mu_active').catch(() => null);
             if (tariffDoc?.exists && tariffDoc.data()) tariffData = tariffDoc.data();
           }
-          if (tariffData) {
-            commissionPct =
-              tariffData.commissionRate ??
-              tariffData.commissionRatePct ??
-              tariffData.electronicPaymentFee ??
-              commissionPct;
+        }
+
+        if (tariffData) {
+          tariffElectronicFeePct = Number(tariffData.electronicPaymentFee || 0);
+          if (!customDriverOverride && typeof tariffData.commissionRate === 'number') {
+            commissionPct = Number(tariffData.commissionRate);
+          } else if (!customDriverOverride && typeof tariffData.commissionRatePct === 'number') {
+            commissionPct = Number(tariffData.commissionRatePct);
           }
+        } else if (
+          !customDriverOverride &&
+          typeof tripData.driverCommissionPct === 'number' &&
+          tripData.driverCommissionPct >= 0
+        ) {
+          commissionPct = Number(tripData.driverCommissionPct);
         }
       } catch (err) {
         console.warn('[MP Preference] Fallback comisión:', err);
       }
     }
 
+    // Comisión calculada sobre tarifa NETA sin recargo digital (para que el % digital cubra el costo MP)
+    const debtInTrip = Math.max(0, Number(tripData?.debtIncludedArs || 0));
+    const fareOnlyAmount = Math.max(0, numAmount - debtInTrip);
+    const effectiveFeePct = Number(tripData?.digitalFeePct ?? tariffElectronicFeePct ?? 0);
+    const explicitNetBase = Number(tripData?.commissionBaseFare || tripData?.baseNetFare || 0);
+    const commissionBaseAmount =
+      explicitNetBase > 0
+        ? explicitNetBase
+        : effectiveFeePct > 0 && fareOnlyAmount > 0
+        ? Math.round(fareOnlyAmount / (1 + effectiveFeePct / 100))
+        : fareOnlyAmount || numAmount;
+
     const maxAllowedFee = Math.max(0, numAmount - 1);
     const baseCommissionFee =
       sellerOAuthConnected && commissionPct > 0
-        ? Math.min(maxAllowedFee, Math.round(numAmount * (commissionPct / 100)))
+        ? Math.min(maxAllowedFee, Math.round(commissionBaseAmount * (commissionPct / 100)))
         : 0;
     const debtRecovered =
-      sellerOAuthConnected && pendingDriverDebt > 0
-        ? Math.max(0, Math.min(pendingDriverDebt, maxAllowedFee - baseCommissionFee))
+      sellerOAuthConnected && (pendingDriverDebt > 0 || debtInTrip > 0)
+        ? Math.max(0, Math.min(pendingDriverDebt + debtInTrip, maxAllowedFee - baseCommissionFee))
         : 0;
     const marketplaceFee = sellerOAuthConnected ? baseCommissionFee + debtRecovered : 0;
 
@@ -300,10 +339,12 @@ export async function POST(req: NextRequest) {
             unit_price: numAmount,
             quantity: 1,
             currency_id: 'ARS',
+            category_id: 'services',
           },
         ],
         payer: {
           name: buyer?.name || undefined,
+          surname: buyer?.surname || undefined,
           email: resolvedEmail,
         },
         back_urls: {
@@ -346,6 +387,7 @@ export async function POST(req: NextRequest) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Idempotency-Key': crypto.randomUUID(),
           Authorization: `Bearer ${activeAccessToken}`,
         },
         body: JSON.stringify(preferencePayload),

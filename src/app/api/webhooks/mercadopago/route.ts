@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import {
+  getAdminDb,
   adminAwareAddDoc,
   adminAwareGetDoc,
   adminAwareGetDocs,
@@ -335,7 +336,111 @@ export async function POST(req: NextRequest) {
         console.warn('[MP Webhook] Error conciliando trip TravelCab:', tripErr);
       }
 
-      // 2. Conciliar en reservas de experiencias / Luna Viajera / OTA (experience_reservations)
+      // 3. Conciliar compras de Packs Prepagos de Billetera TravelCab (WPACK-...)
+      if (externalRef.startsWith('WPACK-')) {
+        try {
+          const topupId = externalRef.slice('WPACK-'.length).trim();
+          const topupSnap = await adminAwareGetDoc('wallet_topups', topupId).catch(() => null);
+          if (topupSnap?.exists && topupSnap.data()) {
+            const topupData = topupSnap.data();
+            const expectedPrice = Number(topupData.priceArs || 0);
+            if (topupData.status !== 'credited' && (expectedPrice <= 0 || amount >= expectedPrice * 0.99)) {
+              const creditArs = Math.round(Number(topupData.creditArs || expectedPrice));
+              const targetUid = String(topupData.userId || '').trim();
+              if (targetUid && creditArs > 0) {
+                const adminDb = getAdminDb();
+                if (adminDb) {
+                  await adminDb.runTransaction(async (tx) => {
+                    const tRef = adminDb.collection('wallet_topups').doc(topupId);
+                    const uRef = adminDb.collection('users').doc(targetUid);
+                    const [latestTopup, latestUser] = await Promise.all([tx.get(tRef), tx.get(uRef)]);
+                    if (latestTopup.data()?.status === 'credited') return;
+                    const curBal = Number(latestUser.data()?.walletBalance || 0);
+                    const nextBal = Math.round(curBal + creditArs);
+                    tx.set(
+                      uRef,
+                      { walletBalance: nextBal, updatedAt: timestamp },
+                      { merge: true }
+                    );
+                    tx.update(tRef, {
+                      status: 'credited',
+                      mpPaymentId: paymentId,
+                      creditedAt: timestamp,
+                    });
+                    tx.set(uRef.collection('wallet_transactions').doc(`topup_${topupId}`), {
+                      type: 'mp_pack_topup',
+                      amount: creditArs,
+                      paidArs: expectedPrice || amount,
+                      bonusPct: Number(topupData.bonusPct || 0),
+                      balanceBefore: curBal,
+                      balanceAfter: nextBal,
+                      mpPaymentId: paymentId,
+                      concept: `Carga ${topupData.packName || 'Pack TravelCab'} (+${Number(topupData.bonusPct || 0)}% bono)`,
+                      createdAt: timestamp,
+                    });
+                  });
+                } else {
+                  const uSnap = await adminAwareGetDoc('users', targetUid).catch(() => null);
+                  const curBal = Number(uSnap?.data()?.walletBalance || 0);
+                  const nextBal = Math.round(curBal + creditArs);
+                  await adminAwareSetDoc('users', targetUid, { walletBalance: nextBal, updatedAt: timestamp }, true);
+                  await adminAwareUpdateDoc('wallet_topups', topupId, {
+                    status: 'credited',
+                    mpPaymentId: paymentId,
+                    creditedAt: timestamp,
+                  });
+                  await adminAwareSetDoc(
+                    `users/${targetUid}/wallet_transactions`,
+                    `topup_${topupId}`,
+                    {
+                      type: 'mp_pack_topup',
+                      amount: creditArs,
+                      paidArs: expectedPrice || amount,
+                      bonusPct: Number(topupData.bonusPct || 0),
+                      balanceBefore: curBal,
+                      balanceAfter: nextBal,
+                      mpPaymentId: paymentId,
+                      concept: `Carga ${topupData.packName || 'Pack TravelCab'}`,
+                      createdAt: timestamp,
+                    },
+                    true
+                  ).catch(() => {});
+                }
+
+                const nowIso = new Date(timestamp).toISOString();
+                await adminAwareSetDoc(
+                  'cash_movements',
+                  `mp_wpack_${paymentId}`,
+                  {
+                    branchId: '3',
+                    branchName: 'TravelCab Movilidad',
+                    businessUnit: 'TravelCab',
+                    autoSourceKey: 'travelcab',
+                    type: 'ingreso',
+                    concept: `Venta ${topupData.packName || 'Pack Prepago'} (${topupId})`,
+                    category: 'Venta Pack Prepago TravelCab (Mercado Pago)',
+                    description: `Acreditó $${creditArs.toLocaleString('es-AR')} ARS en billetera de ${topupData.userEmail || targetUid}`,
+                    amount: amount || expectedPrice,
+                    currency: 'ARS',
+                    source: 'mercadopago_ipn',
+                    paymentId,
+                    userId: targetUid,
+                    date: nowIso,
+                    registeredAt: nowIso,
+                    timestamp,
+                  },
+                  true
+                ).catch(() => {});
+              }
+            }
+          }
+        } catch (wErr) {
+          console.warn('[MP Webhook] Error conciliando WPACK:', wErr);
+        }
+      }
+
+      // 2. Conciliar en viajes TravelCab (trips) -> Wait: keeping section order clean!
+      // Conciliar en reservas de experiencias / Luna Viajera / OTA (experience_reservations)
       const foundRes = await findExperienceReservation(externalRef);
       if (foundRes) {
         const normalized = normalizeReservationDoc(foundRes.id, foundRes.data);
