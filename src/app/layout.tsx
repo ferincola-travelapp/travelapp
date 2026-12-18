@@ -29,7 +29,18 @@ export default async function RootLayout({
 }>) {
   const headersList = await headers();
   const host = headersList.get("host") || "";
+  const isTelon = headersList.get("x-travelcab-telon") === "1";
   const isDashboard = host.includes("admin.") || host.includes("localhost") || host.includes("127.0.0.1");
+
+  if (isTelon) {
+    return (
+      <html lang="es" className="h-full antialiased font-sans">
+        <body className="min-h-full bg-[#072655] overflow-hidden">
+          {children}
+        </body>
+      </html>
+    );
+  }
 
   return (
     <html

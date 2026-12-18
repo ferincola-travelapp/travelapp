@@ -44,6 +44,24 @@ const PREFIX_PUBLIC_ROUTES = [
 
 const STATIC_EXT_RE = /\.(?:ico|png|jpg|jpeg|gif|svg|webp|css|js|map|woff2?|ttf|eot|json|xml|txt|mp3|wav)$/i;
 
+const TRAVELCAB_TELON_ENABLED = process.env.TRAVELCAB_TELON_ENABLED !== "false";
+const TRAVELCAB_PREVIEW_COOKIE = "tc_preview";
+const TRAVELCAB_PREVIEW_KEY = process.env.TRAVELCAB_PREVIEW_KEY || "travelcab2026";
+const TRAVELCAB_TELON_EXEMPT_PREFIXES = [
+  "/_next",
+  "/api",
+  "/assets",
+  "/public",
+  "/admin/login",
+  "/privacidad",
+  "/terminos",
+  "/eliminacion-de-datos",
+  "/politica-de-cookies",
+  "/pagar",
+  "/recibo",
+  "/imprimir",
+];
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const hostHeader = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
@@ -52,6 +70,14 @@ export function proxy(request: NextRequest) {
 
   if (cleanPath === "/landing/preparate" || cleanPath === "/preparate") {
     return NextResponse.redirect(new URL("/", request.url));
+  }
+
+  if (cleanPath === "/landing/travelcab/telon") {
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-travelcab-telon", "1");
+    const res = NextResponse.next({ request: { headers: requestHeaders } });
+    res.headers.set("Cache-Control", "private, no-store");
+    return res;
   }
 
   // ─── 0. DIRECT APK DOWNLOAD SHORTLINKS (PASARELO Y CONDUCTOR ÚNICAMENTE) ───
@@ -96,9 +122,80 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  if (hostname === "travelcab.ar" || hostname === "www.travelcab.ar" || hostname.startsWith("travelcab.")) {
+  const isTravelCabHost =
+    hostname === "travelcab.ar" ||
+    hostname === "www.travelcab.ar" ||
+    hostname.startsWith("travelcab.");
+  if (isTravelCabHost) {
+    if (
+      TRAVELCAB_TELON_ENABLED &&
+      request.nextUrl.searchParams.get("preview") === TRAVELCAB_PREVIEW_KEY
+    ) {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.searchParams.delete("preview");
+      const res = NextResponse.redirect(redirectUrl);
+      res.cookies.set(TRAVELCAB_PREVIEW_COOKIE, "1", {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 14,
+        secure:
+          request.nextUrl.protocol === "https:" ||
+          request.headers.get("x-forwarded-proto") === "https",
+      });
+      res.headers.set("Cache-Control", "private, no-store");
+      return res;
+    }
+
+    if (
+      TRAVELCAB_TELON_ENABLED &&
+      (request.nextUrl.searchParams.get("telon") === "1" ||
+        request.nextUrl.searchParams.get("preview") === "off")
+    ) {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.searchParams.delete("telon");
+      redirectUrl.searchParams.delete("preview");
+      const res = NextResponse.redirect(redirectUrl);
+      res.cookies.delete(TRAVELCAB_PREVIEW_COOKIE);
+      res.headers.set("Cache-Control", "private, no-store");
+      return res;
+    }
+
+    const hasPreviewCookie =
+      request.cookies.get(TRAVELCAB_PREVIEW_COOKIE)?.value === "1";
+    const tcRawSession = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+    const tcStaffSession = verifySessionCookie(tcRawSession);
+    const isTcStaff = Boolean(
+      tcStaffSession && STAFF_ROLES.has(tcStaffSession.role)
+    );
+    const bypassTelon =
+      !TRAVELCAB_TELON_ENABLED || hasPreviewCookie || isTcStaff;
+
+    const isExemptPath =
+      STATIC_EXT_RE.test(pathname) ||
+      TRAVELCAB_TELON_EXEMPT_PREFIXES.some(
+        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+      );
+
+    if (!bypassTelon && !isExemptPath) {
+      const requestHeaders = new Headers(request.headers);
+      requestHeaders.set("x-travelcab-telon", "1");
+      const res = NextResponse.rewrite(
+        new URL("/landing/travelcab/telon", request.url),
+        { request: { headers: requestHeaders } }
+      );
+      res.headers.set("Cache-Control", "private, no-store");
+      return res;
+    }
+
     if (cleanPath === "" || cleanPath === "/home") {
-      return NextResponse.rewrite(new URL("/landing/travelcab", request.url));
+      const res = NextResponse.rewrite(
+        new URL("/landing/travelcab", request.url)
+      );
+      if (TRAVELCAB_TELON_ENABLED) {
+        res.headers.set("Cache-Control", "private, no-store");
+      }
+      return res;
     }
   }
 
