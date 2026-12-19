@@ -60,6 +60,7 @@ const TRAVELCAB_TELON_EXEMPT_PREFIXES = [
   "/pagar",
   "/recibo",
   "/imprimir",
+  "/onboarding/supervisores",
 ];
 
 const TRAVELCAB_TELON_NO_CACHE =
@@ -255,6 +256,13 @@ export function proxy(request: NextRequest) {
   }
 
   // ─── 4. ALLOW PUBLIC ROUTES WITHOUT AUTH CHECK ─────────────────────────────
+  if (cleanPath === "/onboarding/supervisores") {
+    const res = NextResponse.next();
+    res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+    res.headers.set("Cache-Control", "private, no-store, no-cache, max-age=0, must-revalidate");
+    return res;
+  }
+
   const isExactPublic = EXACT_PUBLIC_ROUTES.has(cleanPath);
   const isPrefixPublic = PREFIX_PUBLIC_ROUTES.some(
     (route) => pathname === route || pathname.startsWith(`${route}/`)

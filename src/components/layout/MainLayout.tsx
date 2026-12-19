@@ -78,6 +78,8 @@ function AppShell({
     pathname.startsWith("/lunaviajera/") ||
     pathname === "/descargas" ||
     pathname.startsWith("/descargas/") ||
+    pathname === "/onboarding/supervisores" ||
+    pathname.startsWith("/onboarding/") ||
     pathname === "/politica-de-cookies" ||
     pathname.startsWith("/politica-de-cookies") ||
     pathname === "/privacidad" ||

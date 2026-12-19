@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
 import {
+  adminAwareDeleteDoc,
   adminAwareGetDoc,
   adminAwareGetDocs,
   adminAwareSetDoc,
@@ -8,8 +9,9 @@ import {
 } from '@/lib/firebase-admin';
 
 // POST /api/hr/supervisor-status
-// Permite a RRHH / Admin habilitar, deshabilitar o dejar pendiente a un supervisor
-// y sincronizar ese estado con su cuenta de usuario (users/{uid} y supervisors/{uid}).
+// Permite a RRHH / Admin aprobar, rechazar o dejar pendiente a un supervisor
+// y sincronizar ese estado con su cuenta de usuario (users/{uid} y supervisors/{uid})
+// sin dejar documentos duplicados.
 export async function POST(req: NextRequest) {
   const authCheck = await requireAdmin(req);
   if (authCheck.error) return authCheck.error;
@@ -38,16 +40,17 @@ export async function POST(req: NextRequest) {
     const now = Date.now();
     const actor = authCheck.user.email || authCheck.user.uid;
 
-    const existingPrefix = String(supData.lastName || supData.firstName || supData.fullName || 'SUP')
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '')
-      .slice(0, 4) || 'SUP';
+    const existingPrefix =
+      String(supData.lastName || supData.firstName || supData.fullName || 'SUP')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 4) || 'SUP';
     const code =
       supData.supervisorCode ||
       supData.referralCode ||
       `SUP-${existingPrefix}-${Math.floor(100 + Math.random() * 900)}`;
 
-    const nextFields: Record<string, any> =
+    const nextFields: Record<string, unknown> =
       action === 'approve'
         ? {
             status: 'active',
@@ -76,12 +79,13 @@ export async function POST(req: NextRequest) {
               updatedAt: now,
             };
 
-    await adminAwareUpdateDoc('supervisors', supervisorId, nextFields, authCheck.idToken);
-
-    let syncedUserUid: string | null = null;
     const supEmail = String(supData.email || '').trim().toLowerCase();
 
-    if (supEmail) {
+    // Resolver UID canónico: 1) authUid/uid en el doc, 2) users por email, 3) drivers por email
+    let syncedUserUid: string | null =
+      String(supData.authUid || supData.uid || '').trim() || null;
+
+    if (!syncedUserUid && supEmail) {
       const usersSnap = await adminAwareGetDocs(
         'users',
         {
@@ -89,45 +93,10 @@ export async function POST(req: NextRequest) {
           limit: 1,
         },
         authCheck.idToken
-      ).catch(() => ({ empty: true, docs: [] as Array<{ id: string; data: () => any }> }));
+      ).catch(() => ({ empty: true, docs: [] as Array<{ id: string; data: () => Record<string, unknown> }> }));
 
       if (!usersSnap.empty) {
-        const userDoc = usersSnap.docs[0];
-        const uData = userDoc.data() || {};
-        syncedUserUid = userDoc.id;
-
-        if (syncedUserUid !== supervisorId) {
-          await adminAwareSetDoc(
-            'supervisors',
-            syncedUserUid,
-            {
-              ...supData,
-              ...nextFields,
-              uid: syncedUserUid,
-              supervisorCode: code,
-              referralCode: code,
-            },
-            true,
-            authCheck.idToken
-          ).catch(() => {});
-        }
-
-        const userUpdate: Record<string, any> = {
-          isSupervisor: action === 'approve',
-          supervisorCode: code,
-          referralCode: code,
-          updatedAt: now,
-        };
-        const preserveAdmin =
-          uData.isAdmin === true ||
-          ['admin', 'super_admin', 'superadmin', 'admin_global'].includes(
-            String(uData.role || '').toLowerCase()
-          );
-        if (!preserveAdmin) {
-          userUpdate.role = action === 'approve' ? 'supervisor' : 'passenger';
-        }
-
-        await adminAwareUpdateDoc('users', syncedUserUid, userUpdate, authCheck.idToken).catch(() => {});
+        syncedUserUid = usersSnap.docs[0].id;
       } else {
         const driversSnap = await adminAwareGetDocs(
           'drivers',
@@ -136,48 +105,105 @@ export async function POST(req: NextRequest) {
             limit: 1,
           },
           authCheck.idToken
-        ).catch(() => ({ empty: true, docs: [] as Array<{ id: string; data: () => any }> }));
+        ).catch(() => ({ empty: true, docs: [] as Array<{ id: string; data: () => Record<string, unknown> }> }));
 
         if (!driversSnap.empty) {
-          const drvDoc = driversSnap.docs[0];
-          const drvData = drvDoc.data() || {};
-          const candidateUid = String(drvData.uid || drvDoc.id || '').trim();
+          const drvData = driversSnap.docs[0].data() || {};
+          const candidateUid = String(drvData.uid || driversSnap.docs[0].id || '').trim();
           if (candidateUid) {
             syncedUserUid = candidateUid;
-            if (syncedUserUid !== supervisorId) {
-              await adminAwareSetDoc(
-                'supervisors',
-                syncedUserUid,
-                {
-                  ...supData,
-                  ...nextFields,
-                  uid: syncedUserUid,
-                  supervisorCode: code,
-                  referralCode: code,
-                },
-                true,
-                authCheck.idToken
-              ).catch(() => {});
-            }
-            await adminAwareSetDoc(
-              'users',
+          }
+        }
+      }
+    }
+
+    const resolvePreserveAdmin = async (uid: string): Promise<boolean> => {
+      const uSnap = await adminAwareGetDoc('users', uid, authCheck.idToken).catch(() => null);
+      const uData = uSnap?.exists ? uSnap.data() || {} : {};
+      return Boolean(
+        uData.isAdmin === true ||
+          uData.is_owner === true ||
+          ['admin', 'super_admin', 'superadmin', 'admin_global'].includes(
+            String(uData.role || '').toLowerCase()
+          )
+      );
+    };
+
+    if (action === 'approve') {
+      if (syncedUserUid) {
+        await adminAwareSetDoc(
+          'supervisors',
+          syncedUserUid,
+          {
+            ...supData,
+            ...nextFields,
+            uid: syncedUserUid,
+            authUid: syncedUserUid,
+            supervisorCode: code,
+            referralCode: code,
+          },
+          true,
+          authCheck.idToken
+        );
+
+        if (syncedUserUid !== supervisorId) {
+          await adminAwareDeleteDoc('supervisors', supervisorId, authCheck.idToken).catch(() => {});
+        }
+
+        const preserveAdmin = await resolvePreserveAdmin(syncedUserUid);
+        await adminAwareSetDoc(
+          'users',
+          syncedUserUid,
+          {
+            uid: syncedUserUid,
+            email: supEmail,
+            firstName: supData.firstName || '',
+            lastName: supData.lastName || '',
+            name: supData.fullName || supData.name || 'Supervisor',
+            phone: supData.phone || '',
+            isSupervisor: true,
+            supervisorCode: code,
+            referralCode: code,
+            supervisorApprovalStatus: 'active',
+            updatedAt: now,
+            ...(preserveAdmin ? {} : { role: 'supervisor' }),
+          },
+          true,
+          authCheck.idToken
+        ).catch(() => {});
+      } else {
+        await adminAwareUpdateDoc('supervisors', supervisorId, nextFields, authCheck.idToken);
+      }
+    } else {
+      await adminAwareUpdateDoc('supervisors', supervisorId, nextFields, authCheck.idToken);
+
+      if (syncedUserUid) {
+        if (syncedUserUid !== supervisorId) {
+          const canonicalSupSnap = await adminAwareGetDoc(
+            'supervisors',
+            syncedUserUid,
+            authCheck.idToken
+          ).catch(() => null);
+          if (canonicalSupSnap?.exists) {
+            await adminAwareUpdateDoc(
+              'supervisors',
               syncedUserUid,
-              {
-                uid: syncedUserUid,
-                email: supEmail,
-                name: supData.fullName || supData.name || drvData.name || 'Supervisor',
-                phone: supData.phone || drvData.phone || '',
-                role: action === 'approve' ? 'supervisor' : 'passenger',
-                isSupervisor: action === 'approve',
-                supervisorCode: code,
-                referralCode: code,
-                updatedAt: now,
-              },
-              true,
+              nextFields,
               authCheck.idToken
             ).catch(() => {});
           }
         }
+
+        const preserveAdmin = await resolvePreserveAdmin(syncedUserUid);
+        const userUpdate: Record<string, unknown> = {
+          isSupervisor: false,
+          supervisorApprovalStatus: nextFields.status,
+          updatedAt: now,
+          ...(preserveAdmin ? {} : { role: 'passenger' }),
+        };
+        await adminAwareUpdateDoc('users', syncedUserUid, userUpdate, authCheck.idToken).catch(
+          () => {}
+        );
       }
     }
 
@@ -188,8 +214,9 @@ export async function POST(req: NextRequest) {
       supervisorCode: code,
       syncedUserUid,
     });
-  } catch (err: any) {
-    console.error('[supervisor-status] Error:', err);
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : 'Error';
+    console.error('[supervisor-status] Error:', errMsg);
     return NextResponse.json(
       { ok: false, error: 'No se pudo actualizar el estado del supervisor.' },
       { status: 500 }

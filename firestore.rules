@@ -39,7 +39,8 @@ service cloud.firestore {
       return isSignedIn() && (
         isAdmin() ||
         (exists(/databases/$(database)/documents/supervisors/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/supervisors/$(request.auth.uid)).data.get('status', '') != 'Suspendido') ||
+         !(get(/databases/$(database)/documents/supervisors/$(request.auth.uid)).data.get('status', '') in ['Suspendido', 'Pendiente', 'Rechazado']) &&
+         get(/databases/$(database)/documents/supervisors/$(request.auth.uid)).data.get('isApproved', true) != false) ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
          (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'supervisor' ||
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isSupervisor', false) == true))
