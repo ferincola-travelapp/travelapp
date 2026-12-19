@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/api-auth';
 
+export const maxDuration = 60;
+
 const ALLOWED_VOICES = new Set([
   'Aoede',
   'Kore',

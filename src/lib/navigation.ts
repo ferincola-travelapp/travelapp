@@ -142,6 +142,7 @@ export const getSidebarConfig = (pathname: string) => {
         { id: 'history', label: 'Trazabilidad & Reportes', href: '/travelcab/history', icon: Route },
         { id: 'branches', label: 'Gestión de Sucursal', href: '/travelcab/branches', icon: Building2 },
         { id: 'drivers', label: 'Gestión de Conductores', href: '/travelcab/drivers', icon: Users },
+        { id: 'travelcab-users', label: 'Usuarios Registrados', href: '/travelcab/users', icon: UserCheck },
         { id: 'audio-settings', label: 'Audios y Locuciones', href: '/travelcab/settings?tab=system', icon: Megaphone },
         { id: 'security', label: 'Seguridad del Ecosistema', href: '/travelcab/security', icon: ShieldAlert },
       ]

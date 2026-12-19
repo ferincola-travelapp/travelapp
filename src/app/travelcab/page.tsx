@@ -61,6 +61,7 @@ export default function TravelCabDashboardPage() {
   const router = useRouter();
   const [drivers, setDrivers] = useState<any[]>([]);
   const [trips, setTrips] = useState<any[]>([]);
+  const [registeredUsersCount, setRegisteredUsersCount] = useState<number>(0);
 
   useEffect(() => {
     const unsubDrivers = onSnapshot(collection(db, 'drivers'), (snap) => {
@@ -75,9 +76,19 @@ export default function TravelCabDashboardPage() {
         }))
       );
     });
+    const unsubUsers = onSnapshot(
+      collection(db, 'users'),
+      (snap) => {
+        setRegisteredUsersCount(snap.size);
+      },
+      (err) => {
+        console.warn('[TravelCab Dashboard] Error listening to users:', err);
+      }
+    );
     return () => {
       unsubDrivers();
       unsubTrips();
+      unsubUsers();
     };
   }, []);
 
@@ -198,7 +209,7 @@ export default function TravelCabDashboardPage() {
       </div>
 
       {/* Accesos rápidos */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Link
           href="/travelcab/dispatch"
           className="rounded-xl border border-slate-200/90 bg-white/80 hover:border-[#0a2a5b]/40 p-4 transition"
@@ -212,6 +223,18 @@ export default function TravelCabDashboardPage() {
         >
           <p className="text-sm font-bold text-[#0a2a5b]">Gestión de Conductores</p>
           <p className="text-xs text-slate-500 mt-1">Estado, documentación y saldos de choferes.</p>
+        </Link>
+        <Link
+          href="/travelcab/users"
+          className="rounded-xl border border-slate-200/90 bg-white/80 hover:border-[#0a2a5b]/40 p-4 transition"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-bold text-[#0a2a5b]">Usuarios Registrados</p>
+            <span className="inline-flex items-center rounded-full bg-[#0a2a5b]/10 text-[#0a2a5b] px-2 py-0.5 text-[11px] font-bold">
+              {registeredUsersCount}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-1">Pasajeros y cuentas activas en la app.</p>
         </Link>
         <Link
           href="/travelcab/history"

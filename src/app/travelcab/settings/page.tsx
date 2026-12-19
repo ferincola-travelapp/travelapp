@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Volume2, Play, Sparkles, Save, CheckCircle2,
+  Volume2, Play, Sparkles, Save, CheckCircle2, AlertCircle, X,
   Mic, Square, Upload, Wand2, Loader2, Trash2, Radio
 } from 'lucide-react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
@@ -131,42 +131,65 @@ export default function TravelCabAudiosPage() {
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
+  const slotsDataRef = useRef<Record<string, string>>(slotsData);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    slotsDataRef.current = slotsData;
+  }, [slotsData]);
+
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    };
+  }, []);
 
   const showStatus = (type: 'ok' | 'err', text: string) => {
+    if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
     setStatusBanner({ type, text });
-    setTimeout(() => setStatusBanner(null), 4000);
+    statusTimerRef.current = setTimeout(
+      () => setStatusBanner(null),
+      type === 'err' ? 10000 : 5000
+    );
   };
 
   useEffect(() => {
-    const unsub = onSnapshot(doc(db, 'system_config', 'logistics'), (snap) => {
-      if (snap.exists()) {
-        const data = snap.data() || {};
-        setSlotsData((prev) => {
-          const next = { ...prev };
-          for (const s of AUDIO_SLOTS) {
-            if (typeof data[s.urlField] === 'string') next[s.urlField] = data[s.urlField];
-            if (typeof data[s.textField] === 'string' && data[s.textField]) {
-              next[s.textField] = data[s.textField];
+    const unsub = onSnapshot(
+      doc(db, 'system_config', 'logistics'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() || {};
+          setSlotsData((prev) => {
+            const next = { ...prev };
+            for (const s of AUDIO_SLOTS) {
+              if (typeof data[s.urlField] === 'string') next[s.urlField] = data[s.urlField];
+              if (typeof data[s.textField] === 'string' && data[s.textField]) {
+                next[s.textField] = data[s.textField];
+              }
             }
+            return next;
+          });
+          if (data.voiceGender === 'male' || data.voiceGender === 'female') {
+            setVoiceGender(data.voiceGender);
           }
-          return next;
-        });
-        if (data.voiceGender === 'male' || data.voiceGender === 'female') {
-          setVoiceGender(data.voiceGender);
+          if (typeof data.geminiVoiceName === 'string' && data.geminiVoiceName) {
+            setGeminiVoiceName(data.geminiVoiceName);
+          }
+          if (typeof data.geminiStylePrompt === 'string' && data.geminiStylePrompt) {
+            setGeminiStylePrompt(data.geminiStylePrompt);
+          }
         }
-        if (typeof data.geminiVoiceName === 'string' && data.geminiVoiceName) {
-          setGeminiVoiceName(data.geminiVoiceName);
-        }
-        if (typeof data.geminiStylePrompt === 'string' && data.geminiStylePrompt) {
-          setGeminiStylePrompt(data.geminiStylePrompt);
-        }
+      },
+      (err) => {
+        console.error('[TravelCab Audios] Error reading system_config/logistics:', err);
+        showStatus('err', `Error leyendo configuración de audios en Firestore: ${err?.message || 'sin permiso'}`);
       }
-    });
+    );
     return () => unsub();
   }, []);
 
   const persistAudioConfig = async (overrideSlots?: Record<string, string>) => {
-    const mergedSlots = overrideSlots || slotsData;
+    const mergedSlots = overrideSlots || slotsDataRef.current;
     await setDoc(
       doc(db, 'system_config', 'logistics'),
       {
@@ -193,17 +216,34 @@ export default function TravelCabAudiosPage() {
   };
 
   const uploadAudioBlob = async (blob: Blob, prefix: string, ext: string): Promise<string> => {
+    const resolvedContentType =
+      blob.type && (blob.type.startsWith('audio/') || blob.type === 'video/webm')
+        ? blob.type
+        : ext === 'wav'
+        ? 'audio/wav'
+        : ext === 'webm'
+        ? 'audio/webm'
+        : ext === 'm4a'
+        ? 'audio/mp4'
+        : 'audio/mpeg';
     const fileRef = storageRef(storage, `travelcab_audios/${prefix}_${Date.now()}.${ext}`);
     await uploadBytes(fileRef, blob, {
-      contentType: blob.type || (ext === 'wav' ? 'audio/wav' : 'audio/mpeg'),
+      contentType: resolvedContentType,
     });
     return await getDownloadURL(fileRef);
   };
 
-  const generateWithGeminiForSlot = async (slot: AudioSlotConfig, currentText?: string): Promise<string> => {
-    const text = (currentText ?? slotsData[slot.textField] ?? slot.defaultText).trim();
+  const generateWithGeminiForSlot = async (
+    slot: AudioSlotConfig,
+    currentText?: string,
+    skipPersist = false
+  ): Promise<string> => {
+    const text = (currentText ?? slotsDataRef.current[slot.textField] ?? slot.defaultText).trim();
     if (!text) throw new Error(`Escribí el texto de "${slot.title}" antes de generar la voz.`);
-    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    if (!auth.currentUser) {
+      throw new Error('Necesitás sesión de administrador activa para usar Google Gemini TTS.');
+    }
+    const idToken = await auth.currentUser.getIdToken().catch(() => null);
     if (!idToken) throw new Error('Necesitás sesión de administrador activa para usar Google Gemini TTS.');
 
     const res = await fetch('/api/travelcab/tts', {
@@ -228,11 +268,12 @@ export default function TravelCabAudiosPage() {
     const ext = blob.type.includes('mpeg') ? 'mp3' : 'wav';
     const url = await uploadAudioBlob(blob, `gemini_${slot.key}_${geminiVoiceName.toLowerCase()}`, ext);
 
-    setSlotsData((prev) => {
-      const next = { ...prev, [slot.urlField]: url };
-      persistAudioConfig(next).catch(() => {});
-      return next;
-    });
+    if (!skipPersist) {
+      const next = { ...slotsDataRef.current, [slot.urlField]: url };
+      slotsDataRef.current = next;
+      setSlotsData(next);
+      await persistAudioConfig(next);
+    }
     return url;
   };
 
@@ -251,13 +292,14 @@ export default function TravelCabAudiosPage() {
   const handleGenerateAll = async () => {
     setIsBatchGenerating(true);
     try {
-      const updated = { ...slotsData };
+      const updated = { ...slotsDataRef.current };
       for (const slot of AUDIO_SLOTS) {
         setBusySlot(slot.key);
-        const url = await generateWithGeminiForSlot(slot, updated[slot.textField]);
+        const url = await generateWithGeminiForSlot(slot, updated[slot.textField], true);
         updated[slot.urlField] = url;
+        slotsDataRef.current = { ...updated };
+        setSlotsData({ ...updated });
       }
-      setSlotsData(updated);
       await persistAudioConfig(updated);
       showStatus('ok', `¡Listo! Se generaron las ${AUDIO_SLOTS.length} locuciones con la voz ${geminiVoiceName} de Google.`);
     } catch (err: any) {
@@ -273,12 +315,11 @@ export default function TravelCabAudiosPage() {
     try {
       const ext = file.name.split('.').pop()?.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'mp3';
       const url = await uploadAudioBlob(file, `upload_${slot.key}`, ext);
-      setSlotsData((prev) => {
-        const next = { ...prev, [slot.urlField]: url };
-        persistAudioConfig(next).catch(() => {});
-        return next;
-      });
-      showStatus('ok', `Audio subido para "${slot.title}".`);
+      const next = { ...slotsDataRef.current, [slot.urlField]: url };
+      slotsDataRef.current = next;
+      setSlotsData(next);
+      await persistAudioConfig(next);
+      showStatus('ok', `Audio subido y guardado para "${slot.title}".`);
     } catch (err: any) {
       showStatus('err', err?.message || 'Error subiendo archivo de audio.');
     } finally {
@@ -313,11 +354,10 @@ export default function TravelCabAudiosPage() {
         try {
           const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
           const url = await uploadAudioBlob(blob, `mic_${slot.key}`, ext);
-          setSlotsData((prev) => {
-            const next = { ...prev, [slot.urlField]: url };
-            persistAudioConfig(next).catch(() => {});
-            return next;
-          });
+          const next = { ...slotsDataRef.current, [slot.urlField]: url };
+          slotsDataRef.current = next;
+          setSlotsData(next);
+          await persistAudioConfig(next);
           showStatus('ok', `Grabación guardada para "${slot.title}".`);
         } catch (err: any) {
           showStatus('err', err?.message || 'No se pudo guardar la grabación.');
@@ -373,14 +413,31 @@ export default function TravelCabAudiosPage() {
 
       {statusBanner && (
         <div
-          className={`rounded-xl border px-4 py-3 text-xs font-bold flex items-center gap-2 ${
+          className={`rounded-xl border px-4 py-3 text-xs font-bold flex items-center justify-between gap-2 ${
             statusBanner.type === 'ok'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-rose-50 border-rose-200 text-rose-700'
           }`}
         >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{statusBanner.text}</span>
+          <div className="flex items-center gap-2 min-w-0">
+            {statusBanner.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span className="break-words">{statusBanner.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+              setStatusBanner(null);
+            }}
+            className="p-0.5 rounded hover:bg-black/5 shrink-0 cursor-pointer"
+            aria-label="Cerrar aviso"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -516,13 +573,16 @@ export default function TravelCabAudiosPage() {
                 {audioUrl && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setSlotsData((prev) => {
-                        const next = { ...prev, [slot.urlField]: '' };
-                        persistAudioConfig(next).catch(() => {});
-                        return next;
-                      });
-                      showStatus('ok', `Audio quitado en "${slot.title}". Volvió a voz nativa.`);
+                    onClick={async () => {
+                      const next = { ...slotsDataRef.current, [slot.urlField]: '' };
+                      slotsDataRef.current = next;
+                      setSlotsData(next);
+                      try {
+                        await persistAudioConfig(next);
+                        showStatus('ok', `Audio quitado en "${slot.title}". Volvió a voz nativa.`);
+                      } catch (err: any) {
+                        showStatus('err', err?.message || 'No se pudo actualizar Firestore al quitar el audio.');
+                      }
                     }}
                     className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-rose-200 text-rose-600 text-xs font-bold hover:bg-rose-50 cursor-pointer"
                     title="Quitar audio y usar voz nativa"

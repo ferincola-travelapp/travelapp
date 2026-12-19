@@ -25,7 +25,8 @@ export const metadata: Metadata = {
 
 export default function TravelCabTelonPage() {
   return (
-    <main className="fixed inset-0 h-dvh w-screen overflow-hidden flex items-center justify-center bg-[#072655] select-none">
+    <main className="fixed inset-0 z-[99999] h-dvh w-screen overflow-hidden flex items-center justify-center bg-[#072655] select-none">
+      <style>{`.mcwidget-embed{display:none!important;}`}</style>
       <img
         src="/assets/travelcab-telon.jpg"
         alt="TravelCab — 21 de Diciembre, Lanzamiento Oficial. Nacimos en Tucumán. La nueva plataforma de movilidad de nuestra provincia."

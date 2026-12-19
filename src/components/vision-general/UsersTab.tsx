@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { UserPlus, Shield, Trash2, CheckCircle2, XCircle } from 'lucide-react';
+import { UserPlus, Shield, Trash2, CheckCircle2, XCircle, Users } from 'lucide-react';
 import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { RegisteredUsersPanel } from '@/components/users/RegisteredUsersPanel';
 
 export interface StaffUser {
   id: string;
@@ -30,6 +31,7 @@ const ALL_MODULES = [
 ];
 
 export function UsersTab() {
+  const [subTab, setSubTab] = useState<'registered' | 'staff'>('registered');
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -91,6 +93,38 @@ export function UsersTab() {
 
   return (
     <div className="space-y-6">
+      {/* Selector de vista: Usuarios Registrados vs Personal Interno */}
+      <div className="flex flex-wrap gap-2 bg-white/80 border border-slate-200/90 rounded-xl p-1.5 w-fit">
+        <button
+          type="button"
+          onClick={() => setSubTab('registered')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+            subTab === 'registered'
+              ? 'bg-[#0a2a5b] text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-[#0a2a5b]'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>Usuarios Registrados (App / Web)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('staff')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+            subTab === 'staff'
+              ? 'bg-[#0a2a5b] text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-[#0a2a5b]'
+          }`}
+        >
+          <Shield className="w-3.5 h-3.5" />
+          <span>Personal Interno (Staff)</span>
+        </button>
+      </div>
+
+      {subTab === 'registered' ? (
+        <RegisteredUsersPanel title="Usuarios Registrados (App / Web)" />
+      ) : (
+      <>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-200/80 pb-4">
         <div>
           <h2 className="text-lg font-bold text-[#0a2a5b]">Gestión de Usuarios y Permisos</h2>
@@ -233,6 +267,8 @@ export function UsersTab() {
           </tbody>
         </table>
       </div>
+      </>
+      )}
     </div>
   );
 }

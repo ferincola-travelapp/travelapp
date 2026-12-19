@@ -544,14 +544,18 @@ export default function VisionGeneralPage() {
 
               {/* KPIs Principales Reales */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="rounded-xl border border-slate-200/90 bg-white/75 p-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('usuarios')}
+                  className="text-left rounded-xl border border-slate-200/90 bg-white/75 p-4 hover:border-[#0a2a5b]/40 hover:bg-white transition cursor-pointer"
+                >
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                     <span>Pasajeros</span>
                     <Users className="w-4 h-4 text-[#0a2a5b]" />
                   </div>
                   <p className="text-2xl font-bold text-[#0a2a5b] mt-2">{stats.totalUsers}</p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">Registrados en Firestore</p>
-                </div>
+                  <p className="text-[11px] text-[#0a2a5b] font-semibold mt-0.5">Ver usuarios →</p>
+                </button>
 
                 <div className="rounded-xl border border-slate-200/90 bg-white/75 p-4">
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-500">

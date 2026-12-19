@@ -9,6 +9,7 @@ import {
   Route,
   Building2,
   Users,
+  UserCheck,
   Megaphone,
   ShieldAlert,
   Wallet,
@@ -22,6 +23,7 @@ const NAV_ITEMS: MinimalNavItem[] = [
   { key: 'history', label: 'Trazabilidad & Reportes', icon: Route },
   { key: 'branches', label: 'Gestión de Sucursal', icon: Building2 },
   { key: 'drivers', label: 'Gestión de Conductores', icon: Users },
+  { key: 'users', label: 'Usuarios Registrados', icon: UserCheck },
   { key: 'wallets', label: 'Promos y Billeteras', icon: Wallet },
   { key: 'audio', label: 'Audios y Locuciones', icon: Megaphone },
   { key: 'security', label: 'Seguridad del Sistema', icon: ShieldAlert },
@@ -34,6 +36,7 @@ const ROUTE_MAP: Record<string, string> = {
   history: '/travelcab/history',
   branches: '/travelcab/branches',
   drivers: '/travelcab/drivers',
+  users: '/travelcab/users',
   wallets: '/travelcab/wallets',
   audio: '/travelcab/settings?tab=system',
   security: '/travelcab/security',
@@ -45,6 +48,7 @@ function getActiveKey(pathname: string): string {
   if (pathname.startsWith('/travelcab/history')) return 'history';
   if (pathname.startsWith('/travelcab/branches')) return 'branches';
   if (pathname.startsWith('/travelcab/drivers')) return 'drivers';
+  if (pathname.startsWith('/travelcab/users')) return 'users';
   if (pathname.startsWith('/travelcab/wallets')) return 'wallets';
   if (pathname.startsWith('/travelcab/settings')) return 'audio';
   if (pathname.startsWith('/travelcab/security')) return 'security';

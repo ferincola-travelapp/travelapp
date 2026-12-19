@@ -8,6 +8,7 @@ import {
 import { collection, onSnapshot, doc, setDoc, deleteDoc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { BUSINESS_UNITS_CONFIG, OfficialBusinessUnit, UserRole } from '@/lib/permissions';
+import { RegisteredUsersPanel } from '@/components/users/RegisteredUsersPanel';
 
 interface StaffUser {
   id: string;
@@ -112,7 +113,7 @@ const MODULE_FEATURES = [
 ];
 
 export default function StaffUsersPage() {
-  const [activeTab, setActiveTab] = useState<'users' | 'permissions'>('users');
+  const [activeTab, setActiveTab] = useState<'registered' | 'users' | 'permissions'>('registered');
   const [selectedRole, setSelectedRole] = useState<UserRole>('operator');
 
   const [staff, setStaff] = useState<StaffUser[]>([]);
@@ -309,21 +310,32 @@ export default function StaffUsersPage() {
       </div>
 
       {/* Tabs Menu */}
-      <div className="flex space-x-1 rounded-xl bg-white/50 p-1 backdrop-blur-md w-max border border-slate-200">
+      <div className="flex flex-wrap gap-1 rounded-xl bg-white/50 p-1 backdrop-blur-md w-max max-w-full border border-slate-200">
         <button
-          onClick={() => setActiveTab('users')}
-          className={`flex items-center rounded-lg px-6 py-2 transition-all text-xs font-bold ${
-            activeTab === 'users'
+          onClick={() => setActiveTab('registered')}
+          className={`flex items-center rounded-lg px-5 py-2 transition-all text-xs font-bold cursor-pointer ${
+            activeTab === 'registered'
               ? 'bg-tech-blue text-white shadow-md'
               : 'text-slate-500 hover:text-tech-blue hover:bg-slate-100'
           }`}
         >
           <Users className="mr-2 h-4 w-4" />
-          Lista de Usuarios
+          Usuarios Registrados (App / Web)
+        </button>
+        <button
+          onClick={() => setActiveTab('users')}
+          className={`flex items-center rounded-lg px-5 py-2 transition-all text-xs font-bold cursor-pointer ${
+            activeTab === 'users'
+              ? 'bg-tech-blue text-white shadow-md'
+              : 'text-slate-500 hover:text-tech-blue hover:bg-slate-100'
+          }`}
+        >
+          <ShieldCheck className="mr-2 h-4 w-4" />
+          Personal Interno (Staff)
         </button>
         <button
           onClick={() => setActiveTab('permissions')}
-          className={`flex items-center rounded-lg px-6 py-2 transition-all text-xs font-bold ${
+          className={`flex items-center rounded-lg px-5 py-2 transition-all text-xs font-bold cursor-pointer ${
             activeTab === 'permissions'
               ? 'bg-tech-blue text-white shadow-md'
               : 'text-slate-500 hover:text-tech-blue hover:bg-slate-100'
@@ -333,6 +345,13 @@ export default function StaffUsersPage() {
           Matriz de Permisos por Rol
         </button>
       </div>
+
+      {/* TAB 0: Registered App/Web Users */}
+      {activeTab === 'registered' && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <RegisteredUsersPanel title="Usuarios Registrados (App / Web)" />
+        </div>
+      )}
 
       {/* TAB 1: User Directory List */}
       {activeTab === 'users' && (

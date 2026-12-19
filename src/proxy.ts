@@ -62,6 +62,71 @@ const TRAVELCAB_TELON_EXEMPT_PREFIXES = [
   "/imprimir",
 ];
 
+const TRAVELCAB_TELON_NO_CACHE =
+  "private, no-store, no-cache, max-age=0, must-revalidate";
+
+function handleTravelCabTelon(
+  request: NextRequest,
+  pathname: string,
+  checkExemptPaths: boolean
+): NextResponse | null {
+  if (!TRAVELCAB_TELON_ENABLED) return null;
+
+  if (request.nextUrl.searchParams.get("preview") === TRAVELCAB_PREVIEW_KEY) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.searchParams.delete("preview");
+    const res = NextResponse.redirect(redirectUrl);
+    res.cookies.set(TRAVELCAB_PREVIEW_COOKIE, "1", {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 14,
+      secure:
+        request.nextUrl.protocol === "https:" ||
+        request.headers.get("x-forwarded-proto") === "https",
+    });
+    res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    return res;
+  }
+
+  if (
+    request.nextUrl.searchParams.get("telon") === "1" ||
+    request.nextUrl.searchParams.get("preview") === "off"
+  ) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.searchParams.delete("telon");
+    redirectUrl.searchParams.delete("preview");
+    const res = NextResponse.redirect(redirectUrl);
+    res.cookies.delete(TRAVELCAB_PREVIEW_COOKIE);
+    res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    return res;
+  }
+
+  const hasPreviewCookie =
+    request.cookies.get(TRAVELCAB_PREVIEW_COOKIE)?.value === "1";
+  const bypassTelon = hasPreviewCookie;
+
+  const isExemptPath =
+    checkExemptPaths &&
+    (STATIC_EXT_RE.test(pathname) ||
+      TRAVELCAB_TELON_EXEMPT_PREFIXES.some(
+        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+      ));
+
+  if (!bypassTelon && !isExemptPath) {
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-travelcab-telon", "1");
+    const res = NextResponse.rewrite(
+      new URL("/landing/travelcab/telon", request.url),
+      { request: { headers: requestHeaders } }
+    );
+    res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    return res;
+  }
+
+  return null;
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const hostHeader = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
@@ -76,8 +141,14 @@ export function proxy(request: NextRequest) {
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set("x-travelcab-telon", "1");
     const res = NextResponse.next({ request: { headers: requestHeaders } });
-    res.headers.set("Cache-Control", "private, no-store");
+    res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
     return res;
+  }
+
+  // Telón de lanzamiento en /landing/travelcab (en cualquier host, ej. travelapp.ar)
+  if (cleanPath === "/landing/travelcab") {
+    const telonRes = handleTravelCabTelon(request, pathname, false);
+    if (telonRes) return telonRes;
   }
 
   // ─── 0. DIRECT APK DOWNLOAD SHORTLINKS (PASARELO Y CONDUCTOR ÚNICAMENTE) ───
@@ -127,73 +198,15 @@ export function proxy(request: NextRequest) {
     hostname === "www.travelcab.ar" ||
     hostname.startsWith("travelcab.");
   if (isTravelCabHost) {
-    if (
-      TRAVELCAB_TELON_ENABLED &&
-      request.nextUrl.searchParams.get("preview") === TRAVELCAB_PREVIEW_KEY
-    ) {
-      const redirectUrl = request.nextUrl.clone();
-      redirectUrl.searchParams.delete("preview");
-      const res = NextResponse.redirect(redirectUrl);
-      res.cookies.set(TRAVELCAB_PREVIEW_COOKIE, "1", {
-        httpOnly: true,
-        sameSite: "lax",
-        path: "/",
-        maxAge: 60 * 60 * 24 * 14,
-        secure:
-          request.nextUrl.protocol === "https:" ||
-          request.headers.get("x-forwarded-proto") === "https",
-      });
-      res.headers.set("Cache-Control", "private, no-store");
-      return res;
-    }
-
-    if (
-      TRAVELCAB_TELON_ENABLED &&
-      (request.nextUrl.searchParams.get("telon") === "1" ||
-        request.nextUrl.searchParams.get("preview") === "off")
-    ) {
-      const redirectUrl = request.nextUrl.clone();
-      redirectUrl.searchParams.delete("telon");
-      redirectUrl.searchParams.delete("preview");
-      const res = NextResponse.redirect(redirectUrl);
-      res.cookies.delete(TRAVELCAB_PREVIEW_COOKIE);
-      res.headers.set("Cache-Control", "private, no-store");
-      return res;
-    }
-
-    const hasPreviewCookie =
-      request.cookies.get(TRAVELCAB_PREVIEW_COOKIE)?.value === "1";
-    const tcRawSession = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-    const tcStaffSession = verifySessionCookie(tcRawSession);
-    const isTcStaff = Boolean(
-      tcStaffSession && STAFF_ROLES.has(tcStaffSession.role)
-    );
-    const bypassTelon =
-      !TRAVELCAB_TELON_ENABLED || hasPreviewCookie || isTcStaff;
-
-    const isExemptPath =
-      STATIC_EXT_RE.test(pathname) ||
-      TRAVELCAB_TELON_EXEMPT_PREFIXES.some(
-        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-      );
-
-    if (!bypassTelon && !isExemptPath) {
-      const requestHeaders = new Headers(request.headers);
-      requestHeaders.set("x-travelcab-telon", "1");
-      const res = NextResponse.rewrite(
-        new URL("/landing/travelcab/telon", request.url),
-        { request: { headers: requestHeaders } }
-      );
-      res.headers.set("Cache-Control", "private, no-store");
-      return res;
-    }
+    const telonRes = handleTravelCabTelon(request, pathname, true);
+    if (telonRes) return telonRes;
 
     if (cleanPath === "" || cleanPath === "/home") {
       const res = NextResponse.rewrite(
         new URL("/landing/travelcab", request.url)
       );
       if (TRAVELCAB_TELON_ENABLED) {
-        res.headers.set("Cache-Control", "private, no-store");
+        res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
       }
       return res;
     }
