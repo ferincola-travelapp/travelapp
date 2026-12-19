@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuth } from 'firebase-admin/auth';
 import { requireAdmin } from '@/lib/api-auth';
 import { adminAwareGetDocs, getAdminApp } from '@/lib/firebase-admin';
 
@@ -94,63 +93,95 @@ export async function GET(req: NextRequest) {
     const adminApp = getAdminApp();
     if (adminApp) {
       try {
-        const authAdmin = getAuth(adminApp);
-        let pageToken: string | undefined;
-        do {
-          const batch = await authAdmin.listUsers(1000, pageToken);
-          for (const au of batch.users) {
-            const isAnon =
-              !au.email &&
-              !au.phoneNumber &&
-              (!au.providerData || au.providerData.length === 0);
-            if (isAnon) continue;
-
-            const authCreatedMs = toMs(au.metadata?.creationTime);
-            const authLastSignInMs = toMs(au.metadata?.lastSignInTime);
-            const authProviders = (au.providerData || [])
-              .map((p) => p.providerId)
-              .filter(Boolean);
-
-            const existing = mergedMap.get(au.uid);
-            if (existing) {
-              mergedMap.set(au.uid, {
-                ...existing,
-                name: existing.name || String(au.displayName || '').trim(),
-                email: existing.email || String(au.email || '').trim(),
-                phone: existing.phone || String(au.phoneNumber || '').trim(),
-                photoURL: existing.photoURL || String(au.photoURL || '').trim(),
-                createdAtMs: authCreatedMs || existing.createdAtMs,
-                lastLoginAtMs: Math.max(authLastSignInMs, existing.lastLoginAtMs),
-                providers: authProviders.length > 0 ? authProviders : existing.providers,
-                disabled: Boolean(au.disabled || existing.disabled),
-                hasAuthAccount: true,
+        const projectId =
+          adminApp.options.projectId ||
+          process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+          process.env.GOOGLE_CLOUD_PROJECT;
+        const credential = adminApp.options.credential;
+        if (projectId && credential && typeof credential.getAccessToken === 'function') {
+          const { access_token: accessToken } = await credential.getAccessToken();
+          if (accessToken) {
+            let pageToken: string | undefined;
+            do {
+              const url = new URL(
+                `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(
+                  projectId
+                )}/accounts:batchGet`
+              );
+              url.searchParams.set('maxResults', '1000');
+              if (pageToken) {
+                url.searchParams.set('nextPageToken', pageToken);
+              }
+              const listRes = await fetch(url.toString(), {
+                method: 'GET',
+                headers: {
+                  Authorization: `Bearer ${accessToken}`,
+                },
+                cache: 'no-store',
               });
-            } else {
-              mergedMap.set(au.uid, {
-                uid: au.uid,
-                name: String(au.displayName || '').trim(),
-                email: String(au.email || '').trim(),
-                phone: String(au.phoneNumber || '').trim(),
-                dni: '',
-                role: 'passenger',
-                isAdmin: false,
-                walletBalance: 0,
-                pendingDebtArs: 0,
-                rewardsPoints: 0,
-                photoURL: String(au.photoURL || '').trim(),
-                businessUnit: 'TravelApp',
-                createdAtMs: authCreatedMs,
-                lastLoginAtMs: authLastSignInMs,
-                providers: authProviders,
-                disabled: Boolean(au.disabled),
-                hasFirestoreProfile: false,
-                hasAuthAccount: true,
-              });
-            }
+              if (!listRes.ok) {
+                const errText = await listRes.text().catch(() => '');
+                throw new Error(`Identity Toolkit batchGet failed (${listRes.status}): ${errText}`);
+              }
+              const batch = await listRes.json();
+              const authUsers: any[] = Array.isArray(batch?.users) ? batch.users : [];
+              for (const au of authUsers) {
+                const providerInfo: any[] = Array.isArray(au.providerUserInfo)
+                  ? au.providerUserInfo
+                  : [];
+                const isAnon =
+                  !au.email && !au.phoneNumber && providerInfo.length === 0;
+                if (isAnon || !au.localId) continue;
+
+                const authCreatedMs = toMs(au.createdAt);
+                const authLastSignInMs = toMs(au.lastLoginAt);
+                const authProviders = providerInfo
+                  .map((p) => String(p?.providerId || '').trim())
+                  .filter(Boolean);
+
+                const existing = mergedMap.get(au.localId);
+                if (existing) {
+                  mergedMap.set(au.localId, {
+                    ...existing,
+                    name: existing.name || String(au.displayName || '').trim(),
+                    email: existing.email || String(au.email || '').trim(),
+                    phone: existing.phone || String(au.phoneNumber || '').trim(),
+                    photoURL: existing.photoURL || String(au.photoUrl || '').trim(),
+                    createdAtMs: authCreatedMs || existing.createdAtMs,
+                    lastLoginAtMs: Math.max(authLastSignInMs, existing.lastLoginAtMs),
+                    providers:
+                      authProviders.length > 0 ? authProviders : existing.providers,
+                    disabled: Boolean(au.disabled || existing.disabled),
+                    hasAuthAccount: true,
+                  });
+                } else {
+                  mergedMap.set(au.localId, {
+                    uid: au.localId,
+                    name: String(au.displayName || '').trim(),
+                    email: String(au.email || '').trim(),
+                    phone: String(au.phoneNumber || '').trim(),
+                    dni: '',
+                    role: 'passenger',
+                    isAdmin: false,
+                    walletBalance: 0,
+                    pendingDebtArs: 0,
+                    rewardsPoints: 0,
+                    photoURL: String(au.photoUrl || '').trim(),
+                    businessUnit: 'TravelApp',
+                    createdAtMs: authCreatedMs,
+                    lastLoginAtMs: authLastSignInMs,
+                    providers: authProviders,
+                    disabled: Boolean(au.disabled),
+                    hasFirestoreProfile: false,
+                    hasAuthAccount: true,
+                  });
+                }
+              }
+              pageToken = batch?.nextPageToken || undefined;
+            } while (pageToken);
+            authMerged = true;
           }
-          pageToken = batch.pageToken;
-        } while (pageToken);
-        authMerged = true;
+        }
       } catch (authErr) {
         console.warn('[Admin Users API] Could not list Firebase Auth users:', authErr);
       }
