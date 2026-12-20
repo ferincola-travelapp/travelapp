@@ -66,8 +66,9 @@ async function resolveUserRoles(
       const supStatus = String(supSnap?.data()?.status || '');
       if (
         supSnap?.exists &&
-        !['Suspendido', 'Pendiente', 'Rechazado'].includes(supStatus) &&
-        supSnap.data()?.isApproved !== false
+        !['Suspendido', 'Pendiente', 'Rechazado', 'Aprobado'].includes(supStatus) &&
+        supSnap.data()?.isApproved !== false &&
+        supSnap.data()?.isEnabled !== false
       ) {
         isSupervisor = true;
         role = 'supervisor';

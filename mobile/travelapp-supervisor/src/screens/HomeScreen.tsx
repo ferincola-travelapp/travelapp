@@ -326,7 +326,7 @@ export default function HomeScreen({ navigation }: any) {
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text style={styles.balanceLabel}>MI COMISIÓN ACUMULADA (MES)</Text>
             <View style={styles.commissionPill}>
-              <Text style={styles.commissionPillText}>10% Fee</Text>
+              <Text style={styles.commissionPillText}>Sobre Comisión</Text>
             </View>
           </View>
           <Text style={styles.balanceAmount}>

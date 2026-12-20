@@ -103,7 +103,11 @@ export async function getOrInitSupervisorProfile(): Promise<SupervisorData | nul
   const isAdminUser = hasAdminRole(userData);
   const supStatus = String(supData?.status || '');
   const isSupSuspended = supStatus === 'Suspendido' || supStatus === 'Rechazado';
-  const isSupPending = supStatus === 'Pendiente' || supData?.isApproved === false;
+  const isSupPending =
+    supStatus === 'Pendiente' ||
+    supStatus === 'Aprobado' ||
+    supData?.isApproved === false ||
+    supData?.isEnabled === false;
 
   if (isSupSuspended && !isAdminUser) {
     throw new Error('SUPERVISOR_SUSPENDED');
@@ -368,7 +372,7 @@ export function subscribeToRealFleet(
   const emitCombined = (
     buckets: Record<string, Map<string, DriverItem>>,
     _isAdminUser: boolean,
-    commissionRatePct: number = 10
+    commissionRatePct: number = 5
   ) => {
     const merged = new Map<string, DriverItem>();
     Object.values(buckets).forEach((bucket) => {
@@ -388,7 +392,8 @@ export function subscribeToRealFleet(
     });
 
     const companyFee = Math.round(fleetRevenueMonth * 0.15);
-    const effectiveRate = Number.isFinite(commissionRatePct) && commissionRatePct > 0 ? commissionRatePct : 10;
+    const effectiveRate =
+      Number.isFinite(commissionRatePct) && commissionRatePct >= 0 ? commissionRatePct : 5;
     const supervisorCommission = Math.round((companyFee * effectiveRate) / 100);
 
     onDriversUpdate(allList, {
@@ -410,8 +415,22 @@ export function subscribeToRealFleet(
 
       const userData = uSnap?.exists() ? uSnap.data() : null;
       const supData = sSnap?.exists() ? sSnap.data() : null;
+      const parseRate = (val: unknown): number | null => {
+        if (val === undefined || val === null || typeof val === 'boolean') return null;
+        if (typeof val === 'string' && val.trim() === '') return null;
+        const num = typeof val === 'number' ? val : Number(val);
+        return Number.isFinite(num) && num >= 0 && num <= 100 ? num : null;
+      };
+      const resolveCommissionRate = (supRate: unknown, userRate: unknown): number => {
+        return parseRate(supRate) ?? parseRate(userRate) ?? 5;
+      };
+
       const isAdminUser = hasAdminRole(userData);
-      const commissionRatePct = Number(supData?.commissionRate ?? userData?.commissionRate ?? 10);
+      let latestSupRate: unknown = supData?.commissionRate;
+      let latestUserRate: unknown = userData?.commissionRate;
+      let currentCommissionRatePct = resolveCommissionRate(latestSupRate, latestUserRate);
+      let hasDriverSnapshot = false;
+
       const resolvedCode = String(
         supData?.supervisorCode ||
           supData?.referralCode ||
@@ -424,6 +443,43 @@ export function subscribeToRealFleet(
 
       const buckets: Record<string, Map<string, DriverItem>> = {};
 
+      // Escuchar cambios de comisión individual en tiempo real desde Firestore
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'supervisors', supervisorUid),
+          (snap) => {
+            if (!snap.exists()) return;
+            latestSupRate = snap.data()?.commissionRate;
+            const nextRate = resolveCommissionRate(latestSupRate, latestUserRate);
+            if (nextRate !== currentCommissionRatePct) {
+              currentCommissionRatePct = nextRate;
+              if (hasDriverSnapshot) {
+                emitCombined(buckets, isAdminUser, currentCommissionRatePct);
+              }
+            }
+          },
+          () => {}
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'users', supervisorUid),
+          (snap) => {
+            if (!snap.exists()) return;
+            latestUserRate = snap.data()?.commissionRate;
+            const nextRate = resolveCommissionRate(latestSupRate, latestUserRate);
+            if (nextRate !== currentCommissionRatePct) {
+              currentCommissionRatePct = nextRate;
+              if (hasDriverSnapshot) {
+                emitCombined(buckets, isAdminUser, currentCommissionRatePct);
+              }
+            }
+          },
+          () => {}
+        )
+      );
+
       if (isAdminUser) {
         const unsubAll = onSnapshot(
           collection(db, 'drivers'),
@@ -433,7 +489,8 @@ export function subscribeToRealFleet(
               m.set(docSnap.id, mapDocToDriverItem(docSnap.id, docSnap.data()));
             });
             buckets.all = m;
-            emitCombined(buckets, true, commissionRatePct);
+            hasDriverSnapshot = true;
+            emitCombined(buckets, true, currentCommissionRatePct);
           },
           (err) => {
             console.warn('Error escuchando drivers (admin):', err);
@@ -456,7 +513,8 @@ export function subscribeToRealFleet(
               m.set(docSnap.id, mapDocToDriverItem(docSnap.id, docSnap.data()));
             });
             buckets.byId = m;
-            emitCombined(buckets, false, commissionRatePct);
+            hasDriverSnapshot = true;
+            emitCombined(buckets, false, currentCommissionRatePct);
           },
           (err) => console.warn('Error escuchando drivers por supervisorId:', err)
         )
@@ -476,7 +534,8 @@ export function subscribeToRealFleet(
                 m.set(docSnap.id, mapDocToDriverItem(docSnap.id, docSnap.data()));
               });
               buckets.byCode = m;
-              emitCombined(buckets, false, commissionRatePct);
+              hasDriverSnapshot = true;
+              emitCombined(buckets, false, currentCommissionRatePct);
             },
             (err) => console.warn('Error escuchando drivers por supervisorCode:', err)
           )

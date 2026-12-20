@@ -326,6 +326,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (existingDoc) {
+      const keepApprovedState = existingStatus === 'Aprobado' || existingData.hrApproved === true;
       await adminAwareUpdateDoc('supervisors', existingDoc.id, {
         firstName,
         lastName,
@@ -334,8 +335,10 @@ export async function POST(req: NextRequest) {
         phone,
         ...(address ? { address } : {}),
         ...(authUid ? { authUid, hasAuthAccount: true } : {}),
-        status: 'Pendiente',
+        status: keepApprovedState ? 'Aprobado' : 'Pendiente',
         isApproved: false,
+        isEnabled: false,
+        ...(keepApprovedState ? { hrApproved: true } : {}),
         source: effectiveSource,
         updatedAt: now,
       });
@@ -345,9 +348,10 @@ export async function POST(req: NextRequest) {
         updated: true,
         id: existingDoc.id,
         referralCode: existingCode,
-        status: 'Pendiente',
-        message:
-          'Actualizamos tu solicitud en RRHH. Queda pendiente de autorización.',
+        status: keepApprovedState ? 'Aprobado' : 'Pendiente',
+        message: keepApprovedState
+          ? 'Actualizamos tus datos en RRHH. Tu solicitud sigue aprobada y aguarda habilitación final.'
+          : 'Actualizamos tu solicitud en RRHH. Queda pendiente de autorización.',
       });
     }
 
@@ -371,11 +375,13 @@ export async function POST(req: NextRequest) {
       ...(authUid ? { authUid, hasAuthAccount: true } : {}),
       isDriver: false,
       commissionRate: 5,
+      commissionBase: 'platform_commission',
       referralCode: code,
       supervisorCode: code,
       role: 'supervisor',
       status: 'Pendiente',
       isApproved: false,
+      isEnabled: false,
       source: effectiveSource,
       createdAt: now,
       updatedAt: now,
