@@ -182,6 +182,7 @@ export const formatPlate = (plate?: string, visibleLastChars = 3) => {
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 52 : 24);
   const navigation = useNavigation<any>();
   const user = auth.currentUser;
   const firstName = user?.displayName?.split(' ')[0] || 'Pasajero';
@@ -5795,7 +5796,7 @@ export default function HomeScreen() {
         onRequestClose={() => setSupportModalVisible(false)}
       >
         <View style={styles.supportModalOverlay}>
-          <View style={styles.supportModalContent}>
+          <View style={[styles.supportModalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.supportModalHeader}>
               <View style={styles.modalIconBadge}>
                 <Ionicons name="headset" size={26} color={Colors.primary} />
@@ -6256,7 +6257,7 @@ export default function HomeScreen() {
         onRequestClose={() => setSafetyModalVisible(false)}
       >
         <View style={styles.supportModalOverlay}>
-          <View style={styles.supportModalContent}>
+          <View style={[styles.supportModalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.supportModalHeader}>
               <View style={[styles.modalIconBadge, { backgroundColor: '#FEF2F2' }]}>
                 <Ionicons name="shield-checkmark" size={26} color={Colors.danger} />
@@ -6406,7 +6407,7 @@ export default function HomeScreen() {
         onRequestClose={() => setIsDossierModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.modalHeader}>
               <Ionicons name="document-text" size={24} color={Colors.primary} />
               <Text style={styles.modalTitle}>Ficha de Reserva</Text>
@@ -6530,7 +6531,7 @@ export default function HomeScreen() {
         onRequestClose={() => setScheduleModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.modalHeader}>
               <Ionicons name="time" size={24} color={Colors.accent} />
               <Text style={styles.modalTitle}>Agendar Viaje</Text>
@@ -6577,7 +6578,7 @@ export default function HomeScreen() {
         onRequestClose={() => setIsGaliciaPaying(false)}
       >
         <View style={styles.galiciaModalOverlay}>
-          <View style={styles.galiciaCheckoutCard}>
+          <View style={[styles.galiciaCheckoutCard, { paddingBottom: modalBottomPad }]}>
             <View style={styles.galiciaHeader}>
               <View style={styles.galiciaLogoCol}>
                 <View style={styles.galiciaLogoCircle}>
@@ -6798,7 +6799,7 @@ export default function HomeScreen() {
         onRequestClose={() => setPacksModalVisible(false)}
       >
         <View style={{ flex: 1, backgroundColor: 'rgba(2, 6, 23, 0.72)', justifyContent: 'flex-end' }}>
-          <View style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: '85%' }}>
+          <View style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: modalBottomPad, maxHeight: '85%' }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <View>
                 <Text style={{ fontSize: 18, fontFamily: 'Quicksand-Bold', color: '#0F172A' }}>

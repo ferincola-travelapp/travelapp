@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { auth } from '../lib/firebase';
 import { Colors, API_BASE_URL } from '../lib/constants';
 
@@ -16,6 +17,7 @@ interface Message {
 }
 
 export default function ChatScreen() {
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -155,7 +157,7 @@ export default function ChatScreen() {
       )}
 
       {/* Input */}
-      <View style={styles.inputBar}>
+      <View style={[styles.inputBar, { paddingBottom: insets.bottom > 0 ? insets.bottom + 12 : (Platform.OS === 'android' ? 48 : 24) }]}>
         <TextInput
           style={styles.input}
           placeholder="Escribile a Travis..."

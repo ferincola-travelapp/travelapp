@@ -38,6 +38,7 @@ const QUICK_REPLIES_DRIVER = [
 
 export default function ActiveTripScreen() {
   const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 52 : 24);
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const { tripId } = route.params;
@@ -1337,7 +1338,7 @@ export default function ActiveTripScreen() {
             style={styles.modalBackdrop}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           >
-            <View style={[styles.modalContent, { maxHeight: '85%', padding: 18, alignItems: 'stretch' }]}>
+            <View style={[styles.modalContent, { maxHeight: '85%', padding: 18, paddingBottom: modalBottomPad, alignItems: 'stretch' }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: Colors.border, paddingBottom: 12 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <View style={styles.passengerAvatar}>
@@ -1409,7 +1410,7 @@ export default function ActiveTripScreen() {
         {/* Modal de Calificación al Pasajero Post-Viaje */}
         <Modal visible={showPassengerRatingModal} transparent animationType="slide">
           <View style={styles.modalBackdrop}>
-            <View style={styles.modalContent}>
+            <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
               <Ionicons name="star" size={54} color="#F59E0B" />
               <Text style={styles.modalTitle}>¿Qué tal fue el pasajero?</Text>
               <Text style={styles.modalSub}>Calificá tu experiencia con {passengerDisplayName}:</Text>

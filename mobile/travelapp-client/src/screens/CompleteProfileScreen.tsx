@@ -11,10 +11,12 @@ import {
   Modal,
   Switch,
   Image,
+  Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db, uploadClientImageToStorage } from '../lib/firebase';
 import { Colors } from '../lib/constants';
@@ -41,6 +43,8 @@ const TABS = [
 ];
 
 export default function CompleteProfileScreen() {
+  const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 52 : 24);
   const navigation = useNavigation<any>();
   const user = auth.currentUser;
 
@@ -1163,13 +1167,13 @@ export default function CompleteProfileScreen() {
           )}
         </TouchableOpacity>
 
-        <View style={{ height: 40 }} />
+        <View style={{ height: Math.max(insets.bottom + 40, 64) }} />
       </ScrollView>
 
       {/* ===================== MODAL FAMILIAR ===================== */}
       <Modal visible={familyModalVisible} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
+          <View style={[styles.modalCard, { paddingBottom: modalBottomPad }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
                 {editingMember ? 'Editar Acompañante' : 'Nuevo Acompañante Familiar'}

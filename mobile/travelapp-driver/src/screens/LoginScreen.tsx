@@ -12,10 +12,13 @@ import { Colors } from '../lib/constants';
 import { TravelCabLogo, TravelAppLogo } from '../components/BrandLogos';
 import { Ionicons } from '@expo/vector-icons';
 import * as LocalAuthentication from 'expo-local-authentication';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const SAVED_DRIVER_KEY = 'travelapp_driver_saved_credentials';
 
 export default function LoginScreen() {
+  const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 52 : 24);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -607,7 +610,7 @@ export default function LoginScreen() {
         </TouchableOpacity>
 
         {/* Footer del Ecosistema */}
-        <View style={{ alignItems: 'center', marginTop: 24, gap: 6 }}>
+        <View style={{ alignItems: 'center', marginTop: 24, gap: 6, paddingBottom: Math.max(insets.bottom + 12, 20) }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 }}>
             <TouchableOpacity onPress={() => Linking.openURL('https://travelapp.ar/terminos/conductores').catch(() => {})}>
               <Text style={{ fontSize: 12, fontFamily: 'Quicksand-SemiBold', color: Colors.primary, textDecorationLine: 'underline' }}>
@@ -636,7 +639,7 @@ export default function LoginScreen() {
         onRequestClose={() => { setRegisterModalVisible(false); setRegStep(1); }}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Onboarding de Conductor</Text>
               <Text style={styles.stepIndicator}>Paso {regStep} de 4</Text>
@@ -646,7 +649,7 @@ export default function LoginScreen() {
               <View style={[styles.progressBarFill, { width: `${(regStep / 4) * 100}%` }]} />
             </View>
 
-            <ScrollView style={styles.formScroll} showsVerticalScrollIndicator={false}>
+            <ScrollView style={styles.formScroll} contentContainerStyle={{ paddingBottom: 16 }} showsVerticalScrollIndicator={false}>
               
               {/* PASO 1: Datos Personales, Clave & Foto de Perfil con Cámara */}
               {regStep === 1 && (

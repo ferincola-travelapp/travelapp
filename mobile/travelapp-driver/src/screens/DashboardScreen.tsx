@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, Switch, Image,
   Animated, Alert, Modal, Linking, Dimensions, ActivityIndicator, ScrollView, TextInput,
-  AppState, AppStateStatus, Share,
+  AppState, AppStateStatus, Share, Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -1560,7 +1560,7 @@ export default function DashboardScreen() {
         }}
       >
         <View style={styles.taximeterOverlay}>
-          <View style={[styles.taximeterSheet, { paddingBottom: Math.max(insets.bottom + 20, 28) }]}>
+          <View style={[styles.taximeterSheet, { paddingBottom: Math.max(insets.bottom + 20, Platform.OS === 'android' ? 52 : 28) }]}>
             {/* Pull Bar */}
             <View style={styles.sheetHandle} />
 
@@ -1929,7 +1929,7 @@ export default function DashboardScreen() {
               ))}
             </ScrollView>
 
-            <View style={[styles.drawerFooter, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
+            <View style={[styles.drawerFooter, { paddingBottom: Math.max(insets.bottom + 16, Platform.OS === 'android' ? 52 : 24) }]}>
               <TouchableOpacity style={styles.logoutBtn} onPress={handleSafeSignOut}>
                 <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
                 <Text style={styles.logoutText}>Cerrar Sesión</Text>

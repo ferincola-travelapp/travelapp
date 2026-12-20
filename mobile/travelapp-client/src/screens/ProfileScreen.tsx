@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking, Image, ActivityIndicator, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { auth, db, uploadClientImageToStorage, resolveProfilePhotoUrl, syncProfilePhotoAcrossCollections } from '../lib/firebase';
 import { Colors } from '../lib/constants';
@@ -20,6 +21,8 @@ const MENU_ITEMS = [
 ];
 
 export default function ProfileScreen() {
+  const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 52 : 24);
   const navigation = useNavigation<any>();
   const user = auth.currentUser;
   const [points, setPoints] = useState(0);
@@ -381,7 +384,7 @@ export default function ProfileScreen() {
         onRequestClose={() => setSupportModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.modalHeader}>
               <View style={styles.modalIconBadge}>
                 <Ionicons name="headset" size={26} color={Colors.primary} />
@@ -481,7 +484,7 @@ export default function ProfileScreen() {
         onRequestClose={() => setSafetyModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.modalHeader}>
               <View style={[styles.modalIconBadge, { backgroundColor: '#FEF2F2' }]}>
                 <Ionicons name="shield-checkmark" size={26} color={Colors.danger} />

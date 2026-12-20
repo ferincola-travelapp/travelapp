@@ -1,15 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, Alert, ActivityIndicator, FlatList, Modal, Linking,
+  TextInput, Alert, ActivityIndicator, FlatList, Modal, Linking, Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { doc, onSnapshot, collection, addDoc, query, where, orderBy, limit, Timestamp } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
 import { API_BASE_URL, Colors } from '../lib/constants';
 
 export default function WalletScreen() {
+  const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 52 : 24);
   const navigation = useNavigation<any>();
   const user = auth.currentUser;
 
@@ -608,7 +611,7 @@ export default function WalletScreen() {
       {/* Modal Cargar Gasto */}
       <Modal visible={expenseModalVisible} transparent animationType="slide">
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
             <Text style={styles.modalTitle}>Cargar Gasto Diario</Text>
             <Text style={styles.modalSubtitle}>Seleccioná el concepto e ingresá el monto gastado:</Text>
 

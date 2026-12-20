@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal, Linking, TextInput, Image, ActivityIndicator, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { auth, db, uploadDriverImageToStorage, resolveProfilePhotoUrl, syncProfilePhotoAcrossCollections } from '../lib/firebase';
@@ -12,6 +13,8 @@ import { clearDriverPushToken } from '../lib/notificationsService';
 import { stopDriverBackgroundLocation } from '../lib/backgroundLocationTask';
 
 export default function ProfileScreen() {
+  const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 52 : 24);
   const navigation = useNavigation<any>();
   const user = auth.currentUser;
   const initials = (user?.displayName || 'C')[0].toUpperCase();
@@ -445,7 +448,7 @@ export default function ProfileScreen() {
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 48 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 40, 64) }}>
         {/* Tarjeta de conductor */}
         <View style={styles.driverCard}>
           <TouchableOpacity
@@ -575,7 +578,7 @@ export default function ProfileScreen() {
         onRequestClose={() => setVehicleModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.modalHeader}>
               <Ionicons name="car" size={24} color={Colors.primary} />
               <Text style={styles.modalTitle}>Datos de Vehículo Activo</Text>
@@ -661,7 +664,7 @@ export default function ProfileScreen() {
         onRequestClose={() => setDocsModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.modalHeader}>
               <Ionicons name="document-text" size={24} color={Colors.primary} />
               <Text style={styles.modalTitle}>Documentación Operativa</Text>
@@ -732,7 +735,7 @@ export default function ProfileScreen() {
         onRequestClose={() => setSupportModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: modalBottomPad }]}>
             <View style={styles.modalHeader}>
               <Ionicons name="shield-checkmark" size={24} color={Colors.primary} />
               <Text style={styles.modalTitle}>Centro de Asistencia</Text>

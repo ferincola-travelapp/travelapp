@@ -7,8 +7,10 @@ import {
   StyleSheet,
   Image,
   ScrollView,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../lib/constants';
 
 export interface PassengerExpConfig {
@@ -193,11 +195,13 @@ export function PromoPopupModal({
   onAction: (tab?: string) => void;
   onClose: () => void;
 }) {
+  const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 48 : 20);
   if (!promo) return null;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={styles.card}>
+        <View style={[styles.card, { paddingBottom: modalBottomPad }]}>
           <View style={styles.iconCircleBlue}>
             <Ionicons name="megaphone" size={34} color={Colors.primary} />
           </View>
@@ -254,6 +258,8 @@ export function DriverAssignedModal({
   config: PassengerExpConfig['driverAssignedModal'];
   onClose: () => void;
 }) {
+  const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 48 : 20);
   if (!driver) return null;
 
   const maskedPlate = maskPlate(driver.plate, config.maskPlateVisibleLastChars || 3);
@@ -262,7 +268,7 @@ export function DriverAssignedModal({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={[styles.card, { padding: 20 }]}>
+        <View style={[styles.card, { padding: 20, paddingBottom: modalBottomPad }]}>
           <View style={styles.badgeSuccess}>
             <Ionicons name="checkmark-circle" size={16} color="#15803D" />
             <Text style={styles.badgeSuccessText}>VIAJE CONFIRMADO</Text>
@@ -431,6 +437,8 @@ export function TripCompletedRatingModal({
   onSubmit: (payload: { rating: number; tags: string[]; tipAmount: number }) => Promise<void>;
   onSkip: () => Promise<void>;
 }) {
+  const insets = useSafeAreaInsets();
+  const modalBottomPad = insets.bottom > 0 ? insets.bottom + 16 : (Platform.OS === 'android' ? 48 : 20);
   const [rating, setRating] = useState(5);
   const [tags, setTags] = useState<string[]>([]);
   const [tipAmount, setTipAmount] = useState(0);
@@ -461,7 +469,7 @@ export function TripCompletedRatingModal({
   return (
     <Modal visible={visible} transparent animationType="slide">
       <View style={styles.overlay}>
-        <View style={[styles.card, { maxHeight: '88%' }]}>
+        <View style={[styles.card, { maxHeight: '88%', paddingBottom: modalBottomPad }]}>
           <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
             <View style={{ alignItems: 'center' }}>
               <View style={styles.iconCircleAmber}>
