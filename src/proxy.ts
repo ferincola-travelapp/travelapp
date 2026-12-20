@@ -66,6 +66,85 @@ const TRAVELCAB_TELON_EXEMPT_PREFIXES = [
 const TRAVELCAB_TELON_NO_CACHE =
   "private, no-store, no-cache, max-age=0, must-revalidate";
 
+// ─── TELONES DEL ECOSISTEMA (Lanzamiento 04/01/2027) ─────────────────────────
+const ECOSYSTEM_TELON_ENABLED = process.env.ECOSYSTEM_TELON_ENABLED !== "false";
+const TRAVELAPP_TELON_ENABLED =
+  ECOSYSTEM_TELON_ENABLED && process.env.TRAVELAPP_TELON_ENABLED !== "false";
+const EXPERIENCE_TELON_ENABLED =
+  ECOSYSTEM_TELON_ENABLED && process.env.EXPERIENCE_TELON_ENABLED !== "false";
+const REWARDS_TELON_ENABLED =
+  ECOSYSTEM_TELON_ENABLED && process.env.REWARDS_TELON_ENABLED !== "false";
+const AFILIADOS_TELON_ENABLED =
+  ECOSYSTEM_TELON_ENABLED && process.env.AFILIADOS_TELON_ENABLED !== "false";
+
+const ECOSYSTEM_PREVIEW_COOKIE = "ta_preview";
+const ECOSYSTEM_PREVIEW_KEY = process.env.ECOSYSTEM_PREVIEW_KEY || "travelapp2027";
+
+const DIRECT_SITE_TELON_PATHS = new Set([
+  "/landing/ecosistema/telon",
+  "/landing/experience/telon",
+  "/landing/rewards/telon",
+  "/landing/afiliados/telon",
+]);
+
+function handleEcosystemTelon(
+  request: NextRequest,
+  targetTelonPath: string,
+  enabled: boolean
+): NextResponse | null {
+  if (!enabled) return null;
+
+  const previewParam = request.nextUrl.searchParams.get("preview");
+  if (
+    previewParam === ECOSYSTEM_PREVIEW_KEY ||
+    previewParam === TRAVELCAB_PREVIEW_KEY
+  ) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.searchParams.delete("preview");
+    const res = NextResponse.redirect(redirectUrl);
+    res.cookies.set(ECOSYSTEM_PREVIEW_COOKIE, "1", {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 14,
+      secure:
+        request.nextUrl.protocol === "https:" ||
+        request.headers.get("x-forwarded-proto") === "https",
+    });
+    res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    return res;
+  }
+
+  if (
+    request.nextUrl.searchParams.get("telon") === "1" ||
+    previewParam === "off"
+  ) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.searchParams.delete("telon");
+    redirectUrl.searchParams.delete("preview");
+    const res = NextResponse.redirect(redirectUrl);
+    res.cookies.delete(ECOSYSTEM_PREVIEW_COOKIE);
+    res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    return res;
+  }
+
+  const hasPreviewCookie =
+    request.cookies.get(ECOSYSTEM_PREVIEW_COOKIE)?.value === "1" ||
+    request.cookies.get(TRAVELCAB_PREVIEW_COOKIE)?.value === "1";
+
+  if (hasPreviewCookie) {
+    return null;
+  }
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-site-telon", "1");
+  const res = NextResponse.rewrite(new URL(targetTelonPath, request.url), {
+    request: { headers: requestHeaders },
+  });
+  res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+  return res;
+}
+
 function handleTravelCabTelon(
   request: NextRequest,
   pathname: string,
@@ -146,9 +225,52 @@ export function proxy(request: NextRequest) {
     return res;
   }
 
+  // Telones directos del ecosistema (/landing/{ecosistema|experience|rewards|afiliados}/telon)
+  if (DIRECT_SITE_TELON_PATHS.has(cleanPath)) {
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-site-telon", "1");
+    const res = NextResponse.next({ request: { headers: requestHeaders } });
+    res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    return res;
+  }
+
   // Telón de lanzamiento en /landing/travelcab (en cualquier host, ej. travelapp.ar)
   if (cleanPath === "/landing/travelcab") {
     const telonRes = handleTravelCabTelon(request, pathname, false);
+    if (telonRes) return telonRes;
+  }
+
+  // Telones directos en /landing/{ecosistema|experience|rewards|afiliados} en cualquier host
+  if (cleanPath === "/landing/ecosistema") {
+    const telonRes = handleEcosystemTelon(
+      request,
+      "/landing/ecosistema/telon",
+      TRAVELAPP_TELON_ENABLED
+    );
+    if (telonRes) return telonRes;
+  }
+  if (cleanPath === "/landing/experience" || cleanPath === "/landing/experience/marketplace") {
+    const telonRes = handleEcosystemTelon(
+      request,
+      "/landing/experience/telon",
+      EXPERIENCE_TELON_ENABLED
+    );
+    if (telonRes) return telonRes;
+  }
+  if (cleanPath === "/landing/rewards" || cleanPath === "/landing/rewards/canjes") {
+    const telonRes = handleEcosystemTelon(
+      request,
+      "/landing/rewards/telon",
+      REWARDS_TELON_ENABLED
+    );
+    if (telonRes) return telonRes;
+  }
+  if (cleanPath === "/landing/afiliados") {
+    const telonRes = handleEcosystemTelon(
+      request,
+      "/landing/afiliados/telon",
+      AFILIADOS_TELON_ENABLED
+    );
     if (telonRes) return telonRes;
   }
 
@@ -168,18 +290,50 @@ export function proxy(request: NextRequest) {
   // ─── 1. DOMAIN-SPECIFIC REWRITES (TOP PRIORITY) ────────────────────────────
   if (hostname === "afiliados.travelapp.ar" || hostname.startsWith("afiliados.")) {
     if (cleanPath === "" || cleanPath === "/home") {
-      return NextResponse.rewrite(new URL("/landing/afiliados", request.url));
+      const telonRes = handleEcosystemTelon(
+        request,
+        "/landing/afiliados/telon",
+        AFILIADOS_TELON_ENABLED
+      );
+      if (telonRes) return telonRes;
+
+      const res = NextResponse.rewrite(new URL("/landing/afiliados", request.url));
+      if (AFILIADOS_TELON_ENABLED) {
+        res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+      }
+      return res;
     }
   }
 
   const isExperienceHost =
     hostname === "experience.travelapp.ar" || hostname.startsWith("experience.");
   if (isExperienceHost) {
+    if (
+      cleanPath === "" ||
+      cleanPath === "/home" ||
+      cleanPath === "/marketplace" ||
+      cleanPath === "/marketplaces"
+    ) {
+      const telonRes = handleEcosystemTelon(
+        request,
+        "/landing/experience/telon",
+        EXPERIENCE_TELON_ENABLED
+      );
+      if (telonRes) return telonRes;
+    }
     if (cleanPath === "" || cleanPath === "/home") {
-      return NextResponse.rewrite(new URL("/landing/experience", request.url));
+      const res = NextResponse.rewrite(new URL("/landing/experience", request.url));
+      if (EXPERIENCE_TELON_ENABLED) {
+        res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+      }
+      return res;
     }
     if (cleanPath === "/marketplace" || cleanPath === "/marketplaces") {
-      return NextResponse.rewrite(new URL("/landing/experience/marketplace", request.url));
+      const res = NextResponse.rewrite(new URL("/landing/experience/marketplace", request.url));
+      if (EXPERIENCE_TELON_ENABLED) {
+        res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+      }
+      return res;
     }
     if (cleanPath === "/buses" || cleanPath === "/pasajes") {
       const url = new URL("/buses", request.url);
@@ -189,8 +343,20 @@ export function proxy(request: NextRequest) {
   }
 
   if (hostname === "rewards.travelapp.ar" || hostname.startsWith("rewards.")) {
+    if (cleanPath === "" || cleanPath === "/home" || cleanPath === "/canjes") {
+      const telonRes = handleEcosystemTelon(
+        request,
+        "/landing/rewards/telon",
+        REWARDS_TELON_ENABLED
+      );
+      if (telonRes) return telonRes;
+    }
     if (cleanPath === "" || cleanPath === "/home") {
-      return NextResponse.rewrite(new URL("/landing/rewards", request.url));
+      const res = NextResponse.rewrite(new URL("/landing/rewards", request.url));
+      if (REWARDS_TELON_ENABLED) {
+        res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+      }
+      return res;
     }
   }
 
@@ -235,24 +401,87 @@ export function proxy(request: NextRequest) {
     return NextResponse.rewrite(new URL("/landing/lunaviajera", request.url));
   }
   if (cleanPath === "/canjes") {
-    return NextResponse.rewrite(new URL("/landing/rewards/canjes", request.url));
+    const telonRes = handleEcosystemTelon(
+      request,
+      "/landing/rewards/telon",
+      REWARDS_TELON_ENABLED
+    );
+    if (telonRes) return telonRes;
+    const res = NextResponse.rewrite(new URL("/landing/rewards/canjes", request.url));
+    if (REWARDS_TELON_ENABLED) {
+      res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    }
+    return res;
   }
   if (cleanPath === "/rewards") {
-    return NextResponse.rewrite(new URL("/landing/rewards", request.url));
+    const telonRes = handleEcosystemTelon(
+      request,
+      "/landing/rewards/telon",
+      REWARDS_TELON_ENABLED
+    );
+    if (telonRes) return telonRes;
+    const res = NextResponse.rewrite(new URL("/landing/rewards", request.url));
+    if (REWARDS_TELON_ENABLED) {
+      res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    }
+    return res;
   }
   if (cleanPath === "/afiliados") {
-    return NextResponse.rewrite(new URL("/landing/afiliados", request.url));
+    const telonRes = handleEcosystemTelon(
+      request,
+      "/landing/afiliados/telon",
+      AFILIADOS_TELON_ENABLED
+    );
+    if (telonRes) return telonRes;
+    const res = NextResponse.rewrite(new URL("/landing/afiliados", request.url));
+    if (AFILIADOS_TELON_ENABLED) {
+      res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    }
+    return res;
   }
 
   // ─── 3. INSTITUTIONAL ROOT REWRITE ─────────────────────────────────────────
   if (
     (hostname === "travelapp.ar" || hostname === "www.travelapp.ar") &&
-    (cleanPath === "" || cleanPath === "/home" || cleanPath === "/experience")
+    (cleanPath === "" ||
+      cleanPath === "/home" ||
+      cleanPath === "/experience" ||
+      cleanPath === "/marketplace")
   ) {
     if (cleanPath === "/experience") {
-      return NextResponse.rewrite(new URL("/landing/experience", request.url));
+      const telonRes = handleEcosystemTelon(
+        request,
+        "/landing/experience/telon",
+        EXPERIENCE_TELON_ENABLED
+      );
+      if (telonRes) return telonRes;
+      const res = NextResponse.rewrite(new URL("/landing/experience", request.url));
+      if (EXPERIENCE_TELON_ENABLED) {
+        res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+      }
+      return res;
     }
-    return NextResponse.rewrite(new URL("/landing/ecosistema", request.url));
+
+    const telonRes = handleEcosystemTelon(
+      request,
+      "/landing/ecosistema/telon",
+      TRAVELAPP_TELON_ENABLED
+    );
+    if (telonRes) return telonRes;
+
+    if (cleanPath === "/marketplace") {
+      const res = NextResponse.next();
+      if (TRAVELAPP_TELON_ENABLED) {
+        res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+      }
+      return res;
+    }
+
+    const res = NextResponse.rewrite(new URL("/landing/ecosistema", request.url));
+    if (TRAVELAPP_TELON_ENABLED) {
+      res.headers.set("Cache-Control", TRAVELCAB_TELON_NO_CACHE);
+    }
+    return res;
   }
 
   // ─── 4. ALLOW PUBLIC ROUTES WITHOUT AUTH CHECK ─────────────────────────────

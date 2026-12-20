@@ -29,13 +29,32 @@ export default async function RootLayout({
 }>) {
   const headersList = await headers();
   const host = headersList.get("host") || "";
-  const isTelon = headersList.get("x-travelcab-telon") === "1";
+  const isTravelCabTelon = headersList.get("x-travelcab-telon") === "1";
+  const isSiteTelon = headersList.get("x-site-telon") === "1";
   const isDashboard = host.includes("admin.") || host.includes("localhost") || host.includes("127.0.0.1");
 
-  if (isTelon) {
+  if (isTravelCabTelon) {
     return (
       <html lang="es" className="h-full antialiased font-sans">
         <body className="min-h-full bg-[#072655] overflow-hidden">
+          {children}
+        </body>
+      </html>
+    );
+  }
+
+  if (isSiteTelon) {
+    return (
+      <html lang="es" className="h-full antialiased font-sans">
+        <head>
+          <link rel="preconnect" href="https://fonts.googleapis.com" />
+          <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+          <link
+            href="https://fonts.googleapis.com/css2?family=Quicksand:wght@400;500;600;700&display=swap"
+            rel="stylesheet"
+          />
+        </head>
+        <body className="min-h-full bg-[#05183C] text-white font-sans overflow-x-hidden">
           {children}
         </body>
       </html>
