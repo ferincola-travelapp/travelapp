@@ -8,6 +8,10 @@ import {
   getDefaultPrivacyText,
   getDefaultTermsText,
 } from '@/lib/legal-content';
+import {
+  DEFAULT_TRAVELCAB_CMS,
+  mergeTravelCabCms,
+} from '@/lib/travelcab-cms-defaults';
 import { OtaPromoPushPop } from '@/components/ota/OtaPromoPushPop';
 import dynamic from 'next/dynamic';
 import { collection, onSnapshot, query, where, doc, addDoc, setDoc, updateDoc, Timestamp, getDoc } from 'firebase/firestore';
@@ -245,107 +249,7 @@ const LANDING_DATA_FALLBACK = {
   }
 };
 
-const DEFAULT_CMS_DATA = {
-  ...LANDING_DATA_FALLBACK,
-  pasajeroHero: {
-    badge: LANDING_DATA_FALLBACK.hero.badge,
-    title: LANDING_DATA_FALLBACK.hero.title,
-    subtitle: LANDING_DATA_FALLBACK.hero.subtitle,
-    backgroundImage: LANDING_DATA_FALLBACK.hero.backgroundImage,
-    opacity: 55
-  },
-  conductorHero: {
-    badge: "✓ ÚNETE A LA RED DE MOVILIDAD MÁS GRANDE DE TUCUMÁN",
-    title: "Conduce y Gana Bajo tus Propios Términos",
-    subtitle: "Sé tu propio jefe y maximiza tus ingresos reales con el modelo híbrido único. Retén el 100% de tus viajes con una membresía fija o paga una baja comisión por viaje.",
-    backgroundImage: "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1920&q=80",
-    ctaText: "Registrarme como Conductor",
-    opacity: 55,
-    cardBadge: "Portal Exclusivo Conductores",
-    cardTitle: "Empezá a generar ingresos con TravelCab",
-    cardSubtitle: "Elegí membresía fija mensual (100% de tus viajes para vos) o comisión baja del 15%, con soporte operativo 24/7.",
-    cardItem1Title: "100% Tuyo o 15% Comisión",
-    cardItem1Desc: "Cambiá de esquema según tu ritmo de trabajo.",
-    cardItem2Title: "Requisitos Claros",
-    cardItem2Desc: "Vehículo 2018+, 4 puertas, A/C y seguro comercial al día.",
-    cardItem3Title: "Asistencia 24/7 con Travis",
-    cardItem3Desc: "Acompañamiento real de nuestra central local.",
-    whatsappCtaText: "Pedir información por WhatsApp",
-    whatsappMessage: "Hola Travis! Quiero pedir información para sumarme como conductor en TravelCab."
-  },
-  servicios: [
-    {
-      id: "standard",
-      name: "TravelCab Standard",
-      description: "Sedán moderno, climatizado, ideal para tus traslados diarios de forma rápida.",
-      subTag: "Servicio Urbano",
-      ctaText: "Cotizar Standard",
-      eta: "3 - 5 min",
-      imageUrl: "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=600&q=80"
-    },
-    {
-      id: "premium",
-      name: "TravelCab Premium",
-      description: "Auto de gama alta, máximo confort, chofer corporativo bilingüe y espacio extra.",
-      subTag: "Servicio Corporativo",
-      ctaText: "Cotizar Premium",
-      eta: "2 - 4 min",
-      imageUrl: "https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=600&q=80"
-    }
-  ],
-  tiposTrabajo: {
-    title: "Elige tu Esquema de Trabajo",
-    subtitle: "Un modelo adaptado a cada ritmo de vida, garantizando transparencia total.",
-    comisionTitulo: "Esquema por Comisión",
-    comisionTexto: "Paga únicamente un 15% de comisión por viaje realizado. Ideal para conductores eventuales que buscan ingresos complementarios.",
-    membresiaTitulo: "Membresía Fija",
-    membresiaTexto: "Retén el 100% del valor de tus viajes pagando una suscripción mensual plana. Excelente para choferes de dedicación completa."
-  },
-  resumenRewards: {
-    title: "Tus Viajes Tienen Premio",
-    subtitle: "Acumula puntos automáticamente en cada trayecto que realizas. Canjéalos por viajes gratis, prioridades y beneficios en todo el ecosistema de TravelApp.",
-    pointsText: "Sumá Puntos en Cada Viaje",
-    badgeText: "PROGRAMA REWARDS",
-    imageUrl: "https://images.unsplash.com/photo-1513151233558-d860c5398176?auto=format&fit=crop&w=800&q=80"
-  },
-  promoPushPop: {
-    enabled: false,
-    badge: "NOVEDAD TRAVELCAB",
-    title: "Traslados Programados y Aeropuerto con Tarifa Fija",
-    subtitle: "Cotizá en segundos tu traslado en la ciudad o al aeropuerto y sumá puntos TravelApp Rewards.",
-    showDiscountCode: false,
-    discountCode: "",
-    discountBadge: "",
-    imageUrl: "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=900&q=80",
-    ctaText: "Cotizar Ahora",
-    ctaUrl: "#web-dispatcher-card",
-    delaySeconds: 4
-  },
-  redesSociales: {
-    facebook: "https://www.facebook.com/travelcab.ar",
-    instagram: "https://www.instagram.com/travelcab.ar",
-    messenger: "https://m.me/travelcab.ar",
-    whatsapp: "https://wa.me/5493812000712",
-    youtube: "",
-    tiktok: "https://www.tiktok.com/@travis.ia.travelapp"
-  },
-  sellosLegales: {
-    arcaQr: "",
-    baseDatosSello: "",
-    arcaQrUrl: "",
-    baseDatosSelloUrl: ""
-  },
-  faq: {
-    title: "Preguntas Frecuentes",
-    subtitle: "Todo lo que necesitas saber sobre el servicio de movilidad premium",
-    items: LANDING_DATA_FALLBACK.faq.items
-  },
-  legales: {
-    quienesSomos: "### Quiénes Somos en TravelCab\n\nSomos una unidad de negocios de movilidad y transporte premium operada por TravelApp S.A.S. (CUIT 30-71922034-3), nacida con la misión de conectar a personas con choferes altamente calificados de forma segura, puntual y transparente.\n\nContamos con soporte local dedicado las 24 horas y asistencia inteligente de IA a través de Travis en WhatsApp. Creemos en esquemas justos para nuestros conductores asociados mediante nuestro modelo híbrido de comisión o membresía fija y en premiar la fidelidad de nuestros usuarios con el sistema TravelApp Rewards.",
-    terminosCondiciones: getDefaultTermsText("travelcab"),
-    politicasPrivacidad: getDefaultPrivacyText("travelcab")
-  }
-};
+const DEFAULT_CMS_DATA = DEFAULT_TRAVELCAB_CMS;
 
 const IconMap: Record<string, any> = {
   ShieldCheck: ShieldCheck,
@@ -505,28 +409,7 @@ function extractSocialHandle(url: string | undefined, fallback: string): string 
   }
 }
 
-function mergeTravelCabCms(raw: any) {
-  if (!raw || typeof raw !== 'object') return DEFAULT_CMS_DATA;
-  return {
-    ...DEFAULT_CMS_DATA,
-    ...raw,
-    pasajeroHero: { ...DEFAULT_CMS_DATA.pasajeroHero, ...(raw.pasajeroHero || {}) },
-    conductorHero: { ...DEFAULT_CMS_DATA.conductorHero, ...(raw.conductorHero || {}) },
-    tiposTrabajo: { ...DEFAULT_CMS_DATA.tiposTrabajo, ...(raw.tiposTrabajo || {}) },
-    resumenRewards: { ...DEFAULT_CMS_DATA.resumenRewards, ...(raw.resumenRewards || {}) },
-    promoPushPop: { ...DEFAULT_CMS_DATA.promoPushPop, ...(raw.promoPushPop || {}) },
-    redesSociales: { ...DEFAULT_CMS_DATA.redesSociales, ...(raw.redesSociales || {}) },
-    sellosLegales: { ...DEFAULT_CMS_DATA.sellosLegales, ...(raw.sellosLegales || {}) },
-    contact: { ...DEFAULT_CMS_DATA.contact, ...(raw.contact || {}) },
-    footer: { ...DEFAULT_CMS_DATA.footer, ...(raw.footer || {}) },
-    faq: {
-      ...DEFAULT_CMS_DATA.faq,
-      ...(raw.faq || {}),
-      items: Array.isArray(raw.faq?.items) ? raw.faq.items : DEFAULT_CMS_DATA.faq.items,
-    },
-    legales: { ...DEFAULT_CMS_DATA.legales, ...(raw.legales || {}) },
-  };
-}
+// mergeTravelCabCms imported from @/lib/travelcab-cms-defaults
 
 export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1433,15 +1316,18 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
     <div className="min-h-screen bg-slate-50 text-tech-blue font-sans selection:bg-vial-orange/20 selection:text-tech-blue overflow-x-hidden animate-fadeIn">
       <span data-shell-free="true" className="hidden" />
       
-      {/* ---------------- HEADER INSTITUCIONAL (ESTILO EXPERIENCE) ---------------- */}
+      {/* ---------------- HEADER INSTITUCIONAL (100% EDITABLE DESDE CMS CONCORDE 360) ---------------- */}
       <header className="sticky top-0 z-50 w-full bg-[#0a2a5b]/95 backdrop-blur-md text-white border-b border-white/10 transition-all">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
           <div className="flex items-center justify-between h-14 sm:h-16 gap-6">
-            {/* Logo TravelCab Institucional Blanco */}
-            <a href="/landing/travelcab" className="flex items-center shrink-0 focus:outline-none group">
+            {/* Logo TravelCab Institucional Editable */}
+            <a
+              href={cmsData.header?.logoHref || "/landing/travelcab"}
+              className="flex items-center shrink-0 focus:outline-none group"
+            >
               <img
-                src="/assets/travelcab_blanco.svg"
-                alt="TravelCab"
+                src={cmsData.header?.logoUrl || "/assets/travelcab_blanco.svg"}
+                alt={cmsData.header?.logoAlt || "TravelCab"}
                 className="h-9 sm:h-11 w-auto object-contain transition-opacity group-hover:opacity-90"
               />
             </a>
@@ -1449,134 +1335,172 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
             {/* Navegación Institucional Desktop */}
             <nav className="hidden lg:flex items-center justify-center gap-7 text-[13px] font-normal tracking-[-0.01em] text-white/85">
               {/* Nosotros */}
-              <div
-                className="relative"
-                onMouseEnter={() => setNosotrosDropdownOpen(true)}
-                onMouseLeave={() => setNosotrosDropdownOpen(false)}
-              >
+              {cmsData.header?.showNosotros !== false && (
+                <div
+                  className="relative"
+                  onMouseEnter={() => setNosotrosDropdownOpen(true)}
+                  onMouseLeave={() => setNosotrosDropdownOpen(false)}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setNosotrosDropdownOpen((prev) => !prev)}
+                    className="flex items-center gap-1 py-2 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <span>{cmsData.header?.nosotrosLabel || "Nosotros"}</span>
+                    <ChevronRight className={`w-3.5 h-3.5 opacity-70 transition-transform duration-200 ${nosotrosDropdownOpen ? "rotate-90" : ""}`} />
+                  </button>
+
+                  {nosotrosDropdownOpen && (
+                    <div className="absolute left-0 top-full pt-1 w-48 z-50">
+                      <div className="bg-[#0a2a5b]/95 backdrop-blur-xl rounded-xl shadow-2xl border border-white/15 py-1.5 text-[13px] text-white/90">
+                        <button
+                          type="button"
+                          onClick={() => { setNosotrosDropdownOpen(false); setInstitutionalModal('vision'); }}
+                          className="w-full px-4 py-2 text-left hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                        >
+                          {cmsData.nosotros?.visionTitle || "Nuestra Visión"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setNosotrosDropdownOpen(false); setInstitutionalModal('mision'); }}
+                          className="w-full px-4 py-2 text-left hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                        >
+                          {cmsData.nosotros?.misionTitle || "Nuestra Misión"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setNosotrosDropdownOpen(false); setInstitutionalModal('valores'); }}
+                          className="w-full px-4 py-2 text-left hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                        >
+                          {cmsData.nosotros?.valoresTitle || "Nuestros Valores"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {cmsData.header?.showUsuarios !== false && (
                 <button
                   type="button"
-                  onClick={() => setNosotrosDropdownOpen((prev) => !prev)}
-                  className="flex items-center gap-1 py-2 hover:text-white transition-colors cursor-pointer"
+                  onClick={() => {
+                    setViewMode('passenger');
+                    document.getElementById('web-dispatcher-card')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className={`py-2 transition-colors cursor-pointer ${viewMode === 'passenger' ? 'text-white font-semibold' : 'hover:text-white'}`}
                 >
-                  <span>Nosotros</span>
-                  <ChevronRight className={`w-3.5 h-3.5 opacity-70 transition-transform duration-200 ${nosotrosDropdownOpen ? "rotate-90" : ""}`} />
+                  {cmsData.header?.usuariosLabel || "Usuarios"}
                 </button>
+              )}
 
-                {nosotrosDropdownOpen && (
-                  <div className="absolute left-0 top-full pt-1 w-48 z-50">
-                    <div className="bg-[#0a2a5b]/95 backdrop-blur-xl rounded-xl shadow-2xl border border-white/15 py-1.5 text-[13px] text-white/90">
-                      <button
-                        type="button"
-                        onClick={() => { setNosotrosDropdownOpen(false); setInstitutionalModal('vision'); }}
-                        className="w-full px-4 py-2 text-left hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-                      >
-                        Nuestra Visión
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setNosotrosDropdownOpen(false); setInstitutionalModal('mision'); }}
-                        className="w-full px-4 py-2 text-left hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-                      >
-                        Nuestra Misión
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setNosotrosDropdownOpen(false); setInstitutionalModal('valores'); }}
-                        className="w-full px-4 py-2 text-left hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-                      >
-                        Nuestros Valores
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              {cmsData.header?.showConductores !== false && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('driver');
+                    document.getElementById('hybrid-block')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className={`py-2 transition-colors cursor-pointer ${viewMode === 'driver' ? 'text-white font-semibold' : 'hover:text-white'}`}
+                >
+                  {cmsData.header?.conductoresLabel || "Conductores"}
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setViewMode('passenger');
-                  document.getElementById('web-dispatcher-card')?.scrollIntoView({ behavior: 'smooth' });
-                }}
-                className={`py-2 transition-colors cursor-pointer ${viewMode === 'passenger' ? 'text-white font-semibold' : 'hover:text-white'}`}
-              >
-                Usuarios
-              </button>
+              {cmsData.header?.showCategorias !== false && (
+                <a href="#services-block" className="py-2 hover:text-white transition-colors">
+                  {cmsData.header?.categoriasLabel || "Categorías"}
+                </a>
+              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setViewMode('driver');
-                  document.getElementById('hybrid-block')?.scrollIntoView({ behavior: 'smooth' });
-                }}
-                className={`py-2 transition-colors cursor-pointer ${viewMode === 'driver' ? 'text-white font-semibold' : 'hover:text-white'}`}
-              >
-                Conductores
-              </button>
+              {cmsData.header?.showRewards !== false && (
+                <a href="#rewards-summary" className="py-2 hover:text-white transition-colors">
+                  {cmsData.header?.rewardsLabel || "Rewards"}
+                </a>
+              )}
 
-              <a href="#services-block" className="py-2 hover:text-white transition-colors">
-                Categorías
-              </a>
+              {cmsData.header?.showEcosistema !== false && (
+                <a
+                  href={cmsData.header?.ecosistemaUrl || "/landing/ecosistema"}
+                  target={(cmsData.header?.ecosistemaUrl || "").startsWith("http") ? "_blank" : undefined}
+                  rel={(cmsData.header?.ecosistemaUrl || "").startsWith("http") ? "noopener noreferrer" : undefined}
+                  className="py-2 hover:text-white transition-colors"
+                >
+                  {cmsData.header?.ecosistemaLabel || "Ecosistema"}
+                </a>
+              )}
 
-              <a href="#rewards-summary" className="py-2 hover:text-white transition-colors">
-                Rewards
-              </a>
-
-              <a href="/landing/ecosistema" className="py-2 hover:text-white transition-colors">
-                Ecosistema
-              </a>
-
-              <a href="/descargas" className="py-2 hover:text-white transition-colors font-semibold text-[#ff8b5e]">
-                Descargar App
-              </a>
+              {cmsData.header?.showDescargarApp !== false && (
+                <a
+                  href={cmsData.header?.descargarAppUrl || "/descargas"}
+                  target={(cmsData.header?.descargarAppUrl || "").startsWith("http") ? "_blank" : undefined}
+                  rel={(cmsData.header?.descargarAppUrl || "").startsWith("http") ? "noopener noreferrer" : undefined}
+                  className="py-2 hover:text-white transition-colors font-semibold text-[#ff8b5e]"
+                >
+                  {cmsData.header?.descargarAppLabel || "Descargar App"}
+                </a>
+              )}
             </nav>
 
             {/* Zona Derecha Institucional */}
             <div className="hidden lg:flex items-center gap-3 shrink-0">
-              <a
-                href={`tel:${(cmsData.contact?.phone || '0810-220-0018').replace(/[^0-9]/g, '')}`}
-                className="flex items-center gap-1.5 text-[12px] text-white/80 hover:text-white transition-colors"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                <span>{cmsData.contact?.phone || '0810-220-0018'}</span>
-              </a>
-
-              <a
-                href="/ingresar"
-                className="px-3.5 py-1.5 rounded-full border border-white/25 text-white text-[12px] font-medium hover:bg-white/10 transition-colors"
-              >
-                Ingresar
-              </a>
-              <a
-                href="/mi-perfil"
-                className="px-3.5 py-1.5 rounded-full border border-white/25 text-white text-[12px] font-medium hover:bg-white/10 transition-colors"
-              >
-                Crear Perfil
-              </a>
-
-              <div className="relative group">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white text-[#0a2a5b] hover:bg-slate-100 px-4 py-1.5 text-[12px] font-semibold transition-colors cursor-pointer"
+              {cmsData.header?.showPhone !== false && (
+                <a
+                  href={`tel:${(cmsData.contact?.phone || '0810-220-0018').replace(/[^0-9]/g, '')}`}
+                  className="flex items-center gap-1.5 text-[12px] text-white/80 hover:text-white transition-colors"
                 >
-                  Registrarse
-                  <ChevronRight className="h-3.5 w-3.5 rotate-90" />
-                </button>
-                <div className="absolute right-0 mt-2 w-48 rounded-xl bg-white border border-slate-200 shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 overflow-hidden">
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>{cmsData.contact?.phone || '0810-220-0018'}</span>
+                </a>
+              )}
+
+              {cmsData.header?.showIngresar !== false && (
+                <a
+                  href={cmsData.header?.ingresarUrl || "/ingresar"}
+                  className="px-3.5 py-1.5 rounded-full border border-white/25 text-white text-[12px] font-medium hover:bg-white/10 transition-colors"
+                >
+                  {cmsData.header?.ingresarLabel || "Ingresar"}
+                </a>
+              )}
+
+              {cmsData.header?.showCrearPerfil !== false && (
+                <a
+                  href={cmsData.header?.crearPerfilUrl || "/mi-perfil"}
+                  className="px-3.5 py-1.5 rounded-full border border-white/25 text-white text-[12px] font-medium hover:bg-white/10 transition-colors"
+                >
+                  {cmsData.header?.crearPerfilLabel || "Crear Perfil"}
+                </a>
+              )}
+
+              {cmsData.header?.showRegistrarse !== false &&
+                (cmsData.header?.showRegistroPasajero !== false || cmsData.header?.showRegistroConductor !== false) && (
+                <div className="relative group">
                   <button
-                    onClick={() => { setPRegStep(1); setPRegData({ firstName: '', lastName: '', email: '', phone: '', photoUrl: '' }); setRegisterModal({ isOpen: true, role: 'passenger' }); }}
-                    className="w-full text-left block px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-[#0a2a5b] border-b border-slate-100 transition-colors cursor-pointer"
+                    type="button"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white text-[#0a2a5b] hover:bg-slate-100 px-4 py-1.5 text-[12px] font-semibold transition-colors cursor-pointer"
                   >
-                    Soy Pasajero
+                    {cmsData.header?.registrarseLabel || "Registrarse"}
+                    <ChevronRight className="h-3.5 w-3.5 rotate-90" />
                   </button>
-                  <button
-                    onClick={() => { setDRegStep(0); setDRegSubmitted(false); setRegisterModal({ isOpen: true, role: 'driver' }); }}
-                    className="w-full text-left block px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-[#0a2a5b] transition-colors cursor-pointer"
-                  >
-                    Soy Conductor
-                  </button>
+                  <div className="absolute right-0 mt-2 w-48 rounded-xl bg-white border border-slate-200 shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50 overflow-hidden">
+                    {cmsData.header?.showRegistroPasajero !== false && (
+                      <button
+                        onClick={() => { setPRegStep(1); setPRegData({ firstName: '', lastName: '', email: '', phone: '', photoUrl: '' }); setRegisterModal({ isOpen: true, role: 'passenger' }); }}
+                        className="w-full text-left block px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-[#0a2a5b] border-b border-slate-100 transition-colors cursor-pointer"
+                      >
+                        {cmsData.header?.registroPasajeroLabel || "Soy Pasajero"}
+                      </button>
+                    )}
+                    {cmsData.header?.showRegistroConductor !== false && (
+                      <button
+                        onClick={() => { setDRegStep(0); setDRegSubmitted(false); setRegisterModal({ isOpen: true, role: 'driver' }); }}
+                        className="w-full text-left block px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-[#0a2a5b] transition-colors cursor-pointer"
+                      >
+                        {cmsData.header?.registroConductorLabel || "Soy Conductor"}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <button
@@ -1590,71 +1514,104 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
 
           {mobileMenuOpen && (
             <div className="border-t border-white/10 py-4 lg:hidden flex flex-col gap-3 text-white">
-              <div className="flex gap-2 p-1 bg-white/10 rounded-full">
-                <button
-                  onClick={() => { setViewMode('passenger'); setMobileMenuOpen(false); }}
-                  className={`flex-1 py-2 text-xs font-semibold rounded-full text-center transition-all ${
-                    viewMode === 'passenger' ? 'bg-white text-[#0a2a5b]' : 'text-white/80'
-                  }`}
-                >
-                  Usuarios
-                </button>
-                <button
-                  onClick={() => { setViewMode('driver'); setMobileMenuOpen(false); }}
-                  className={`flex-1 py-2 text-xs font-semibold rounded-full text-center transition-all ${
-                    viewMode === 'driver' ? 'bg-white text-[#0a2a5b]' : 'text-white/80'
-                  }`}
-                >
-                  Conductores
-                </button>
-              </div>
+              {(cmsData.header?.showUsuarios !== false || cmsData.header?.showConductores !== false) && (
+                <div className="flex gap-2 p-1 bg-white/10 rounded-full">
+                  {cmsData.header?.showUsuarios !== false && (
+                    <button
+                      onClick={() => { setViewMode('passenger'); setMobileMenuOpen(false); }}
+                      className={`flex-1 py-2 text-xs font-semibold rounded-full text-center transition-all ${
+                        viewMode === 'passenger' ? 'bg-white text-[#0a2a5b]' : 'text-white/80'
+                      }`}
+                    >
+                      {cmsData.header?.usuariosLabel || "Usuarios"}
+                    </button>
+                  )}
+                  {cmsData.header?.showConductores !== false && (
+                    <button
+                      onClick={() => { setViewMode('driver'); setMobileMenuOpen(false); }}
+                      className={`flex-1 py-2 text-xs font-semibold rounded-full text-center transition-all ${
+                        viewMode === 'driver' ? 'bg-white text-[#0a2a5b]' : 'text-white/80'
+                      }`}
+                    >
+                      {cmsData.header?.conductoresLabel || "Conductores"}
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className="flex flex-col gap-1 text-sm">
-                <button
-                  type="button"
-                  onClick={() => { setInstitutionalModal('vision'); setMobileMenuOpen(false); }}
-                  className="text-left px-3 py-2 rounded-lg hover:bg-white/10"
-                >
-                  Nosotros (Visión, Misión y Valores)
-                </button>
-                <a href="#services-block" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-lg hover:bg-white/10">
-                  Categorías de Transporte
-                </a>
-                <a href="#rewards-summary" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-lg hover:bg-white/10">
-                  Programa Rewards
-                </a>
-                <a href="/descargas" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-lg hover:bg-white/10 text-[#ff8b5e] font-semibold">
-                  Descargar App (.APK)
-                </a>
+                {cmsData.header?.showNosotros !== false && (
+                  <button
+                    type="button"
+                    onClick={() => { setInstitutionalModal('vision'); setMobileMenuOpen(false); }}
+                    className="text-left px-3 py-2 rounded-lg hover:bg-white/10"
+                  >
+                    {cmsData.header?.nosotrosMobileLabel || "Nosotros (Visión, Misión y Valores)"}
+                  </button>
+                )}
+                {cmsData.header?.showCategorias !== false && (
+                  <a href="#services-block" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-lg hover:bg-white/10">
+                    {cmsData.header?.categoriasMobileLabel || "Categorías de Transporte"}
+                  </a>
+                )}
+                {cmsData.header?.showRewards !== false && (
+                  <a href="#rewards-summary" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-lg hover:bg-white/10">
+                    {cmsData.header?.rewardsMobileLabel || "Programa Rewards"}
+                  </a>
+                )}
+                {cmsData.header?.showEcosistema !== false && (
+                  <a href={cmsData.header?.ecosistemaUrl || "/landing/ecosistema"} onClick={() => setMobileMenuOpen(false)} className="px-3 py-2 rounded-lg hover:bg-white/10">
+                    {cmsData.header?.ecosistemaLabel || "Ecosistema"}
+                  </a>
+                )}
+                {cmsData.header?.showDescargarApp !== false && (
+                  <a
+                    href={cmsData.header?.descargarAppUrl || "/descargas"}
+                    target={(cmsData.header?.descargarAppUrl || "").startsWith("http") ? "_blank" : undefined}
+                    rel={(cmsData.header?.descargarAppUrl || "").startsWith("http") ? "noopener noreferrer" : undefined}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="px-3 py-2 rounded-lg hover:bg-white/10 text-[#ff8b5e] font-semibold"
+                  >
+                    {cmsData.header?.descargarAppMobileLabel || cmsData.header?.descargarAppLabel || "Descargar App (.APK)"}
+                  </a>
+                )}
               </div>
 
               <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
-                <a
-                  href="/ingresar"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="w-full text-center block rounded-full border border-white/25 py-2 text-xs font-semibold text-white hover:bg-white/10"
-                >
-                  Ingresar
-                </a>
-                <a
-                  href="/mi-perfil"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="w-full text-center block rounded-full border border-white/25 py-2 text-xs font-semibold text-white hover:bg-white/10"
-                >
-                  Crear Perfil
-                </a>
-                <button
-                  onClick={() => { setPRegStep(1); setRegisterModal({ isOpen: true, role: 'passenger' }); setMobileMenuOpen(false); }}
-                  className="w-full text-center block rounded-full py-2 text-xs font-semibold text-[#0a2a5b] bg-white"
-                >
-                  Registro Usuario
-                </button>
-                <button
-                  onClick={() => { setDRegStep(0); setDRegSubmitted(false); setRegisterModal({ isOpen: true, role: 'driver' }); setMobileMenuOpen(false); }}
-                  className="w-full text-center block rounded-full py-2 text-xs font-semibold text-white border border-white/25"
-                >
-                  Registro Conductor
-                </button>
+                {cmsData.header?.showIngresar !== false && (
+                  <a
+                    href={cmsData.header?.ingresarUrl || "/ingresar"}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full text-center block rounded-full border border-white/25 py-2 text-xs font-semibold text-white hover:bg-white/10"
+                  >
+                    {cmsData.header?.ingresarLabel || "Ingresar"}
+                  </a>
+                )}
+                {cmsData.header?.showCrearPerfil !== false && (
+                  <a
+                    href={cmsData.header?.crearPerfilUrl || "/mi-perfil"}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full text-center block rounded-full border border-white/25 py-2 text-xs font-semibold text-white hover:bg-white/10"
+                  >
+                    {cmsData.header?.crearPerfilLabel || "Crear Perfil"}
+                  </a>
+                )}
+                {cmsData.header?.showRegistrarse !== false && cmsData.header?.showRegistroPasajero !== false && (
+                  <button
+                    onClick={() => { setPRegStep(1); setRegisterModal({ isOpen: true, role: 'passenger' }); setMobileMenuOpen(false); }}
+                    className="w-full text-center block rounded-full py-2 text-xs font-semibold text-[#0a2a5b] bg-white"
+                  >
+                    {cmsData.header?.registroPasajeroMobileLabel || cmsData.header?.registroPasajeroLabel || "Registro Usuario"}
+                  </button>
+                )}
+                {cmsData.header?.showRegistrarse !== false && cmsData.header?.showRegistroConductor !== false && (
+                  <button
+                    onClick={() => { setDRegStep(0); setDRegSubmitted(false); setRegisterModal({ isOpen: true, role: 'driver' }); setMobileMenuOpen(false); }}
+                    className="w-full text-center block rounded-full py-2 text-xs font-semibold text-white border border-white/25"
+                  >
+                    {cmsData.header?.registroConductorMobileLabel || cmsData.header?.registroConductorLabel || "Registro Conductor"}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1672,22 +1629,24 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
             >
               <div>
                 {/* Switcher sutil Usuario / Conductor */}
-                <div className="inline-flex items-center p-1 rounded-full bg-slate-100 border border-slate-200/80 mb-5">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('passenger')}
-                    className="px-3.5 py-1 rounded-full text-[11px] font-semibold bg-[#0a2a5b] text-white transition-all cursor-pointer"
-                  >
-                    Usuarios
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setViewMode('driver'); setShowQuoteMap(false); }}
-                    className="px-3.5 py-1 rounded-full text-[11px] font-semibold text-slate-600 hover:text-[#0a2a5b] transition-all cursor-pointer"
-                  >
-                    Conductores
-                  </button>
-                </div>
+                {cmsData.sections?.showHeroSwitcher !== false && (
+                  <div className="inline-flex items-center p-1 rounded-full bg-slate-100 border border-slate-200/80 mb-5">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('passenger')}
+                      className="px-3.5 py-1 rounded-full text-[11px] font-semibold bg-[#0a2a5b] text-white transition-all cursor-pointer"
+                    >
+                      {cmsData.header?.usuariosLabel || "Usuarios"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setViewMode('driver'); setShowQuoteMap(false); }}
+                      className="px-3.5 py-1 rounded-full text-[11px] font-semibold text-slate-600 hover:text-[#0a2a5b] transition-all cursor-pointer"
+                    >
+                      {cmsData.header?.conductoresLabel || "Conductores"}
+                    </button>
+                  </div>
+                )}
 
                 <div className="mb-5">
                   <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#0071e3]">
@@ -1698,30 +1657,45 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                   </h2>
                 </div>
 
-                {/* 3 Botones sutiles selector de servicio */}
-                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100/90 border border-slate-200/70 mb-5">
-                  {[
-                    { id: 'MU' as const, label: 'Movilidad Urbana' },
-                    { id: 'ARC' as const, label: 'Compartido' },
-                    { id: 'TRANSFER' as const, label: 'Traslados' },
-                  ].map((svc) => (
-                    <button
-                      key={svc.id}
-                      type="button"
-                      onClick={() => {
-                        setModality(svc.id);
-                        setShowQuoteMap(false);
-                      }}
-                      className={`py-2 px-2 rounded-lg text-[11px] font-medium transition-all cursor-pointer leading-tight ${
-                        modality === svc.id
-                          ? 'bg-white text-[#0a2a5b] font-semibold shadow-xs border border-slate-200/80'
-                          : 'text-slate-500 hover:text-slate-800'
-                      }`}
+                {/* Botones selector de servicio (editables / ocultables desde CMS) */}
+                {(() => {
+                  const enabledModalities = [
+                    ...(cmsData.dispatcher?.showModalityMU !== false
+                      ? [{ id: 'MU' as const, label: cmsData.dispatcher?.modalityMULabel || 'Movilidad Urbana' }]
+                      : []),
+                    ...(cmsData.dispatcher?.showModalityARC !== false
+                      ? [{ id: 'ARC' as const, label: cmsData.dispatcher?.modalityARCLabel || 'Compartido' }]
+                      : []),
+                    ...(cmsData.dispatcher?.showModalityTRANSFER !== false
+                      ? [{ id: 'TRANSFER' as const, label: cmsData.dispatcher?.modalityTRANSFERLabel || 'Traslados' }]
+                      : []),
+                  ];
+                  if (enabledModalities.length === 0) return null;
+                  return (
+                    <div
+                      className="grid gap-1.5 p-1 rounded-xl bg-slate-100/90 border border-slate-200/70 mb-5"
+                      style={{ gridTemplateColumns: `repeat(${enabledModalities.length}, minmax(0, 1fr))` }}
                     >
-                      {svc.label}
-                    </button>
-                  ))}
-                </div>
+                      {enabledModalities.map((svc) => (
+                        <button
+                          key={svc.id}
+                          type="button"
+                          onClick={() => {
+                            setModality(svc.id);
+                            setShowQuoteMap(false);
+                          }}
+                          className={`py-2 px-2 rounded-lg text-[11px] font-medium transition-all cursor-pointer leading-tight ${
+                            modality === svc.id
+                              ? 'bg-white text-[#0a2a5b] font-semibold shadow-xs border border-slate-200/80'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {svc.label}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 <form onSubmit={handleCalculateRate} className="space-y-4">
                   {modality === 'ARC' && (
@@ -1772,61 +1746,68 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                     />
                   </div>
 
-                  {/* Selector Forma de Pago: Efectivo - Mercado Pago / Tarjeta - Puntos Rewards */}
-                  <div>
-                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
-                      {cmsData.dispatcher?.paymentMethodLabel || DEFAULT_CMS_DATA.dispatcher.paymentMethodLabel}
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {/* Efectivo */}
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('Efectivo')}
-                        className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
-                          paymentMethod === 'Efectivo'
-                            ? 'border-[#0a2a5b] bg-[#0a2a5b]/5 text-[#0a2a5b] font-semibold'
-                            : 'border-slate-200 hover:border-slate-300 text-slate-600'
-                        }`}
-                      >
-                        <Coins className="h-4 w-4 mb-1" />
-                        <span className="text-[11px] leading-tight">Efectivo</span>
-                      </button>
+                  {/* Selector Forma de Pago (habilitable y editable desde CMS) */}
+                  {(cmsData.dispatcher?.showPayEfectivo !== false ||
+                    cmsData.dispatcher?.showPayMercadoPago !== false ||
+                    cmsData.dispatcher?.showPayRewards !== false) && (
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                        {cmsData.dispatcher?.paymentMethodLabel || DEFAULT_CMS_DATA.dispatcher.paymentMethodLabel}
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {cmsData.dispatcher?.showPayEfectivo !== false && (
+                          <button
+                            type="button"
+                            onClick={() => setPaymentMethod('Efectivo')}
+                            className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                              paymentMethod === 'Efectivo'
+                                ? 'border-[#0a2a5b] bg-[#0a2a5b]/5 text-[#0a2a5b] font-semibold'
+                                : 'border-slate-200 hover:border-slate-300 text-slate-600'
+                            }`}
+                          >
+                            <Coins className="h-4 w-4 mb-1" />
+                            <span className="text-[11px] leading-tight">{cmsData.dispatcher?.payEfectivoLabel || 'Efectivo'}</span>
+                          </button>
+                        )}
 
-                      {/* Mercado Pago / Tarjeta */}
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('Mercado Pago')}
-                        className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
-                          paymentMethod === 'Mercado Pago'
-                            ? 'border-[#009EE3] bg-[#009EE3]/8 text-[#007eb5] font-semibold'
-                            : 'border-slate-200 hover:border-slate-300 text-slate-600'
-                        }`}
-                      >
-                        <CreditCard className="h-4 w-4 mb-1 text-[#009EE3]" />
-                        <span className="text-[10px] leading-tight">Mercado Pago / Tarjeta</span>
-                      </button>
+                        {cmsData.dispatcher?.showPayMercadoPago !== false && (
+                          <button
+                            type="button"
+                            onClick={() => setPaymentMethod('Mercado Pago')}
+                            className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                              paymentMethod === 'Mercado Pago'
+                                ? 'border-[#009EE3] bg-[#009EE3]/8 text-[#007eb5] font-semibold'
+                                : 'border-slate-200 hover:border-slate-300 text-slate-600'
+                            }`}
+                          >
+                            <CreditCard className="h-4 w-4 mb-1 text-[#009EE3]" />
+                            <span className="text-[10px] leading-tight">{cmsData.dispatcher?.payMercadoPagoLabel || 'Mercado Pago / Tarjeta'}</span>
+                          </button>
+                        )}
 
-                      {/* Puntos Rewards */}
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('Puntos Rewards')}
-                        className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
-                          paymentMethod === 'Puntos Rewards'
-                            ? 'border-[#0a2a5b] bg-[#0a2a5b]/5 text-[#0a2a5b] font-semibold'
-                            : 'border-slate-200 hover:border-slate-300 text-slate-600'
-                        }`}
-                      >
-                        <Award className="h-4 w-4 mb-1" />
-                        <span className="text-[10px] leading-tight">Puntos Rewards</span>
-                      </button>
+                        {cmsData.dispatcher?.showPayRewards !== false && (
+                          <button
+                            type="button"
+                            onClick={() => setPaymentMethod('Puntos Rewards')}
+                            className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                              paymentMethod === 'Puntos Rewards'
+                                ? 'border-[#0a2a5b] bg-[#0a2a5b]/5 text-[#0a2a5b] font-semibold'
+                                : 'border-slate-200 hover:border-slate-300 text-slate-600'
+                            }`}
+                          >
+                            <Award className="h-4 w-4 mb-1" />
+                            <span className="text-[10px] leading-tight">{cmsData.dispatcher?.payRewardsLabel || 'Puntos Rewards'}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <button
                     type="submit"
                     className="w-full mt-2 rounded-full bg-[#0a2a5b] hover:bg-[#071d3f] py-3.5 px-5 text-sm font-semibold text-white transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                   >
-                    Calcular tarifa aproximada
+                    {cmsData.dispatcher?.ctaButtonText || 'Calcular tarifa aproximada'}
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </form>
@@ -1862,14 +1843,16 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                     <p className="text-sm sm:text-base text-white/90 leading-relaxed mb-6">
                       {cmsData.pasajeroHero?.subtitle || DEFAULT_CMS_DATA.pasajeroHero.subtitle}
                     </p>
-                    <div className="grid grid-cols-3 gap-4 pt-4 border-t border-white/20 max-w-md">
-                      {(cmsData.hero?.stats || DEFAULT_CMS_DATA.hero.stats).map((stat: any, idx: number) => (
-                        <div key={idx}>
-                          <p className="text-lg sm:text-xl font-semibold text-white">{stat.value}</p>
-                          <p className="text-[11px] text-white/75">{stat.label}</p>
-                        </div>
-                      ))}
-                    </div>
+                    {cmsData.sections?.showHeroStats !== false && (
+                      <div className="grid grid-cols-3 gap-4 pt-4 border-t border-white/20 max-w-md">
+                        {(cmsData.hero?.stats || DEFAULT_CMS_DATA.hero.stats).map((stat: any, idx: number) => (
+                          <div key={idx}>
+                            <p className="text-lg sm:text-xl font-semibold text-white">{stat.value}</p>
+                            <p className="text-[11px] text-white/75">{stat.label}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </>
               ) : (
@@ -1925,7 +1908,7 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                             onClick={() => setRequestTripModalOpen(true)}
                             className="px-6 py-3 rounded-full bg-[#0071e3] hover:bg-[#0077ed] text-white text-sm font-semibold transition-all shadow-md cursor-pointer"
                           >
-                            Pedir Viaje
+                            {cmsData.dispatcher?.requestTripButtonText || 'Pedir Viaje'}
                           </button>
                         </div>
                       </div>
@@ -1954,22 +1937,24 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
             <div className="mx-auto max-w-[1200px] w-full px-4 sm:px-6 py-14 lg:py-20 relative z-10">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
                 <div className="lg:col-span-7 space-y-5 text-center lg:text-left">
-                  <div className="inline-flex items-center p-1 rounded-full bg-white/15 backdrop-blur-md border border-white/25">
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('passenger')}
-                      className="px-4 py-1.5 rounded-full text-xs font-semibold text-white hover:text-white/90 transition-all cursor-pointer"
-                    >
-                      Portal Usuarios
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('driver')}
-                      className="px-4 py-1.5 rounded-full text-xs font-semibold bg-white text-[#0a2a5b] transition-all cursor-pointer"
-                    >
-                      Portal Conductores
-                    </button>
-                  </div>
+                  {cmsData.sections?.showHeroSwitcher !== false && (
+                    <div className="inline-flex items-center p-1 rounded-full bg-white/15 backdrop-blur-md border border-white/25">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('passenger')}
+                        className="px-4 py-1.5 rounded-full text-xs font-semibold text-white hover:text-white/90 transition-all cursor-pointer"
+                      >
+                        Portal {cmsData.header?.usuariosLabel || "Usuarios"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('driver')}
+                        className="px-4 py-1.5 rounded-full text-xs font-semibold bg-white text-[#0a2a5b] transition-all cursor-pointer"
+                      >
+                        Portal {cmsData.header?.conductoresLabel || "Conductores"}
+                      </button>
+                    </div>
+                  )}
 
                   {cmsData.conductorHero?.badge && (
                     <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/85">
@@ -1994,25 +1979,29 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                       {cmsData.conductorHero?.ctaText || 'Registrarme'}
                     </button>
 
-                    <a
-                      href={`https://wa.me/${tcWhatsappDigits}?text=${encodeURIComponent(cmsData.conductorHero?.whatsappMessage ?? DEFAULT_CMS_DATA.conductorHero.whatsappMessage)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full border border-white/60 bg-white/10 backdrop-blur-md px-6 py-3 text-center text-sm font-medium text-white hover:bg-white hover:text-[#0a2a5b] transition-all"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                      Pedir información
-                    </a>
+                    {cmsData.conductorHero?.showWhatsappHeroBtn !== false && (
+                      <a
+                        href={`https://wa.me/${tcWhatsappDigits}?text=${encodeURIComponent(cmsData.conductorHero?.whatsappMessage ?? DEFAULT_CMS_DATA.conductorHero.whatsappMessage)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full border border-white/60 bg-white/10 backdrop-blur-md px-6 py-3 text-center text-sm font-medium text-white hover:bg-white hover:text-[#0a2a5b] transition-all"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        {cmsData.conductorHero?.whatsappHeroBtnText || 'Pedir información'}
+                      </a>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-4 pt-6 border-t border-white/20 max-w-md mx-auto lg:mx-0">
-                    {(cmsData.hero?.stats || DEFAULT_CMS_DATA.hero.stats).map((stat: any, idx: number) => (
-                      <div key={idx} className="text-center lg:text-left">
-                        <p className="text-xl sm:text-2xl font-semibold text-white tracking-tight">{stat.value}</p>
-                        <p className="text-xs text-white/75 mt-0.5 leading-snug">{stat.label}</p>
-                      </div>
-                    ))}
-                  </div>
+                  {cmsData.sections?.showHeroStats !== false && (
+                    <div className="grid grid-cols-3 gap-4 pt-6 border-t border-white/20 max-w-md mx-auto lg:mx-0">
+                      {(cmsData.hero?.stats || DEFAULT_CMS_DATA.hero.stats).map((stat: any, idx: number) => (
+                        <div key={idx} className="text-center lg:text-left">
+                          <p className="text-xl sm:text-2xl font-semibold text-white tracking-tight">{stat.value}</p>
+                          <p className="text-xs text-white/75 mt-0.5 leading-snug">{stat.label}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="lg:col-span-5 flex flex-col justify-center items-center w-full relative z-20">
@@ -2089,14 +2078,15 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
       )}
 
       {/* ---------------- BLOQUE 2: 3 TARJETAS DE SERVICIOS EDITABLES DESDE CMS (MOVILIDAD URBANA - COMPARTIDO - TRASLADOS) ---------------- */}
+      {cmsData.sections?.showServiceModalities !== false && (
       <section className="py-16 px-4 sm:px-6 bg-[#f5f5f7] border-b border-slate-200/70">
         <div className="mx-auto max-w-[1200px]">
           <div className="text-center max-w-2xl mx-auto mb-10">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0071e3] mb-2">
-              Servicios TravelCab
+              {cmsData.serviceModalitiesSection?.badge || DEFAULT_CMS_DATA.serviceModalitiesSection.badge}
             </p>
             <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[#1d1d1f]">
-              Elegí cómo querés viajar
+              {cmsData.serviceModalitiesSection?.title || DEFAULT_CMS_DATA.serviceModalitiesSection.title}
             </h2>
           </div>
 
@@ -2173,16 +2163,18 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                       </p>
                     </div>
                     <div className="pt-4 mt-5 border-t border-slate-100 space-y-2.5">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setServiceCriteriaModal(card);
-                        }}
-                        className="w-full py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-[11px] font-semibold text-slate-700 transition-colors cursor-pointer text-center"
-                      >
-                        Ver criterios de selección
-                      </button>
+                      {cmsData.serviceModalitiesSection?.showCriteriaButton !== false && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setServiceCriteriaModal(card);
+                          }}
+                          className="w-full py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-[11px] font-semibold text-slate-700 transition-colors cursor-pointer text-center"
+                        >
+                          {cmsData.serviceModalitiesSection?.criteriaButtonText || 'Ver criterios de selección'}
+                        </button>
+                      )}
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-[#0a2a5b]">
                           {card.ctaText || 'Seleccionar servicio'}
@@ -2197,20 +2189,21 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
           </div>
         </div>
       </section>
+      )}
 
       {/* ---------------- SECCIÓN: SERVICIOS Y CATEGORÍAS (SOLO USUARIOS) ---------------- */}
-      {viewMode === 'passenger' && (
+      {viewMode === 'passenger' && cmsData.sections?.showCategorias !== false && (
       <section className="py-20 px-6 md:px-8 bg-white" id="services-block">
         <div className="mx-auto max-w-7xl">
           <div className="text-center max-w-3xl mx-auto mb-16 space-y-4">
             <span className="text-xs font-extrabold uppercase tracking-widest text-vial-orange bg-vial-orange/10 px-3.5 py-1.5 rounded-full">
-              CATEGORÍAS DE TRANSPORTE
+              {cmsData.categoriasSection?.badge || DEFAULT_CMS_DATA.categoriasSection.badge}
             </span>
             <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-tech-blue">
-              Movilidad a la Medida de tus Necesidades
+              {cmsData.categoriasSection?.title || DEFAULT_CMS_DATA.categoriasSection.title}
             </h2>
             <p className="text-slate-500 text-sm leading-relaxed max-w-2xl mx-auto">
-              Conoce nuestra gama de traslados urbanos premium. Cada una de nuestras categorías cuenta con vehículos de alta gama, aire acondicionado y la seguridad del soporte satelital.
+              {cmsData.categoriasSection?.subtitle || DEFAULT_CMS_DATA.categoriasSection.subtitle}
             </p>
           </div>
 
@@ -2259,7 +2252,7 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
       )}
 
       {/* ---------------- SECCIÓN: BENEFICIOS DE PASAJERO ---------------- */}
-      {viewMode === 'passenger' && (
+      {viewMode === 'passenger' && cmsData.sections?.showBeneficiosPasajero !== false && (
         <section className="py-20 px-6 md:px-8 bg-slate-50/50 border-y border-slate-200/40">
           <div className="mx-auto max-w-7xl">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
@@ -2274,16 +2267,18 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                 <p className="text-slate-500 text-sm leading-relaxed">
                   {cmsData.passengers?.subtitle || DEFAULT_CMS_DATA.passengers.subtitle}
                 </p>
-                <div className="pt-2">
-                  <button
-                    onClick={() => { setPRegStep(1); setPRegData({ firstName: '', lastName: '', email: '', phone: '', photoUrl: '' }); setRegisterModal({ isOpen: true, role: 'passenger' }); }}
-                    className="inline-flex items-center gap-2 rounded-2xl bg-tech-blue text-white px-6 py-3.5 text-sm font-bold shadow-md hover:brightness-110 active:scale-95 transition-all cursor-pointer"
-                    style={{ backgroundColor: '#0a2a5b' }}
-                  >
-                    Crear Cuenta TravelCab
-                    <Sparkles className="h-4 w-4 text-vial-orange" />
-                  </button>
-                </div>
+                {cmsData.passengers?.showCta !== false && (
+                  <div className="pt-2">
+                    <button
+                      onClick={() => { setPRegStep(1); setPRegData({ firstName: '', lastName: '', email: '', phone: '', photoUrl: '' }); setRegisterModal({ isOpen: true, role: 'passenger' }); }}
+                      className="inline-flex items-center gap-2 rounded-2xl bg-tech-blue text-white px-6 py-3.5 text-sm font-bold shadow-md hover:brightness-110 active:scale-95 transition-all cursor-pointer"
+                      style={{ backgroundColor: '#0a2a5b' }}
+                    >
+                      {cmsData.passengers?.ctaText || DEFAULT_CMS_DATA.passengers.ctaText}
+                      <Sparkles className="h-4 w-4 text-vial-orange" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-6">
@@ -2309,12 +2304,12 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
       )}
 
       {/* ---------------- SECCIÓN: MODELO HÍBRIDO EXPLICATIVO (CONDUCTOR) ---------------- */}
-      {viewMode === 'driver' && (
+      {viewMode === 'driver' && cmsData.sections?.showModeloHibrido !== false && (
         <section className="py-20 px-6 md:px-8 bg-slate-50/50 border-y border-slate-200/40" id="hybrid-block">
           <div className="mx-auto max-w-7xl">
             <div className="text-center max-w-3xl mx-auto mb-16 space-y-4">
               <span className="text-xs font-extrabold uppercase tracking-widest text-vial-orange bg-vial-orange/10 px-3.5 py-1.5 rounded-full">
-                SISTEMA PREMIUM HÍBRIDO
+                {cmsData.tiposTrabajo?.badge || DEFAULT_CMS_DATA.tiposTrabajo.badge}
               </span>
               <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-tech-blue">
                 {cmsData.tiposTrabajo?.title || DEFAULT_CMS_DATA.tiposTrabajo.title}
@@ -2339,8 +2334,8 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                   </p>
                 </div>
                 <div className="pt-6 mt-6 border-t border-slate-100 flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Comisión por viaje</span>
-                  <span className="text-base font-black text-tech-blue">15% Fijo</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">{cmsData.tiposTrabajo?.comisionFooterLabel || DEFAULT_CMS_DATA.tiposTrabajo.comisionFooterLabel}</span>
+                  <span className="text-base font-black text-tech-blue">{cmsData.tiposTrabajo?.comisionFooterValue || DEFAULT_CMS_DATA.tiposTrabajo.comisionFooterValue}</span>
                 </div>
               </div>
 
@@ -2358,110 +2353,118 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                   </p>
                 </div>
                 <div className="pt-6 mt-6 border-t border-slate-100 flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Ingresos retenidos</span>
-                  <span className="text-base font-black text-tech-blue">100% tuyos</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">{cmsData.tiposTrabajo?.membresiaFooterLabel || DEFAULT_CMS_DATA.tiposTrabajo.membresiaFooterLabel}</span>
+                  <span className="text-base font-black text-tech-blue">{cmsData.tiposTrabajo?.membresiaFooterValue || DEFAULT_CMS_DATA.tiposTrabajo.membresiaFooterValue}</span>
                 </div>
               </div>
             </div>
 
             {/* Beneficios y Requisitos Exclusivos para Conductores */}
-            <div className="mt-16 pt-12 border-t border-slate-200/80 grid grid-cols-1 md:grid-cols-3 gap-6">
-              {(cmsData.drivers?.benefits || DEFAULT_CMS_DATA.drivers.benefits).map((b: any, i: number) => (
-                <div key={i} className="rounded-2xl border border-slate-200 bg-white p-6 space-y-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#0a2a5b] text-white flex items-center justify-center">
-                    <ShieldCheck className="w-5 h-5" />
+            {cmsData.sections?.showDriverBenefits !== false && (
+              <div className="mt-16 pt-12 border-t border-slate-200/80 grid grid-cols-1 md:grid-cols-3 gap-6">
+                {(cmsData.drivers?.benefits || DEFAULT_CMS_DATA.drivers.benefits).map((b: any, i: number) => (
+                  <div key={i} className="rounded-2xl border border-slate-200 bg-white p-6 space-y-3">
+                    <div className="w-10 h-10 rounded-xl bg-[#0a2a5b] text-white flex items-center justify-center">
+                      <ShieldCheck className="w-5 h-5" />
+                    </div>
+                    <h4 className="text-base font-bold text-slate-900">{b.title}</h4>
+                    <p className="text-xs text-slate-600 leading-relaxed">{b.description}</p>
                   </div>
-                  <h4 className="text-base font-bold text-slate-900">{b.title}</h4>
-                  <p className="text-xs text-slate-600 leading-relaxed">{b.description}</p>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
 
             {/* Bloque CMS: Split de Pagos (Mercado Pago, CBU/CVU y transición bindX) */}
-            <div className="mt-12 rounded-3xl border border-slate-200 bg-white p-6 sm:p-10 shadow-xs">
-              <div className="max-w-3xl mb-8">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#0071e3]">
-                  {(cmsData as any).driverSplitPayments?.badge || 'COBRANZAS Y LIQUIDACIONES'}
-                </span>
-                <h3 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1d1d1f] mt-1">
-                  {(cmsData as any).driverSplitPayments?.title || 'Cómo funciona el Split de Pagos'}
-                </h3>
-                <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-                  {(cmsData as any).driverSplitPayments?.subtitle || 'Elegí cobrar tus viajes digitales de forma automática vinculando tu cuenta de Mercado Pago o mediante transferencia a tu CBU / CVU.'}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="rounded-2xl border border-[#009EE3]/30 bg-[#009EE3]/5 p-6 space-y-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <CreditCard className="w-5 h-5 text-[#009EE3]" />
-                    <h4 className="text-base font-bold text-[#1d1d1f]">
-                      {(cmsData as any).driverSplitPayments?.mpTitle || 'Split Automático con Mercado Pago'}
-                    </h4>
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    {(cmsData as any).driverSplitPayments?.mpDescription || 'Al enlazar tu cuenta de Mercado Pago desde tu perfil de conductor, cada viaje abonado con tarjeta o dinero en cuenta se divide automáticamente en el momento: recibís tu parte al instante y se descuenta solo la comisión correspondiente (o 0% si estás en Membresía Fija).'}
+            {cmsData.sections?.showDriverSplitPayments !== false && (
+              <div className="mt-12 rounded-3xl border border-slate-200 bg-white p-6 sm:p-10 shadow-xs">
+                <div className="max-w-3xl mb-8">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#0071e3]">
+                    {(cmsData as any).driverSplitPayments?.badge || 'COBRANZAS Y LIQUIDACIONES'}
+                  </span>
+                  <h3 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1d1d1f] mt-1">
+                    {(cmsData as any).driverSplitPayments?.title || 'Cómo funciona el Split de Pagos'}
+                  </h3>
+                  <p className="text-sm text-slate-600 mt-2 leading-relaxed">
+                    {(cmsData as any).driverSplitPayments?.subtitle || 'Elegí cobrar tus viajes digitales de forma automática vinculando tu cuenta de Mercado Pago o mediante transferencia a tu CBU / CVU.'}
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6 space-y-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <Wallet className="w-5 h-5 text-[#0a2a5b]" />
-                    <h4 className="text-base font-bold text-[#1d1d1f]">
-                      {(cmsData as any).driverSplitPayments?.cbuTitle || 'Cobros por Otro CBU / CVU'}
-                    </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="rounded-2xl border border-[#009EE3]/30 bg-[#009EE3]/5 p-6 space-y-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <CreditCard className="w-5 h-5 text-[#009EE3]" />
+                      <h4 className="text-base font-bold text-[#1d1d1f]">
+                        {(cmsData as any).driverSplitPayments?.mpTitle || 'Split Automático con Mercado Pago'}
+                      </h4>
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                      {(cmsData as any).driverSplitPayments?.mpDescription || 'Al enlazar tu cuenta de Mercado Pago desde tu perfil de conductor, cada viaje abonado con tarjeta o dinero en cuenta se divide automáticamente en el momento: recibís tu parte al instante y se descuenta solo la comisión correspondiente (o 0% si estás en Membresía Fija).'}
+                    </p>
                   </div>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    {(cmsData as any).driverSplitPayments?.cbuDescription || 'Si preferís operar con otro banco o billetera virtual, podés cargar tu CBU o CVU alternativo para recibir las liquidaciones acumuladas de tus viajes digitales según el cronograma semanal.'}
-                  </p>
+
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6 space-y-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <Wallet className="w-5 h-5 text-[#0a2a5b]" />
+                      <h4 className="text-base font-bold text-[#1d1d1f]">
+                        {(cmsData as any).driverSplitPayments?.cbuTitle || 'Cobros por Otro CBU / CVU'}
+                      </h4>
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                      {(cmsData as any).driverSplitPayments?.cbuDescription || 'Si preferís operar con otro banco o billetera virtual, podés cargar tu CBU o CVU alternativo para recibir las liquidaciones acumuladas de tus viajes digitales según el cronograma semanal.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 leading-relaxed">
+                  <strong className="text-[#0a2a5b]">{(cmsData as any).driverSplitPayments?.bindxNoteLabel || 'Nota de infraestructura:'}</strong>{' '}
+                  {(cmsData as any).driverSplitPayments?.bindxNote || 'Actualización programada: Una vez finalizados los trámites e integración con bindX, todo el esquema de split y acreditaciones se unificará automáticamente bajo la nueva infraestructura bancaria.'}
                 </div>
               </div>
-
-              <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 leading-relaxed">
-                <strong className="text-[#0a2a5b]">Nota de infraestructura:</strong>{' '}
-                {(cmsData as any).driverSplitPayments?.bindxNote || 'Actualización programada: Una vez finalizados los trámites e integración con bindX, todo el esquema de split y acreditaciones se unificará automáticamente bajo la nueva infraestructura bancaria.'}
-              </div>
-            </div>
+            )}
 
             {/* Tarjeta CMS: Requisitos de Aceptación de Conductores y Vehículos */}
-            <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-              <div className="space-y-1.5 max-w-2xl">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#0071e3]">
-                  {(cmsData as any).driverRequirements?.badge || 'REQUISITOS DE ACEPTACIÓN'}
-                </span>
-                <h3 className="text-xl sm:text-2xl font-semibold text-[#1d1d1f]">
-                  {(cmsData as any).driverRequirements?.title || 'Requisitos para Conductores y Vehículos'}
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  {(cmsData as any).driverRequirements?.subtitle || 'Conocé los criterios obligatorios para postularte y mantener tu cuenta activa en TravelCab.'}
-                </p>
+            {cmsData.sections?.showDriverRequirements !== false && (
+              <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div className="space-y-1.5 max-w-2xl">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#0071e3]">
+                    {(cmsData as any).driverRequirements?.badge || 'REQUISITOS DE ACEPTACIÓN'}
+                  </span>
+                  <h3 className="text-xl sm:text-2xl font-semibold text-[#1d1d1f]">
+                    {(cmsData as any).driverRequirements?.title || 'Requisitos para Conductores y Vehículos'}
+                  </h3>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    {(cmsData as any).driverRequirements?.subtitle || 'Conocé los criterios obligatorios para postularte y mantener tu cuenta activa en TravelCab.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDriverReqsModalOpen(true)}
+                  className="shrink-0 inline-flex items-center justify-center gap-2 rounded-full border border-[#0a2a5b] px-6 py-3 text-sm font-semibold text-[#0a2a5b] hover:bg-[#0a2a5b] hover:text-white transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  {(cmsData as any).driverRequirements?.buttonText || 'Ver Requisitos de Aceptación'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setDriverReqsModalOpen(true)}
-                className="shrink-0 inline-flex items-center justify-center gap-2 rounded-full border border-[#0a2a5b] px-6 py-3 text-sm font-semibold text-[#0a2a5b] hover:bg-[#0a2a5b] hover:text-white transition-colors cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                Ver Requisitos de Aceptación
-              </button>
-            </div>
+            )}
 
-            <div className="mt-10 text-center">
-              <button
-                type="button"
-                onClick={() => { setDRegStep(0); setDRegSubmitted(false); setRegisterModal({ isOpen: true, role: 'driver' }); }}
-                className="inline-flex items-center gap-2 rounded-full bg-[#0a2a5b] hover:bg-[#071d3f] text-white px-8 py-3.5 text-sm font-semibold transition-colors cursor-pointer"
-              >
-                <span>Iniciar Registro de Conductor</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
+            {cmsData.tiposTrabajo?.showBottomCta !== false && (
+              <div className="mt-10 text-center">
+                <button
+                  type="button"
+                  onClick={() => { setDRegStep(0); setDRegSubmitted(false); setRegisterModal({ isOpen: true, role: 'driver' }); }}
+                  className="inline-flex items-center gap-2 rounded-full bg-[#0a2a5b] hover:bg-[#071d3f] text-white px-8 py-3.5 text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  <span>{cmsData.tiposTrabajo?.bottomCtaText || 'Iniciar Registro de Conductor'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </div>
         </section>
       )}
 
       {/* ---------------- SECCIÓN: PROGRAMA REWARDS (SOLO USUARIOS) ---------------- */}
-      {viewMode === 'passenger' && (
+      {viewMode === 'passenger' && cmsData.sections?.showRewardsSection !== false && (
       <section className="py-20 px-6 md:px-8 bg-white border-b border-slate-200/40" id="rewards-summary">
         <div className="mx-auto max-w-7xl">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
@@ -2476,8 +2479,8 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                 <span className="text-[10px] font-black uppercase text-vial-orange tracking-widest block mb-1">
                   {cmsData.resumenRewards?.badgeText || DEFAULT_CMS_DATA.resumenRewards.badgeText}
                 </span>
-                <h4 className="text-xl font-extrabold">Fidelización Inteligente</h4>
-                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">Cada traslado en nuestra red te acerca a viajes sin costo y atenciones VIP.</p>
+                <h4 className="text-xl font-extrabold">{cmsData.resumenRewards?.overlayTitle || DEFAULT_CMS_DATA.resumenRewards.overlayTitle}</h4>
+                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">{cmsData.resumenRewards?.overlaySubtitle || DEFAULT_CMS_DATA.resumenRewards.overlaySubtitle}</p>
               </div>
             </div>
 
@@ -2494,15 +2497,17 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                 {cmsData.resumenRewards?.subtitle || DEFAULT_CMS_DATA.resumenRewards.subtitle}
               </p>
               
-              <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center lg:justify-start">
-                <button
-                  onClick={() => { setPRegStep(1); setPRegData({ firstName: '', lastName: '', email: '', phone: '', photoUrl: '' }); setRegisterModal({ isOpen: true, role: 'passenger' }); }}
-                  className="rounded-2xl bg-tech-blue text-white px-6 py-4 text-xs font-black uppercase tracking-wider shadow-lg hover:brightness-110 active:scale-95 transition-all"
-                  style={{ backgroundColor: '#0a2a5b' }}
-                >
-                  Unirme al Programa Rewards
-                </button>
-              </div>
+              {cmsData.resumenRewards?.showCta !== false && (
+                <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center lg:justify-start">
+                  <button
+                    onClick={() => { setPRegStep(1); setPRegData({ firstName: '', lastName: '', email: '', phone: '', photoUrl: '' }); setRegisterModal({ isOpen: true, role: 'passenger' }); }}
+                    className="rounded-2xl bg-tech-blue text-white px-6 py-4 text-xs font-black uppercase tracking-wider shadow-lg hover:brightness-110 active:scale-95 transition-all cursor-pointer"
+                    style={{ backgroundColor: '#0a2a5b' }}
+                  >
+                    {cmsData.resumenRewards?.ctaText || DEFAULT_CMS_DATA.resumenRewards.ctaText}
+                  </button>
+                </div>
+              )}
             </div>
 
           </div>
@@ -2511,11 +2516,12 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
       )}
 
       {/* ---------------- SECCIÓN: FAQ (Preguntas Frecuentes - DINÁMICAS DESDE CMS) ---------------- */}
+      {cmsData.sections?.showFaqSection !== false && (
       <section className="py-20 px-6 md:px-8 bg-slate-50" id="faq-section">
         <div className="mx-auto max-w-4xl">
           <div className="text-center mb-16 space-y-4">
             <span className="text-xs font-extrabold uppercase tracking-widest text-vial-orange bg-vial-orange/10 px-3.5 py-1.5 rounded-full">
-              SOPORTE LOCAL Y RESPUESTAS
+              {cmsData.faq?.badge || DEFAULT_CMS_DATA.faq.badge}
             </span>
             <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-tech-blue">
               {cmsData.faq?.title || DEFAULT_CMS_DATA.faq.title}
@@ -2556,84 +2562,130 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
           </div>
         </div>
       </section>
+      )}
 
-      {/* ---------------- FOOTER PREMIUM COMPACTADO (PY-8) ---------------- */}
+      {/* ---------------- FOOTER 100% EDITABLE DESDE CMS CONCORDE 360 ---------------- */}
+      {cmsData.sections?.showFooter !== false && (
       <footer className="relative bg-slate-950 py-8 px-6 md:px-8 text-white border-t border-slate-900 overflow-hidden">
         <div className="absolute bottom-0 right-0 h-40 w-40 rounded-full bg-vial-orange/5 blur-3xl pointer-events-none" />
         <div className="absolute top-0 left-0 h-30 w-30 rounded-full bg-tech-blue/10 blur-3xl pointer-events-none" />
 
         <div className="mx-auto max-w-4xl relative z-10 flex flex-col items-center gap-6 text-center">
           
-          <img
-            src="/assets/travelcab_blanco.svg"
-            alt="TravelCab"
-            className="h-14 w-auto opacity-90 mx-auto"
-          />
+          {cmsData.footer?.showLogo !== false && (
+            <img
+              src={cmsData.footer?.logoUrl || "/assets/travelcab_blanco.svg"}
+              alt={cmsData.footer?.logoAlt || "TravelCab"}
+              className="h-14 w-auto opacity-90 mx-auto"
+            />
+          )}
+
+          {cmsData.footer?.description && cmsData.footer.description.trim() !== "" && (
+            <p className="max-w-xl text-xs text-slate-400 leading-relaxed -mt-2">
+              {cmsData.footer.description}
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-extrabold uppercase tracking-wider text-slate-300">
-            <button 
-              onClick={() => setLegalModal({ isOpen: true, type: 'about' })}
-              className="hover:text-vial-orange transition-colors"
-            >
-              Quiénes Somos
-            </button>
-            <button 
-              onClick={() => setLegalModal({ isOpen: true, type: 'terms' })}
-              className="hover:text-vial-orange transition-colors cursor-pointer"
-            >
-              Términos y Condiciones
-            </button>
-            <button 
-              onClick={() => setLegalModal({ isOpen: true, type: 'privacy' })}
-              className="hover:text-vial-orange transition-colors cursor-pointer"
-            >
-              Políticas de Privacidad
-            </button>
-            <Link
-              href="/politica-de-cookies"
-              className="hover:text-vial-orange transition-colors"
-            >
-              Cookies
-            </Link>
-            <Link
-              href="/eliminacion-de-datos"
-              className="hover:text-vial-orange transition-colors"
-            >
-              Eliminación de Datos
-            </Link>
-            <a 
-              href="https://travelapp.ar/#trabaja-con-nosotros"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-vial-orange transition-colors flex items-center gap-1"
-            >
-              Trabajá con Nosotros
-              <ExternalLink className="h-3 w-3" />
-            </a>
+            {cmsData.footer?.showQuienesSomos !== false && (
+              <button 
+                onClick={() => setLegalModal({ isOpen: true, type: 'about' })}
+                className="hover:text-vial-orange transition-colors cursor-pointer"
+              >
+                {cmsData.footer?.quienesSomosLabel || "Quiénes Somos"}
+              </button>
+            )}
+            {cmsData.footer?.showTerminos !== false && (
+              <button 
+                onClick={() => setLegalModal({ isOpen: true, type: 'terms' })}
+                className="hover:text-vial-orange transition-colors cursor-pointer"
+              >
+                {cmsData.footer?.terminosLabel || "Términos y Condiciones"}
+              </button>
+            )}
+            {cmsData.footer?.showPrivacidad !== false && (
+              <button 
+                onClick={() => setLegalModal({ isOpen: true, type: 'privacy' })}
+                className="hover:text-vial-orange transition-colors cursor-pointer"
+              >
+                {cmsData.footer?.privacidadLabel || "Políticas de Privacidad"}
+              </button>
+            )}
+            {cmsData.footer?.showCookies !== false && (
+              <Link
+                href={cmsData.footer?.cookiesUrl || "/politica-de-cookies"}
+                className="hover:text-vial-orange transition-colors"
+              >
+                {cmsData.footer?.cookiesLabel || "Cookies"}
+              </Link>
+            )}
+            {cmsData.footer?.showEliminacionDatos !== false && (
+              <Link
+                href={cmsData.footer?.eliminacionDatosUrl || "/eliminacion-de-datos"}
+                className="hover:text-vial-orange transition-colors"
+              >
+                {cmsData.footer?.eliminacionDatosLabel || "Eliminación de Datos"}
+              </Link>
+            )}
+            {cmsData.footer?.showTrabajaConNosotros !== false && (
+              <a 
+                href={cmsData.footer?.trabajaConNosotrosUrl || "https://travelapp.ar/#trabaja-con-nosotros"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-vial-orange transition-colors flex items-center gap-1"
+              >
+                {cmsData.footer?.trabajaConNosotrosLabel || "Trabajá con Nosotros"}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+            {Array.isArray(cmsData.footer?.customLinks) &&
+              cmsData.footer.customLinks.map((lnk: any, idx: number) =>
+                lnk?.label && lnk?.url ? (
+                  <a
+                    key={lnk.id || idx}
+                    href={lnk.url}
+                    target={lnk.openInNewTab !== false && lnk.url.startsWith("http") ? "_blank" : undefined}
+                    rel={lnk.openInNewTab !== false && lnk.url.startsWith("http") ? "noopener noreferrer" : undefined}
+                    className="hover:text-vial-orange transition-colors"
+                  >
+                    {lnk.label}
+                  </a>
+                ) : null
+              )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-400">
-            <a
-              href={`tel:${(cmsData.contact?.phone || DEFAULT_CMS_DATA.contact.phone).replace(/[^0-9]/g, '')}`}
-              className="inline-flex items-center gap-2 hover:text-vial-orange transition-colors"
-            >
-              <Phone className="h-3.5 w-3.5 text-vial-orange" />
-              <span>{cmsData.contact?.phone || DEFAULT_CMS_DATA.contact.phone}</span>
-            </a>
-            <span className="hidden sm:inline text-slate-700" aria-hidden="true">•</span>
-            <a
-              href={tcWhatsappFooterUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 hover:text-emerald-400 transition-colors"
-            >
-              <svg className="h-3.5 w-3.5 fill-emerald-400 shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 11.968.01c3.178.001 6.169 1.24 8.424 3.496 2.254 2.256 3.491 5.249 3.491 8.43 0 6.615-5.337 11.953-11.905 11.953-2.006-.001-3.98-.507-5.732-1.468L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.859-4.407 9.862-9.83.001-2.628-1.02-5.1-2.871-6.955C16.6 1.965 14.138.94 11.52.94c-5.44 0-9.863 4.41-9.866 9.833-.001 1.777.464 3.51 1.346 5.034l-.993 3.626 3.73-.978c1.478.807 3.125 1.233 4.71 1.234zm11.39-7.9c-.27-.135-1.593-.787-1.84-.878-.247-.09-.427-.135-.607.135-.18.27-.697.878-.854 1.057-.158.18-.315.202-.585.067-.27-.135-1.14-.42-2.172-1.34-.803-.717-1.345-1.603-1.502-1.873-.158-.27-.017-.417.118-.552.122-.122.27-.315.405-.472.135-.158.18-.27.27-.45.09-.18.045-.337-.022-.472-.068-.135-.608-1.464-.833-2.005-.22-.53-.44-.457-.607-.466-.157-.008-.337-.01-.517-.01-.18 0-.472.067-.72.337-.247.27-.945.923-.945 2.25 0 1.327.965 2.61 1.1 2.78.135.17 1.9 2.9 4.603 4.07 1.1.48 1.758.646 2.378.736.623.09 1.134.072 1.56.009.477-.07 1.594-.652 1.819-1.282.225-.63.225-1.17.157-1.282-.067-.11-.247-.18-.517-.315z"/>
-              </svg>
-              <span>+54 9 381 200-0712</span>
-            </a>
-          </div>
+          {cmsData.footer?.showContactRow !== false &&
+            (cmsData.footer?.showPhone !== false || cmsData.footer?.showWhatsapp !== false) && (
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-400">
+              {cmsData.footer?.showPhone !== false && (
+                <a
+                  href={`tel:${(cmsData.contact?.phone || DEFAULT_CMS_DATA.contact.phone).replace(/[^0-9]/g, '')}`}
+                  className="inline-flex items-center gap-2 hover:text-vial-orange transition-colors"
+                >
+                  <Phone className="h-3.5 w-3.5 text-vial-orange" />
+                  <span>{cmsData.contact?.phone || DEFAULT_CMS_DATA.contact.phone}</span>
+                </a>
+              )}
+              {cmsData.footer?.showPhone !== false && cmsData.footer?.showWhatsapp !== false && (
+                <span className="hidden sm:inline text-slate-700" aria-hidden="true">•</span>
+              )}
+              {cmsData.footer?.showWhatsapp !== false && (
+                <a
+                  href={tcWhatsappFooterUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 hover:text-emerald-400 transition-colors"
+                >
+                  <svg className="h-3.5 w-3.5 fill-emerald-400 shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                    <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 11.968.01c3.178.001 6.169 1.24 8.424 3.496 2.254 2.256 3.491 5.249 3.491 8.43 0 6.615-5.337 11.953-11.905 11.953-2.006-.001-3.98-.507-5.732-1.468L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.859-4.407 9.862-9.83.001-2.628-1.02-5.1-2.871-6.955C16.6 1.965 14.138.94 11.52.94c-5.44 0-9.863 4.41-9.866 9.833-.001 1.777.464 3.51 1.346 5.034l-.993 3.626 3.73-.978c1.478.807 3.125 1.233 4.71 1.234zm11.39-7.9c-.27-.135-1.593-.787-1.84-.878-.247-.09-.427-.135-.607.135-.18.27-.697.878-.854 1.057-.158.18-.315.202-.585.067-.27-.135-1.14-.42-2.172-1.34-.803-.717-1.345-1.603-1.502-1.873-.158-.27-.017-.417.118-.552.122-.122.27-.315.405-.472.135-.158.18-.27.27-.45.09-.18.045-.337-.022-.472-.068-.135-.608-1.464-.833-2.005-.22-.53-.44-.457-.607-.466-.157-.008-.337-.01-.517-.01-.18 0-.472.067-.72.337-.247.27-.945.923-.945 2.25 0 1.327.965 2.61 1.1 2.78.135.17 1.9 2.9 4.603 4.07 1.1.48 1.758.646 2.378.736.623.09 1.134.072 1.56.009.477-.07 1.594-.652 1.819-1.282.225-.63.225-1.17.157-1.282-.067-.11-.247-.18-.517-.315z"/>
+                  </svg>
+                  <span>{cmsData.contact?.whatsappDisplay || DEFAULT_CMS_DATA.contact.whatsappDisplay}</span>
+                </a>
+              )}
+            </div>
+          )}
 
+          {cmsData.footer?.showSocials !== false && (
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             {cmsData.redesSociales?.instagram && (
               <a
@@ -2726,31 +2778,47 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
               </a>
             )}
           </div>
+          )}
 
-          <div className="flex flex-wrap items-center justify-center gap-4">
-            <RenderLegalSeal content={cmsData.sellosLegales?.arcaQr} alt="ARCA" />
-            <RenderLegalSeal content={cmsData.sellosLegales?.baseDatosSello} alt="Base de Datos" />
-          </div>
+          {cmsData.footer?.showLegalSeals !== false && (
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <RenderLegalSeal content={cmsData.sellosLegales?.arcaQr} alt="ARCA" />
+              <RenderLegalSeal content={cmsData.sellosLegales?.baseDatosSello} alt="Base de Datos" />
+            </div>
+          )}
 
-          <div className="w-full border-t border-slate-900 pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[10px] text-slate-500 font-semibold">
-            <p>{cmsData.footer?.copyright || DEFAULT_CMS_DATA.footer.copyright}</p>
-            <p>
-              {COMPANY_LEGAL_INFO.razonSocial} · CUIT {COMPANY_LEGAL_INFO.cuit} · {COMPANY_LEGAL_INFO.domicilioCorto} · {COMPANY_LEGAL_INFO.emailOficial}
-            </p>
-          </div>
+          {cmsData.footer?.showLegalLine !== false && (
+            <div className="w-full border-t border-slate-900 pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[10px] text-slate-500 font-semibold">
+              <p>{cmsData.footer?.copyright || DEFAULT_CMS_DATA.footer.copyright}</p>
+              <p>
+                {cmsData.footer?.legalLineOverride?.trim() ||
+                  [
+                    cmsData.footer?.razonSocial?.trim(),
+                    cmsData.footer?.cuit?.trim() ? `CUIT ${cmsData.footer.cuit.trim()}` : "",
+                    cmsData.footer?.domicilioComercial?.trim(),
+                    cmsData.footer?.emailOficial?.trim(),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+              </p>
+            </div>
+          )}
 
         </div>
       </footer>
+      )}
 
       {/* -------- BOTÓN FLOTANTE TRAVIS (OMNICANAL) -------- */}
-      <TravisOmnichannelWidget 
-        businessUnit="TravelCab" 
-        whatsappUrl={tcWhatsappUrl}
-        messengerUrl={cmsData.redesSociales?.messenger || DEFAULT_CMS_DATA.redesSociales.messenger}
-        instagramUrl={cmsData.redesSociales?.instagram || DEFAULT_CMS_DATA.redesSociales.instagram || "https://www.instagram.com/travelcab.ar"}
-        primaryColor="#ff7b1a"
-        brandName="TravelCab"
-      />
+      {cmsData.header?.showTravisWidget !== false && (
+        <TravisOmnichannelWidget 
+          businessUnit="TravelCab" 
+          whatsappUrl={tcWhatsappUrl}
+          messengerUrl={cmsData.redesSociales?.messenger || DEFAULT_CMS_DATA.redesSociales.messenger}
+          instagramUrl={cmsData.redesSociales?.instagram || DEFAULT_CMS_DATA.redesSociales.instagram || "https://www.instagram.com/travelcab.ar"}
+          primaryColor={cmsData.header?.travisPrimaryColor || "#ff7b1a"}
+          brandName="TravelCab"
+        />
+      )}
 
       {/* ========================================================
           MODAL INTELIGENTE DE BÚSQUEDA Y ASIGNACIÓN DE CHOFER
@@ -3898,17 +3966,17 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
 
             <h3 className="text-2xl font-semibold text-[#1d1d1f] mb-3">
               {institutionalModal === 'vision'
-                ? 'Nuestra Visión'
+                ? (cmsData.nosotros?.visionTitle || DEFAULT_CMS_DATA.nosotros.visionTitle)
                 : institutionalModal === 'mision'
-                ? 'Nuestra Misión'
-                : 'Nuestros Valores'}
+                ? (cmsData.nosotros?.misionTitle || DEFAULT_CMS_DATA.nosotros.misionTitle)
+                : (cmsData.nosotros?.valoresTitle || DEFAULT_CMS_DATA.nosotros.valoresTitle)}
             </h3>
-            <p className="text-sm text-slate-600 leading-relaxed">
+            <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
               {institutionalModal === 'vision'
-                ? 'Consolidar la red de movilidad urbana y corporativa más confiable, segura y tecnológica de Argentina, integrando traslados urbanos con todo el ecosistema TravelApp.'
+                ? (cmsData.nosotros?.visionText || DEFAULT_CMS_DATA.nosotros.visionText)
                 : institutionalModal === 'mision'
-                ? 'Conectar pasajeros y empresas con conductores profesionales certificados mediante tarifas transparentes, monitoreo satelital 24/7 y un modelo justo para quien conduce.'
-                : 'Seguridad verificada, puntualidad, transparencia tarifaria, respeto por el conductor y excelencia en cada trayecto.'}
+                ? (cmsData.nosotros?.misionText || DEFAULT_CMS_DATA.nosotros.misionText)
+                : (cmsData.nosotros?.valoresText || DEFAULT_CMS_DATA.nosotros.valoresText)}
             </p>
           </div>
         </div>
@@ -4229,7 +4297,7 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#0a2a5b]">
-                  Requisitos del Conductor
+                  {(cmsData as any).driverRequirements?.driverColTitle || 'Requisitos del Conductor'}
                 </h4>
                 <div className="text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-line">
                   {(cmsData as any).driverRequirements?.driverReqs ||
@@ -4239,7 +4307,7 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
 
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#0a2a5b]">
-                  Requisitos del Vehículo
+                  {(cmsData as any).driverRequirements?.vehicleColTitle || 'Requisitos del Vehículo'}
                 </h4>
                 <div className="text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-line">
                   {(cmsData as any).driverRequirements?.vehicleReqs ||
@@ -4266,7 +4334,7 @@ export default function TravelCabLanding({ initialCms }: { initialCms?: any }) {
                 }}
                 className="px-6 py-2.5 rounded-full bg-[#0a2a5b] hover:bg-[#071d3f] text-white text-xs font-semibold transition-colors cursor-pointer"
               >
-                Registrarme como Conductor
+                {(cmsData as any).driverRequirements?.modalCtaText || 'Registrarme como Conductor'}
               </button>
             </div>
           </div>

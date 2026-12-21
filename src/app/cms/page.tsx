@@ -20,6 +20,18 @@ import {
   getDefaultPrivacyText,
   getDefaultTermsText,
 } from '@/lib/legal-content';
+import {
+  DEFAULT_TRAVELCAB_CMS,
+  mergeTravelCabCms,
+} from '@/lib/travelcab-cms-defaults';
+import {
+  TravelCabHeaderSectionsEditor,
+  TravelCabDispatcherAndStatsEditor,
+  TravelCabServiciosExtrasEditor,
+  TravelCabConductoresExtrasEditor,
+  TravelCabRewardsExtrasEditor,
+  TravelCabFooterEditor,
+} from '@/components/cms/TravelCabCmsEditor';
 
 // Helper function to compress images using Canvas as fallback if Storage fails
 const compressImage = (file: File, maxWidth = 1200, maxHeight = 900, quality = 0.78): Promise<string> => {
@@ -660,206 +672,7 @@ const FaqTextarea = ({ label, value, idx, field }: { label: string; value: strin
   );
 };
 
-const DEFAULT_CMS_DATA = {
-  pasajeroHero: {
-    badge: "✓ EL ESTÁNDAR MÁS ALTO EN MOVILIDAD URBANA",
-    title: "La Ciudad a tu Ritmo",
-    subtitle: "Viajes urbanos premium con el soporte local más confiable. Disfruta de seguridad monitoreada 24/7, choferes profesionales certificados y la tarifa más justa del mercado.",
-    backgroundImage: "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=1920&q=80",
-    opacity: 55
-  },
-  conductorHero: {
-    badge: "✓ ÚNETE A LA RED DE MOVILIDAD MÁS GRANDE DE TUCUMÁN",
-    title: "Conduce y Gana Bajo tus Propios Términos",
-    subtitle: "Sé tu propio jefe y maximiza tus ingresos reales con el modelo híbrido único. Retén el 100% de tus viajes con una membresía fija o paga una baja comisión por viaje.",
-    backgroundImage: "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1920&q=80",
-    ctaText: "Registrarme como Conductor",
-    opacity: 55,
-    cardBadge: "Portal Exclusivo Conductores",
-    cardTitle: "Empezá a generar ingresos con TravelCab",
-    cardSubtitle: "Elegí membresía fija mensual (100% de tus viajes para vos) o comisión baja del 15%, con soporte operativo 24/7.",
-    cardItem1Title: "100% Tuyo o 15% Comisión",
-    cardItem1Desc: "Cambiá de esquema según tu ritmo de trabajo.",
-    cardItem2Title: "Requisitos Claros",
-    cardItem2Desc: "Vehículo 2018+, 4 puertas, A/C y seguro comercial al día.",
-    cardItem3Title: "Asistencia 24/7 con Travis",
-    cardItem3Desc: "Acompañamiento real de nuestra central local.",
-    whatsappCtaText: "Pedir información por WhatsApp",
-    whatsappMessage: "Hola Travis! Quiero pedir información para sumarme como conductor en TravelCab."
-  },
-  servicios: [
-    {
-      id: "standard",
-      name: "TravelCab Standard",
-      description: "Sedán moderno, climatizado, ideal para tus traslados diarios de forma rápida.",
-      subTag: "Servicio Urbano",
-      ctaText: "Cotizar Standard",
-      eta: "3 - 5 min",
-      imageUrl: "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=600&q=80"
-    },
-    {
-      id: "premium",
-      name: "TravelCab Premium",
-      description: "Auto de gama alta, máximo confort, chofer corporativo bilingüe y espacio extra.",
-      subTag: "Servicio Corporativo",
-      ctaText: "Cotizar Premium",
-      eta: "2 - 4 min",
-      imageUrl: "https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=600&q=80"
-    }
-  ],
-  tiposTrabajo: {
-    title: "Elige tu Esquema de Trabajo",
-    subtitle: "Un modelo adaptado a cada ritmo de vida, garantizando transparencia total.",
-    comisionTitulo: "Esquema por Comisión",
-    comisionTexto: "Paga únicamente un 15% de comisión por viaje realizado. Ideal para conductores eventuales que buscan ingresos complementarios.",
-    membresiaTitulo: "Membresía Fija",
-    membresiaTexto: "Retén el 100% del valor de tus viajes pagando una suscripción mensual plana. Excelente para choferes de dedicación completa."
-  },
-  resumenRewards: {
-    title: "Tus Viajes Tienen Premio",
-    subtitle: "Acumula puntos automáticamente en cada trayecto que realizas. Canjéalos por viajes gratis, prioridades y beneficios en todo el ecosistema de TravelApp.",
-    pointsText: "Sumá Puntos en Cada Viaje",
-    badgeText: "PROGRAMA REWARDS",
-    imageUrl: "https://images.unsplash.com/photo-1513151233558-d860c5398176?auto=format&fit=crop&w=800&q=80"
-  },
-  serviceModalities: [
-    {
-      id: "MU",
-      modality: "MU",
-      tag: "Ciudad 24/7",
-      title: "Movilidad Urbana",
-      subtitle: "Viajes inmediatos puerta a puerta en la ciudad con tarifa estimada antes de subir y monitoreo satelital.",
-      ctaText: "Cotizar Urbano",
-      imageUrl: "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=900&q=80",
-      criteriaTitle: "Criterios de Selección · Movilidad Urbana",
-      criteriaText: "• Cobertura: Radio urbano y área metropolitana habilitada.\n• Pasajeros: Hasta 4 pasajeros con equipaje de mano estándar.\n• Vehículos habilitados: Sedán o Hatchback 4/5 puertas 2018+, A/C y seguro comercial.\n• Tarifación: Cálculo automático por distancia y tiempo estimado."
-    },
-    {
-      id: "ARC",
-      modality: "ARC",
-      tag: "Ahorrá en Ruta",
-      title: "Compartido",
-      subtitle: "Reservá por asiento en rutas frecuentes y dividí costos viajando con pasajeros verificados.",
-      ctaText: "Ver Compartido",
-      imageUrl: "https://images.unsplash.com/photo-1449965408869-eaa3f722e40d?auto=format&fit=crop&w=900&q=80",
-      criteriaTitle: "Criterios de Selección · Viaje Compartido",
-      criteriaText: "• Modalidad: Reserva por asiento (1 a 4 lugares disponibles).\n• Equipaje: 1 bolso o mochila de cabina por pasajero.\n• Puntualidad: Tolerancia máxima de espera de 3 minutos en punto de encuentro.\n• Verificación: Pasajeros y conductores validados en el ecosistema TravelApp."
-    },
-    {
-      id: "TRANSFER",
-      modality: "TRANSFER",
-      tag: "Aeropuerto & Mundo",
-      title: "Traslados",
-      subtitle: "Transfers privados a aeropuertos, terminales y destinos turísticos con tarifa fija programada.",
-      ctaText: "Programar Traslado",
-      imageUrl: "https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=900&q=80",
-      criteriaTitle: "Criterios de Selección · Traslados & Transfers",
-      criteriaText: "• Alcance: Aeropuertos, terminales, hoteles y traslados turísticos (próximamente red global Civitatis).\n• Equipaje: Capacidad para valijas grandes según categoría seleccionada.\n• Reserva: Programación anticipada con tarifa cerrada y seguimiento de vuelo.\n• Conductores: Unidades ejecutivas / Plus / Premium con habilitación turística o comercial."
-    }
-  ],
-  driverSplitPayments: {
-    badge: "COBRANZAS Y LIQUIDACIONES",
-    title: "Cómo funciona el Split de Pagos",
-    subtitle: "Elegí cobrar tus viajes digitales de forma automática vinculando tu cuenta de Mercado Pago o mediante transferencia a tu CBU / CVU.",
-    mpTitle: "Split Automático con Mercado Pago",
-    mpDescription: "Al enlazar tu cuenta de Mercado Pago desde tu perfil de conductor, cada viaje abonado con tarjeta o dinero en cuenta se divide automáticamente en el momento: recibís tu parte al instante y se descuenta solo la comisión correspondiente (o 0% si estás en Membresía Fija).",
-    cbuTitle: "Cobros por Otro CBU / CVU",
-    cbuDescription: "Si preferís operar con otro banco o billetera virtual, podés cargar tu CBU o CVU alternativo para recibir las liquidaciones acumuladas de tus viajes digitales según el cronograma semanal.",
-    bindxNote: "Actualización programada: Una vez finalizados los trámites e integración con bindX, todo el esquema de split y acreditaciones se unificará automáticamente bajo la nueva infraestructura bancaria."
-  },
-  driverRequirements: {
-    badge: "REQUISITOS DE ACEPTACIÓN",
-    title: "Requisitos para Conductores y Vehículos",
-    subtitle: "Conocé los criterios obligatorios para postularte y mantener tu cuenta activa en TravelCab.",
-    driverReqs: "• Licencia de conducir profesional vigente (Clase D1 o equivalente local).\n• DNI argentino vigente y CUIL/CUIT activo.\n• Certificado de antecedentes penales actualizado.\n• Teléfono smartphone con GPS y datos móviles.\n• Cuenta de Mercado Pago o CBU/CVU para liquidaciones.",
-    vehicleReqs: "• Modelo 2018 o superior en excelente estado estético y mecánico.\n• 4 o 5 puertas, aire acondicionado y calefacción funcionando.\n• Seguro automotor vigente con cobertura para transporte de pasajeros / comercial.\n• VTV / RTO técnica al día y cédula verde/azul habilitante."
-  },
-  promoPushPop: {
-    enabled: false,
-    badge: "NOVEDAD TRAVELCAB",
-    title: "Traslados Programados y Aeropuerto con Tarifa Fija",
-    subtitle: "Cotizá en segundos tu traslado en la ciudad o al aeropuerto y sumá puntos TravelApp Rewards.",
-    showDiscountCode: false,
-    discountCode: "",
-    discountBadge: "",
-    imageUrl: "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=900&q=80",
-    ctaText: "Cotizar Ahora",
-    ctaUrl: "#web-dispatcher-card",
-    delaySeconds: 4
-  },
-  contact: {
-    phone: "0810-220-0018",
-    whatsapp: "https://wa.me/5493812000712"
-  },
-  footer: {
-    copyright: "© 2026 TravelCab. Todos los derechos reservados. Una marca de TravelApp s.a.s."
-  },
-  redesSociales: {
-    facebook: "https://www.facebook.com/travelcab.ar",
-    instagram: "https://www.instagram.com/travelcab.ar",
-    messenger: "https://m.me/travelcab.ar",
-    whatsapp: "https://wa.me/5493812000712",
-    youtube: "",
-    tiktok: "https://www.tiktok.com/@travis.ia.travelapp"
-  },
-  sellosLegales: {
-    arcaQr: "",
-    baseDatosSello: "",
-    arcaQrUrl: "",
-    baseDatosSelloUrl: ""
-  },
-  faq: {
-    title: "Preguntas Frecuentes",
-    subtitle: "Todo lo que necesitas saber sobre el servicio de movilidad premium",
-    items: [
-      {
-        question: "¿Cómo funciona el Despachador Web Inteligente?",
-        answer: "El despachador te permite ingresar origen y destino, calcular una tarifa estimada instantáneamente y elegir tu categoría. Al confirmar, te redirigirá a WhatsApp con un mensaje pre-configurado para que nuestra central asigne el chofer más cercano en segundos."
-      },
-      {
-        question: "¿Qué es el 'Modelo Híbrido' para conductores (Membresía vs. Comisión)?",
-        answer: "Es un esquema flexible único. Como conductor, puedes optar por pagar una membresía mensual fija (retienes el 100% del valor de tus viajes) o bien operar bajo el esquema tradicional de comisión baja (15%) por cada traslado realizado."
-      },
-      {
-        question: "¿Qué métodos de pago puedo utilizar?",
-        answer: "Ofrecemos flexibilidad total. Puedes abonar en efectivo directo al chofer, realizar transferencias instantáneas mediante Mercado Pago o billeteras virtuales, o registrar de forma segura tarjetas de débito/crédito corporativas."
-      },
-      {
-        question: "¿Cómo se garantiza la seguridad de mi viaje?",
-        answer: "Todos nuestros traslados son monitoreados satelitalmente las 24 horas. Además, nuestros choferes pasan por rigurosas pruebas de antecedentes penales, análisis psicofísicos y validación de vehículos de forma presencial."
-      },
-      {
-        question: "¿Qué requisitos debe cumplir un vehículo para ser aceptado?",
-        answer: "El vehículo debe ser modelo 2018 o posterior, contar con 4 puertas, aire acondicionado en óptimas condiciones, seguro comercial al día y pasar una revisión técnica e higiénica presencial en nuestras oficinas locales."
-      },
-      {
-        question: "¿Ofrecen soluciones de movilidad corporativa para empresas?",
-        answer: "Sí, contamos con un área dedicada para cuentas corporativas. Ofrecemos facturación mensual unificada, paneles de control para administrar traslados del personal y tarifas corporativas especiales."
-      },
-      {
-        question: "¿Cómo funciona el sistema de Puntos Rewards?",
-        answer: "Cada kilómetro recorrido en TravelCab acumula puntos automáticamente en tu perfil del ecosistema. Estos puntos pueden ser canjeados por descuentos en tus próximos viajes o beneficios exclusivos con partners."
-      },
-      {
-        question: "¿Qué es el servicio de Auto Rural Compartido (ARC)?",
-        answer: "ARC es una alternativa económica diseñada para viajes interurbanos o rurales. Permite a varios pasajeros compartir un mismo trayecto planificado, reduciendo el costo del viaje hasta en un 35% por persona."
-      },
-      {
-        question: "¿Quién es la IA 'Travis' y cómo me ayuda?",
-        answer: "Travis es nuestro asistente virtual inteligente disponible las 24 horas en WhatsApp. Está capacitado para cotizar tarifas, responder dudas sobre los servicios y guiar de forma rápida a los conductores en su proceso de registro."
-      },
-      {
-        question: "¿Los conductores reciben capacitación antes de empezar?",
-        answer: "Absolutamente. Todos los choferes de la red completan de manera obligatoria una inducción integral en servicio de atención premium al cliente, normas de seguridad vial, conducción defensiva y uso del despachador digital."
-      }
-    ]
-  },
-  legales: {
-    quienesSomos: "### Quiénes Somos en TravelCab\n\nSomos una unidad de negocios de movilidad y transporte premium operada por TravelApp S.A.S. (CUIT 30-71922034-3), nacida con la misión de conectar a personas con choferes altamente calificados de forma segura, puntual y transparente.\n\nContamos con soporte local dedicado las 24 horas y asistencia inteligente de IA a través de Travis en WhatsApp. Creemos en esquemas justos para nuestros conductores asociados a través de nuestro modelo híbrido de comisión o membresía fija y en premiar la fidelidad de nuestros usuarios con el sistema TravelApp Rewards.",
-    terminosCondiciones: getDefaultTermsText("travelcab"),
-    politicasPrivacidad: getDefaultPrivacyText("travelcab")
-  }
-};
+const DEFAULT_CMS_DATA = DEFAULT_TRAVELCAB_CMS;
 
 const DEFAULT_EXPERIENCE_CMS_DATA = {
   header: {
@@ -1732,7 +1545,7 @@ const DEFAULT_LUNAVIAJERA_CMS_DATA = {
   ]
 };
 
-type ActiveTab = 'hero' | 'tc_pushpop' | 'servicios' | 'conductores' | 'rewards' | 'faq' | 'legales' | 'slider' | 'ofertas' | 'social' | 'eco_hero' | 'eco_promo' | 'eco_buscador' | 'eco_unidades' | 'eco_quienes' | 'eco_stats' | 'eco_apps' | 'eco_legales' | 'eco_marketplace' | 'rew_slider' | 'rew_pushpop' | 'rew_beneficios' | 'rew_social' | 'rew_negocio' | 'rew_legales' | 'app_cards' | 'app_rewards' | 'afi_hero' | 'afi_pushpop' | 'afi_cobro' | 'afi_faq' | 'afi_footer' | 'exp_pushpop' | 'exp_floating' | 'exp_quienes' | 'exp_marketplace' | 'exp_buscador' | 'exp_metrics' | 'exp_testimonials' | 'lv_hero' | 'lv_cards' | 'lv_galeria' | 'lv_catalogo' | 'lv_travis' | 'lv_quienes' | 'lv_contacto' | 'bus_cms';
+type ActiveTab = 'tc_header' | 'hero' | 'tc_pushpop' | 'servicios' | 'conductores' | 'rewards' | 'faq' | 'legales' | 'slider' | 'ofertas' | 'social' | 'eco_hero' | 'eco_promo' | 'eco_buscador' | 'eco_unidades' | 'eco_quienes' | 'eco_stats' | 'eco_apps' | 'eco_legales' | 'eco_marketplace' | 'rew_slider' | 'rew_pushpop' | 'rew_beneficios' | 'rew_social' | 'rew_negocio' | 'rew_legales' | 'app_cards' | 'app_rewards' | 'afi_hero' | 'afi_pushpop' | 'afi_cobro' | 'afi_faq' | 'afi_footer' | 'exp_pushpop' | 'exp_floating' | 'exp_quienes' | 'exp_marketplace' | 'exp_buscador' | 'exp_metrics' | 'exp_testimonials' | 'lv_hero' | 'lv_cards' | 'lv_galeria' | 'lv_catalogo' | 'lv_travis' | 'lv_quienes' | 'lv_contacto' | 'bus_cms';
 
 export default function CMSPage() {
   const { user, logout } = useAuth();
@@ -1842,7 +1655,11 @@ export default function CMSPage() {
             if (selectedLanding === 'lunaviajera' && (!loadedData.excursiones || !Array.isArray(loadedData.excursiones) || loadedData.excursiones.length === 0)) {
               loadedData.excursiones = (defaultData as any).excursiones;
             }
-            setData(deepMergeCms(defaultData, loadedData));
+            if (selectedLanding === 'travelcab') {
+              setData(mergeTravelCabCms(loadedData));
+            } else {
+              setData(deepMergeCms(defaultData, loadedData));
+            }
           } else {
             setData(defaultData);
           }
@@ -1870,7 +1687,7 @@ export default function CMSPage() {
     } else if (selectedLanding === 'lunaviajera') {
       setActiveTab('lv_hero');
     } else {
-      setActiveTab('hero');
+      setActiveTab('tc_header');
     }
   }, [selectedLanding]);
 
@@ -2232,12 +2049,12 @@ export default function CMSPage() {
     previewUrl?: string;
     productionUrl?: string;
   }[] = [
-    { id: 'ecosistema', label: 'Web Principal (travelapp.ar)', subtitle: 'Web + Marketplace + Buses', previewUrl: '/landing/ecosistema', productionUrl: 'https://travelapp.ar' },
-    { id: 'travelcab', label: 'TravelCab', subtitle: 'Movilidad & Conductores', previewUrl: '/landing/travelcab', productionUrl: 'https://travelcab.ar' },
-    { id: 'experience', label: 'TravelApp Experience', subtitle: 'Turismo & Excursiones', previewUrl: '/landing/experience', productionUrl: 'https://experience.travelapp.ar' },
+    { id: 'ecosistema', label: 'Web Principal (travelapp.ar)', subtitle: 'Web + Marketplace + Buses', previewUrl: '/landing/ecosistema?preview=travelapp2027', productionUrl: 'https://travelapp.ar?preview=travelapp2027' },
+    { id: 'travelcab', label: 'TravelCab', subtitle: 'Movilidad & Conductores', previewUrl: '/landing/travelcab?preview=travelcab2026', productionUrl: 'https://travelcab.ar?preview=travelcab2026' },
+    { id: 'experience', label: 'TravelApp Experience', subtitle: 'Turismo & Excursiones', previewUrl: '/landing/experience?preview=travelapp2027', productionUrl: 'https://experience.travelapp.ar?preview=travelapp2027' },
     { id: 'lunaviajera', label: 'Luna Viajera', subtitle: 'Valles & Yungas', previewUrl: '/landing/lunaviajera' },
-    { id: 'rewards', label: 'TravelApp Rewards', subtitle: 'Puntos & Canjes', previewUrl: '/landing/rewards', productionUrl: 'https://rewards.travelapp.ar' },
-    { id: 'afiliados', label: 'Embajadores & Afiliados', subtitle: 'Programa de Referidos', previewUrl: '/landing/afiliados', productionUrl: 'https://afiliados.travelapp.ar' },
+    { id: 'rewards', label: 'TravelApp Rewards', subtitle: 'Puntos & Canjes', previewUrl: '/landing/rewards?preview=travelapp2027', productionUrl: 'https://rewards.travelapp.ar?preview=travelapp2027' },
+    { id: 'afiliados', label: 'Embajadores & Afiliados', subtitle: 'Programa de Referidos', previewUrl: '/landing/afiliados?preview=travelapp2027', productionUrl: 'https://afiliados.travelapp.ar?preview=travelapp2027' },
     { id: 'app-inicio', label: 'App Móvil (Tarjetas)', subtitle: 'Novedades & Beneficios App' },
   ];
 
@@ -2466,7 +2283,7 @@ export default function CMSPage() {
       <div>
       <div className="flex border border-slate-200 border-b-0 overflow-x-auto gap-1.5 bg-white/90 px-4 pt-3 rounded-t-2xl">
         {(selectedLanding === 'travelcab' 
-          ? ['hero', 'tc_pushpop', 'servicios', 'conductores', 'rewards', 'faq', 'legales'] 
+          ? ['tc_header', 'hero', 'tc_pushpop', 'servicios', 'conductores', 'rewards', 'faq', 'legales'] 
           : selectedLanding === 'experience'
           ? ['slider', 'exp_pushpop', 'exp_buscador', 'exp_quienes', 'exp_marketplace', 'social', 'bus_cms']
           : selectedLanding === 'lunaviajera'
@@ -2488,7 +2305,8 @@ export default function CMSPage() {
                 : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-200'
             }`}
           >
-            {tab === 'hero' && '1. Heros y Portada'}
+            {tab === 'tc_header' && '0. Header, Botones & Secciones'}
+            {tab === 'hero' && '1. Heros, Despachador & Métricas'}
             {tab === 'tc_pushpop' && '🔔 PushPop Promocional'}
             {tab === 'slider' && '🎬 1. Hero Slider HD / Video'}
             {tab === 'exp_pushpop' && '🔔 2. Push Pop Minimalista'}
@@ -2500,7 +2318,7 @@ export default function CMSPage() {
             {tab === 'conductores' && '3. Híbrido Conductor'}
             {tab === 'rewards' && '4. Resumen Rewards'}
             {tab === 'faq' && '5. FAQ (Preguntas Frecuentes)'}
-            {tab === 'legales' && '6. Legales & Redes'}
+            {tab === 'legales' && '6. Footer, Domicilio, Redes & Legales'}
             {tab === 'social' && (selectedLanding === 'experience' ? '📞 6. Contacto, Footer, Redes & Legal' : '5. Redes & Footer')}
             {tab === 'lv_hero' && '🌙 1. Hero Slider (Valles & Yungas)'}
             {tab === 'lv_cards' && '🎴 2. 5 Tarjetas Flotantes'}
@@ -2542,6 +2360,14 @@ export default function CMSPage() {
         {/* ======================================================== */}
         {/* EDITORES TRAVELCAB */}
         {/* ======================================================== */}
+
+        {selectedLanding === 'travelcab' && activeTab === 'tc_header' && (
+          <TravelCabHeaderSectionsEditor
+            data={data}
+            setData={setData}
+            updateField={updateField}
+          />
+        )}
         
         {selectedLanding === 'travelcab' && activeTab === 'hero' && (
           <div className="space-y-8">
@@ -2747,8 +2573,19 @@ export default function CMSPage() {
                   value={data.conductorHero?.whatsappMessage ?? DEFAULT_CMS_DATA.conductorHero.whatsappMessage}
                   onChange={(val) => updateField('conductorHero', 'whatsappMessage', val)}
                 />
+                <CMSInput
+                  label="Texto Botón Secundario Hero Conductor (Pedir información)"
+                  value={data.conductorHero?.whatsappHeroBtnText ?? DEFAULT_CMS_DATA.conductorHero.whatsappHeroBtnText}
+                  onChange={(val) => updateField('conductorHero', 'whatsappHeroBtnText', val)}
+                />
               </div>
             </div>
+
+            <TravelCabDispatcherAndStatsEditor
+              data={data}
+              setData={setData}
+              updateField={updateField}
+            />
           </div>
         )}
 
@@ -3016,6 +2853,11 @@ export default function CMSPage() {
                 </div>
               ))}
             </div>
+            <TravelCabServiciosExtrasEditor
+              data={data}
+              setData={setData}
+              updateField={updateField}
+            />
           </div>
         )}
 
@@ -3174,6 +3016,12 @@ export default function CMSPage() {
                 />
               </div>
             </div>
+
+            <TravelCabConductoresExtrasEditor
+              data={data}
+              setData={setData}
+              updateField={updateField}
+            />
           </div>
         )}
 
@@ -3223,6 +3071,12 @@ export default function CMSPage() {
                 />
               </div>
             </div>
+
+            <TravelCabRewardsExtrasEditor
+              data={data}
+              setData={setData}
+              updateField={updateField}
+            />
           </div>
         )}
 
@@ -3244,6 +3098,24 @@ export default function CMSPage() {
               </button>
             </div>
 
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <CMSInput
+                label="Badge Superior FAQ"
+                value={data.faq?.badge ?? DEFAULT_CMS_DATA.faq.badge}
+                onChange={(val) => updateField('faq', 'badge', val)}
+              />
+              <CMSInput
+                label="Título Sección FAQ"
+                value={data.faq?.title ?? DEFAULT_CMS_DATA.faq.title}
+                onChange={(val) => updateField('faq', 'title', val)}
+              />
+              <CMSInput
+                label="Subtítulo Sección FAQ"
+                value={data.faq?.subtitle ?? DEFAULT_CMS_DATA.faq.subtitle}
+                onChange={(val) => updateField('faq', 'subtitle', val)}
+              />
+            </div>
+
             <div className="space-y-4">
               {data.faq?.items?.map((item: any, idx: number) => (
                 <div key={idx} className="rounded-xl border border-slate-200 p-4 bg-slate-50/50 shadow-sm relative group space-y-3">
@@ -3256,12 +3128,26 @@ export default function CMSPage() {
                   </button>
                   
                   <div className="grid grid-cols-1 gap-3 max-w-[90%]">
-                    <FaqInput
-                      label={`Pregunta Frecuente N° ${idx + 1}`}
-                      value={item.question}
-                      idx={idx}
-                      field="question"
-                    />
+                    <div className="grid grid-cols-1 md:grid-cols-[1fr_180px] gap-3">
+                      <FaqInput
+                        label={`Pregunta Frecuente N° ${idx + 1}`}
+                        value={item.question}
+                        idx={idx}
+                        field="question"
+                      />
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1">Audiencia</label>
+                        <select
+                          value={item.audience || 'all'}
+                          onChange={(e) => cmsActions.updateFaq(idx, 'audience', e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs bg-white focus:outline-none"
+                        >
+                          <option value="all">Todos</option>
+                          <option value="passenger">Solo Usuarios</option>
+                          <option value="driver">Solo Conductores</option>
+                        </select>
+                      </div>
+                    </div>
                     <FaqTextarea
                       label="Respuesta / Explicación"
                       value={item.answer}
@@ -3278,23 +3164,18 @@ export default function CMSPage() {
         {selectedLanding === 'travelcab' && activeTab === 'legales' && (
           <div className="space-y-6">
             <div className="border-b border-slate-100 pb-4">
-              <h3 className="text-base font-extrabold text-slate-800">Contacto, Footer & Redes Sociales</h3>
-              <p className="text-xs text-slate-400 mt-1">Modificá el teléfono de atención, copyright del pie de página, perfiles sociales y el WhatsApp oficial (5493812000712).</p>
+              <h3 className="text-base font-extrabold text-slate-800">Footer 100% Editable, Domicilio Comercial, Redes &amp; Legales</h3>
+              <p className="text-xs text-slate-400 mt-1">Editá absolutamente todo el footer (incluyendo domicilio comercial, enlaces, teléfonos, copyright), redes sociales, sellos y textos legales.</p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
-              <CMSInput
-                label="Teléfono de Atención (Header y Footer)"
-                value={data.contact?.phone || ''}
-                onChange={(val) => updateField('contact', 'phone', val)}
-                placeholder="0810-220-0018"
-              />
-              <CMSInput
-                label="Texto Copyright Footer"
-                value={data.footer?.copyright || ''}
-                onChange={(val) => updateField('footer', 'copyright', val)}
-                placeholder="© 2026 TravelCab. Todos los derechos reservados."
-              />
+            <TravelCabFooterEditor
+              data={data}
+              setData={setData}
+              updateField={updateField}
+            />
+
+            <div className="border-b border-slate-100 pb-3 pt-2">
+              <h4 className="text-sm font-extrabold text-slate-800">Redes Sociales y Canales Digitales</h4>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
