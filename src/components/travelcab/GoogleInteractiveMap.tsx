@@ -7,6 +7,7 @@ import { Car, Compass, Play, CheckCircle, Navigation, User, Phone, AlertTriangle
 import { collection, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { getCarSvgDataUrl, getVehicleColor } from "@/lib/carMarkerSvg";
+import { GOOGLE_MAPS_LIBRARIES, GOOGLE_MAPS_LOADER_ID } from "@/lib/geoBias";
 
 interface GoogleInteractiveMapProps {
   activeTrip: Trip | null;
@@ -111,8 +112,6 @@ const mapOptions = {
   fullscreenControl: true,
 };
 
-const GOOGLE_MAPS_LIBRARIES: any[] = ["places"];
-
 export interface RealDriver {
   id: string;
   name: string;
@@ -136,7 +135,7 @@ export const GoogleInteractiveMap: React.FC<GoogleInteractiveMapProps> = ({
   previewCoords,
 }) => {
   const { isLoaded, loadError } = useJsApiLoader({
-    id: "google-map-script",
+    id: GOOGLE_MAPS_LOADER_ID,
     googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "",
     libraries: GOOGLE_MAPS_LIBRARIES,
   });

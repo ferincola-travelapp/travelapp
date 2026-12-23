@@ -12,6 +12,7 @@ import {
   Plane,
   Car,
   Sparkles,
+  LocateFixed,
 } from 'lucide-react';
 import { collection, onSnapshot, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
@@ -28,6 +29,13 @@ import {
   resolveTucumanAddressCoords,
   TUCUMAN_PLACES_GAZETTEER,
 } from './GoogleAddressAutocomplete';
+import {
+  buildBranchReferenceAddress,
+  DEFAULT_REFERENCE_COORDS,
+  GeoCoords,
+  isValidGeoCoords,
+} from '@/lib/geoBias';
+import { useDeviceGeoLocation } from '@/hooks/useDeviceGeoLocation';
 
 const DAYS_OF_WEEK_SPANISH = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
@@ -328,6 +336,11 @@ export const UnifiedDispatcher: React.FC<UnifiedDispatcherProps> = ({
   // Loading states
   const [isLoadingTariffs, setIsLoadingTariffs] = useState(true);
 
+  // Priorización de búsqueda de direcciones: por defecto GPS del dispositivo, con opción de Sucursal / Hotel
+  const [searchBiasMode, setSearchBiasMode] = useState<'device' | 'reference'>('device');
+  const { coords: deviceGeoCoords, status: deviceGeoStatus } = useDeviceGeoLocation(true);
+  const [geocodedRefMap, setGeocodedRefMap] = useState<Record<string, GeoCoords>>({});
+
   // Form State
   const [passengerType, setPassengerType] = useState<'Usuario' | 'Invitado'>('Usuario');
   const [passengerName, setPassengerName] = useState('');
@@ -379,6 +392,99 @@ export const UnifiedDispatcher: React.FC<UnifiedDispatcherProps> = ({
       setMuOriginCoords(resolved);
     }
   }, [defaultOriginAddress, defaultOriginCoords]);
+
+  // Resolver coordenadas de referencia (Hotel/Aliado B2B o Sucursal seleccionada) para el modo "Sucursal / Hotel"
+  const selectedBranch = useMemo(
+    () => branches.find((b) => b.id === selectedBranchId) || null,
+    [branches, selectedBranchId]
+  );
+
+  const referenceTargetLabel = useMemo(() => {
+    if (b2bPartner?.commercialName) return b2bPartner.commercialName;
+    if (selectedBranch?.name) return selectedBranch.name;
+    return 'San Miguel de Tucumán';
+  }, [b2bPartner?.commercialName, selectedBranch?.name]);
+
+  const referenceAddressToGeocode = useMemo(() => {
+    if (b2bPartner && defaultOriginAddress?.trim()) return defaultOriginAddress.trim();
+    if (selectedBranch) return buildBranchReferenceAddress(selectedBranch);
+    return '';
+  }, [b2bPartner, defaultOriginAddress, selectedBranch]);
+
+  useEffect(() => {
+    if (b2bPartner && isValidGeoCoords(defaultOriginCoords)) return;
+    if (!referenceAddressToGeocode) return;
+
+    const cacheKey = referenceAddressToGeocode.toLowerCase();
+    if (geocodedRefMap[cacheKey]) return;
+
+    let cancelled = false;
+    const tryGeocode = () => {
+      if (typeof window === 'undefined' || !window.google?.maps?.Geocoder) return false;
+      const geocoder = new window.google.maps.Geocoder();
+      geocoder.geocode({ address: referenceAddressToGeocode, region: 'AR' }, (results, status) => {
+        if (cancelled) return;
+        if (status === 'OK' && results && results[0]?.geometry?.location) {
+          const coords = {
+            lat: results[0].geometry.location.lat(),
+            lng: results[0].geometry.location.lng(),
+          };
+          setGeocodedRefMap((prev) => ({ ...prev, [cacheKey]: coords }));
+        }
+      });
+      return true;
+    };
+
+    if (!tryGeocode()) {
+      const timer = setTimeout(() => {
+        if (!cancelled) tryGeocode();
+      }, 1500);
+      return () => {
+        cancelled = true;
+        clearTimeout(timer);
+      };
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [b2bPartner, defaultOriginCoords, referenceAddressToGeocode, geocodedRefMap]);
+
+  const referenceCoords = useMemo<GeoCoords>(() => {
+    if (b2bPartner && isValidGeoCoords(defaultOriginCoords)) {
+      return defaultOriginCoords;
+    }
+    if (!referenceAddressToGeocode) return DEFAULT_REFERENCE_COORDS;
+    const cacheKey = referenceAddressToGeocode.toLowerCase();
+    if (geocodedRefMap[cacheKey]) return geocodedRefMap[cacheKey];
+    const isTucumanText =
+      cacheKey.includes('tucum') ||
+      cacheKey.includes('yerba buena') ||
+      cacheKey.includes('tafí') ||
+      cacheKey.includes('tafi');
+    return isTucumanText
+      ? resolveTucumanAddressCoords(referenceAddressToGeocode)
+      : DEFAULT_REFERENCE_COORDS;
+  }, [b2bPartner, defaultOriginCoords, referenceAddressToGeocode, geocodedRefMap]);
+
+  const effectiveSearchBiasCoords = useMemo<GeoCoords>(() => {
+    if (searchBiasMode === 'device' && isValidGeoCoords(deviceGeoCoords)) {
+      return deviceGeoCoords;
+    }
+    if (isValidGeoCoords(referenceCoords)) {
+      return referenceCoords;
+    }
+    return DEFAULT_REFERENCE_COORDS;
+  }, [searchBiasMode, deviceGeoCoords, referenceCoords]);
+
+  const effectiveSearchBiasLabel = useMemo(() => {
+    if (searchBiasMode === 'device') {
+      if (isValidGeoCoords(deviceGeoCoords)) return 'Mi ubicación';
+      if (deviceGeoStatus === 'loading') return 'Detectando GPS...';
+      return `${referenceTargetLabel} (respaldo sin GPS)`;
+    }
+    return referenceTargetLabel;
+  }, [searchBiasMode, deviceGeoCoords, deviceGeoStatus, referenceTargetLabel]);
 
   // 1. Escuchar Categorías, Tarifarios y Sucursales en tiempo real
   useEffect(() => {
@@ -1296,6 +1402,40 @@ export const UnifiedDispatcher: React.FC<UnifiedDispatcherProps> = ({
         {/* 3. LÓGICA MOVILIDAD URBANA (GOOGLE MAPS + NOMENCLADOR TUCUMÁN) */}
         {serviceType === 'MU' && (
           <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-xs">
+            {/* Selector de prioridad de búsqueda: Ubicación del dispositivo vs Sucursal / Hotel */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                <LocateFixed className="h-3.5 w-3.5 text-vial-orange" />
+                Priorizar búsqueda:
+              </span>
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSearchBiasMode('device')}
+                  className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                    searchBiasMode === 'device'
+                      ? 'bg-white text-tech-blue shadow-xs'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  📍 Mi ubicación
+                  {searchBiasMode === 'device' && deviceGeoStatus === 'unavailable' && ' (s/GPS)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSearchBiasMode('reference')}
+                  className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all max-w-[160px] truncate cursor-pointer ${
+                    searchBiasMode === 'reference'
+                      ? 'bg-white text-tech-blue shadow-xs'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                  title={referenceTargetLabel}
+                >
+                  🏢 {b2bPartner ? 'Hotel / Aliado' : selectedBranch ? selectedBranch.name : 'Sucursal / Base'}
+                </button>
+              </div>
+            </div>
+
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -1323,6 +1463,8 @@ export const UnifiedDispatcher: React.FC<UnifiedDispatcherProps> = ({
                   setMuOriginCoords(coords);
                 }}
                 placeholder="¿Dónde buscamos al pasajero?"
+                biasCoords={effectiveSearchBiasCoords}
+                biasLabel={effectiveSearchBiasLabel}
               />
             </div>
 
@@ -1338,6 +1480,8 @@ export const UnifiedDispatcher: React.FC<UnifiedDispatcherProps> = ({
                   setMuDestCoords(coords);
                 }}
                 placeholder="¿A dónde se dirige?"
+                biasCoords={effectiveSearchBiasCoords}
+                biasLabel={effectiveSearchBiasLabel}
               />
 
               {/* Botones rápidos de destinos frecuentes en Tucumán para cotizar en 1 clic */}

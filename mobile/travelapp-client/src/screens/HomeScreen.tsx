@@ -37,6 +37,17 @@ import {
   decodePolyline as decodePolyUtil,
 } from '../lib/geoUtils';
 import {
+  buildGeocodeUrl,
+  buildNominatimSearchUrl,
+  buildPlacesAutocompleteUrl,
+  formatDistanceMeters,
+  GeoPoint,
+  INTERURBAN_BIAS_RADIUS_METERS,
+  pickBiasCoords,
+  sortPredictionsByProximity,
+  URBAN_BIAS_RADIUS_METERS,
+} from '../lib/placeSearch';
+import {
   WelcomeFirstLoginModal,
   PromoPopupModal,
   DriverAssignedModal,
@@ -195,6 +206,7 @@ export default function HomeScreen() {
 
   // Estados de Ubicación y Mapa
   const [currentLocation, setCurrentLocation] = useState<any>(DEFAULT_REGION);
+  const [deviceGpsCoords, setDeviceGpsCoords] = useState<GeoPoint | null>(null);
   const [loadingLocation, setLoadingLocation] = useState(true);
   const [onlineDrivers, setOnlineDrivers] = useState<any[]>([]);
 
@@ -240,6 +252,9 @@ export default function HomeScreen() {
   const unsubTripRef = useRef<(() => void) | null>(null);
   const unsubGroupMessagesRef = useRef<(() => void) | null>(null);
   const placeAutocompleteTimerRef = useRef<any>(null);
+  const stopAutocompleteTimerRef = useRef<any>(null);
+  const placeRequestSeqRef = useRef(0);
+  const stopRequestSeqRef = useRef(0);
   const processedPaymentTripIdRef = useRef<string | null>(null);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isCreatingTripRef = useRef(false);
@@ -795,6 +810,9 @@ export default function HomeScreen() {
       if (placeAutocompleteTimerRef.current) {
         clearTimeout(placeAutocompleteTimerRef.current);
       }
+      if (stopAutocompleteTimerRef.current) {
+        clearTimeout(stopAutocompleteTimerRef.current);
+      }
       if (searchTimerRef.current) {
         clearTimeout(searchTimerRef.current);
       }
@@ -948,26 +966,38 @@ export default function HomeScreen() {
     updatedCoords[index] = null;
     setIntermediateStopCoords(updatedCoords);
 
-    if (placeAutocompleteTimerRef.current) {
-      clearTimeout(placeAutocompleteTimerRef.current);
+    if (stopAutocompleteTimerRef.current) {
+      clearTimeout(stopAutocompleteTimerRef.current);
     }
     if (!text || text.length < 3) {
+      stopRequestSeqRef.current += 1;
       setStopSuggestions(prev => ({ ...prev, [index]: [] }));
       return;
     }
-    placeAutocompleteTimerRef.current = setTimeout(async () => {
+    const reqId = ++stopRequestSeqRef.current;
+    stopAutocompleteTimerRef.current = setTimeout(async () => {
       try {
-        const url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(text)}&key=${GOOGLE_MAPS_KEY}&language=es&components=country:ar`;
+        const biasCoords = pickBiasCoords(deviceGpsCoords, originCoords, currentLocation, DEFAULT_REGION);
+        const url = buildPlacesAutocompleteUrl({
+          input: text,
+          apiKey: GOOGLE_MAPS_KEY,
+          biasCoords,
+          radiusMeters: URBAN_BIAS_RADIUS_METERS,
+        });
         const res = await fetch(url);
         const data = await res.json();
+        if (reqId !== stopRequestSeqRef.current) return;
+        const rawPredictions = Array.isArray(data.predictions) ? data.predictions : [];
+        const sortedPredictions = sortPredictionsByProximity(rawPredictions, 35000);
         setStopSuggestions(prev => ({
           ...prev,
-          [index]: Array.isArray(data.predictions) ? data.predictions : [],
+          [index]: sortedPredictions,
         }));
       } catch {
+        if (reqId !== stopRequestSeqRef.current) return;
         setStopSuggestions(prev => ({ ...prev, [index]: [] }));
       }
-    }, 350);
+    }, 320);
   };
 
 
@@ -1459,12 +1489,7 @@ export default function HomeScreen() {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') {
-          setCurrentLocation({
-            latitude: -34.6037,
-            longitude: -58.3816,
-            latitudeDelta: 0.015,
-            longitudeDelta: 0.015,
-          });
+          setCurrentLocation(DEFAULT_REGION);
           setLoadingLocation(false);
           return;
         }
@@ -1487,6 +1512,7 @@ export default function HomeScreen() {
             longitudeDelta: 0.012,
           };
           setCurrentLocation(userCoords);
+          setDeviceGpsCoords({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
           setOriginCoords({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
 
           // Asignar dirección exacta del GPS por defecto al campo de Origen (Google Geocoding + fallback OS)
@@ -1523,13 +1549,7 @@ export default function HomeScreen() {
         }
       } catch (e) {
         console.log("Error obtaining GPS client", e);
-        // Fallback Buenos Aires
-        setCurrentLocation({
-          latitude: -34.6037,
-          longitude: -58.3816,
-          latitudeDelta: 0.015,
-          longitudeDelta: 0.015,
-        });
+        setCurrentLocation(DEFAULT_REGION);
       } finally {
         setLoadingLocation(false);
       }
@@ -1792,28 +1812,45 @@ export default function HomeScreen() {
     }
 
     if (!text || text.length < 3) {
+      placeRequestSeqRef.current += 1;
       if (field === 'origin') setOriginSuggestions([]);
       else setDestSuggestions([]);
       return;
     }
 
+    const reqId = ++placeRequestSeqRef.current;
     placeAutocompleteTimerRef.current = setTimeout(async () => {
       try {
-        const url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(text)}&key=${GOOGLE_MAPS_KEY}&language=es&components=country:ar`;
+        const biasCoords = pickBiasCoords(deviceGpsCoords, originCoords, currentLocation, DEFAULT_REGION);
+        const radiusMeters =
+          activeSubMode === 'interurbano'
+            ? INTERURBAN_BIAS_RADIUS_METERS
+            : URBAN_BIAS_RADIUS_METERS;
+        const url = buildPlacesAutocompleteUrl({
+          input: text,
+          apiKey: GOOGLE_MAPS_KEY,
+          biasCoords,
+          radiusMeters,
+        });
         const res = await fetch(url);
         const data = await res.json();
+        if (reqId !== placeRequestSeqRef.current) return;
         if (data.predictions && data.predictions.length > 0) {
-          if (field === 'origin') setOriginSuggestions(data.predictions);
-          else setDestSuggestions(data.predictions);
+          const localRadius =
+            activeSubMode === 'interurbano' ? INTERURBAN_BIAS_RADIUS_METERS : 35000;
+          const sorted = sortPredictionsByProximity(data.predictions, localRadius);
+          if (field === 'origin') setOriginSuggestions(sorted);
+          else setDestSuggestions(sorted);
         } else {
           if (field === 'origin') setOriginSuggestions([]);
           else setDestSuggestions([]);
         }
       } catch {
+        if (reqId !== placeRequestSeqRef.current) return;
         if (field === 'origin') setOriginSuggestions([]);
         else setDestSuggestions([]);
       }
-    }, 350);
+    }, 320);
   };
 
   const handleSelectSuggestion = async (
@@ -1866,9 +1903,15 @@ export default function HomeScreen() {
       }
     }
 
-    // 2. Google Geocoding API
+    // 2. Google Geocoding API (sesgado a la ubicación del dispositivo)
+    const biasCoords = pickBiasCoords(deviceGpsCoords, originCoords, currentLocation, DEFAULT_REGION);
     try {
-      const geoUrl = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(description)}&key=${GOOGLE_MAPS_KEY}`;
+      const geoUrl = buildGeocodeUrl({
+        address: description,
+        apiKey: GOOGLE_MAPS_KEY,
+        biasCoords,
+        radiusKm: activeSubMode === 'interurbano' ? 150 : 30,
+      });
       const geoRes = await fetch(geoUrl);
       const geoData = await geoRes.json();
       if (geoData.results && geoData.results.length > 0) {
@@ -1880,10 +1923,14 @@ export default function HomeScreen() {
       console.warn("Geocoding lookup failed for suggestion:", gErr);
     }
 
-    // 3. Fallback inteligente: OpenStreetMap Nominatim
+    // 3. Fallback inteligente: OpenStreetMap Nominatim (priorizado por viewbox del dispositivo)
     try {
-      const cleanQuery = description.replace(/, Argentina$/i, '') + ', Tucumán, Argentina';
-      const osmUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cleanQuery)}&format=json&limit=1`;
+      const osmUrl = buildNominatimSearchUrl({
+        query: description,
+        biasCoords,
+        radiusKm: activeSubMode === 'interurbano' ? 150 : 30,
+        limit: 1,
+      });
       const osmRes = await fetch(osmUrl, { headers: { 'User-Agent': 'TravelAppClient/1.0' } });
       const osmData = await osmRes.json();
       if (Array.isArray(osmData) && osmData.length > 0) {
@@ -1909,13 +1956,28 @@ export default function HomeScreen() {
     }
 
     const resolveAddressCoordinates = async (addressText: string) => {
-      // 1. Google Places Autocomplete -> Details
+      const biasCoords = pickBiasCoords(deviceGpsCoords, oCoords, originCoords, currentLocation, DEFAULT_REGION);
+      const radiusMeters =
+        activeSubMode === 'interurbano'
+          ? INTERURBAN_BIAS_RADIUS_METERS
+          : URBAN_BIAS_RADIUS_METERS;
+      const radiusKm = Math.round(radiusMeters / 1000);
+
+      // 1. Google Places Autocomplete -> Details (priorizado por ubicación del dispositivo)
       try {
-        const autoUrl = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(addressText)}&key=${GOOGLE_MAPS_KEY}&language=es&components=country:ar`;
+        const autoUrl = buildPlacesAutocompleteUrl({
+          input: addressText,
+          apiKey: GOOGLE_MAPS_KEY,
+          biasCoords,
+          radiusMeters,
+        });
         const autoRes = await fetch(autoUrl);
         const autoData = await autoRes.json();
-        if (autoData.predictions && autoData.predictions.length > 0 && autoData.predictions[0].place_id) {
-          const pid = autoData.predictions[0].place_id;
+        const sortedPredictions: any[] = Array.isArray(autoData.predictions)
+          ? sortPredictionsByProximity<any>(autoData.predictions, activeSubMode === 'interurbano' ? radiusMeters : 35000)
+          : [];
+        if (sortedPredictions.length > 0 && sortedPredictions[0].place_id) {
+          const pid = sortedPredictions[0].place_id;
           const detUrl = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${pid}&fields=geometry&key=${GOOGLE_MAPS_KEY}`;
           const detRes = await fetch(detUrl);
           const detData = await detRes.json();
@@ -1927,9 +1989,14 @@ export default function HomeScreen() {
         console.warn("Place details lookup failed in resolveAddressCoordinates:", e);
       }
 
-      // 2. Google Geocoding API
+      // 2. Google Geocoding API (sesgado por bounds del dispositivo)
       try {
-        const geoUrl = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(addressText + ', Tucumán, Argentina')}&key=${GOOGLE_MAPS_KEY}`;
+        const geoUrl = buildGeocodeUrl({
+          address: addressText,
+          apiKey: GOOGLE_MAPS_KEY,
+          biasCoords,
+          radiusKm,
+        });
         const res = await fetch(geoUrl);
         const data = await res.json();
         if (data.results && data.results.length > 0) {
@@ -1940,9 +2007,14 @@ export default function HomeScreen() {
         console.warn("Geocoding failed in resolveAddressCoordinates:", e);
       }
 
-      // 3. OpenStreetMap Nominatim
+      // 3. OpenStreetMap Nominatim (sesgado por viewbox del dispositivo)
       try {
-        const osmUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(addressText + ', Tucumán, Argentina')}&format=json&limit=1`;
+        const osmUrl = buildNominatimSearchUrl({
+          query: addressText,
+          biasCoords,
+          radiusKm,
+          limit: 1,
+        });
         const res = await fetch(osmUrl, { headers: { 'User-Agent': 'TravelAppClient/1.0' } });
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
@@ -3970,6 +4042,11 @@ export default function HomeScreen() {
                               <Text style={styles.suggestionText} numberOfLines={1}>
                                 {item.description}
                               </Text>
+                              {typeof item.distance_meters === 'number' && (
+                                <Text style={styles.suggestionDistText}>
+                                  {formatDistanceMeters(item.distance_meters)}
+                                </Text>
+                              )}
                             </TouchableOpacity>
                           ))}
                         </View>
@@ -4059,6 +4136,11 @@ export default function HomeScreen() {
                               <Text style={styles.suggestionText} numberOfLines={1}>
                                 {item.description}
                               </Text>
+                              {typeof item.distance_meters === 'number' && (
+                                <Text style={styles.suggestionDistText}>
+                                  {formatDistanceMeters(item.distance_meters)}
+                                </Text>
+                              )}
                             </TouchableOpacity>
                           ))}
                         </View>
@@ -4101,6 +4183,11 @@ export default function HomeScreen() {
                               <Text style={styles.suggestionText} numberOfLines={1}>
                                 {item.description}
                               </Text>
+                              {typeof item.distance_meters === 'number' && (
+                                <Text style={styles.suggestionDistText}>
+                                  {formatDistanceMeters(item.distance_meters)}
+                                </Text>
+                              )}
                             </TouchableOpacity>
                           ))}
                         </View>
@@ -4138,6 +4225,11 @@ export default function HomeScreen() {
                               <Text style={styles.suggestionText} numberOfLines={1}>
                                 {item.description}
                               </Text>
+                              {typeof item.distance_meters === 'number' && (
+                                <Text style={styles.suggestionDistText}>
+                                  {formatDistanceMeters(item.distance_meters)}
+                                </Text>
+                              )}
                             </TouchableOpacity>
                           ))}
                         </View>
@@ -4239,6 +4331,11 @@ export default function HomeScreen() {
                               <Text style={styles.suggestionText} numberOfLines={1}>
                                 {item.description}
                               </Text>
+                              {typeof item.distance_meters === 'number' && (
+                                <Text style={styles.suggestionDistText}>
+                                  {formatDistanceMeters(item.distance_meters)}
+                                </Text>
+                              )}
                             </TouchableOpacity>
                           ))}
                         </View>
@@ -4276,6 +4373,11 @@ export default function HomeScreen() {
                               <Text style={styles.suggestionText} numberOfLines={1}>
                                 {item.description}
                               </Text>
+                              {typeof item.distance_meters === 'number' && (
+                                <Text style={styles.suggestionDistText}>
+                                  {formatDistanceMeters(item.distance_meters)}
+                                </Text>
+                              )}
                             </TouchableOpacity>
                           ))}
                         </View>
@@ -7865,6 +7967,12 @@ const styles = StyleSheet.create({
     fontFamily: 'Quicksand-Bold',
     color: Colors.textPrimary,
     flex: 1,
+  },
+  suggestionDistText: {
+    fontSize: 11,
+    fontFamily: 'Quicksand-SemiBold',
+    color: Colors.textMuted,
+    marginLeft: 8,
   },
   addStopBtn: {
     flexDirection: 'row',

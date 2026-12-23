@@ -1,7 +1,18 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { MapPin, CheckCircle2, Navigation } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MapPin, CheckCircle2, Navigation, LocateFixed, Loader2 } from "lucide-react";
+import {
+  calculateDistanceKm,
+  coordsToBounds,
+  DEFAULT_BIAS_RADIUS_METERS,
+  DEFAULT_REFERENCE_COORDS,
+  formatDistanceMeters,
+  GeoCoords,
+  getDeviceGeoLocation,
+  isValidGeoCoords,
+  sortGooglePredictionsByProximity,
+} from "@/lib/geoBias";
 
 export interface PlaceSuggestion {
   label: string;
@@ -11,7 +22,7 @@ export interface PlaceSuggestion {
   keywords: string[];
 }
 
-// Base geocodificada de puntos clave, hoteles, avenidas y arterias de Tucumán / NOA
+// Base geocodificada de puntos clave, hoteles, avenidas y arterias de Tucumán / NOA (respaldo local)
 export const TUCUMAN_PLACES_GAZETTEER: PlaceSuggestion[] = [
   {
     label: "Plaza Independencia (Centro, San Miguel de Tucumán)",
@@ -106,7 +117,7 @@ export const TUCUMAN_PLACES_GAZETTEER: PlaceSuggestion[] = [
   },
 ];
 
-// Resuelve de inmediato cualquier dirección de texto a coordenadas válidas en Tucumán / NOA
+// Resuelve de inmediato cualquier dirección de texto a coordenadas válidas en Tucumán / NOA (respaldo)
 export function resolveTucumanAddressCoords(addressText: string): { lat: number; lng: number } {
   const clean = (addressText || "").toLowerCase().trim();
   if (!clean) {
@@ -119,7 +130,6 @@ export function resolveTucumanAddressCoords(addressText: string): { lat: number;
       clean.includes(place.label.toLowerCase()) ||
       place.keywords.some((kw) => clean.includes(kw))
     ) {
-      // Si tiene altura numérica (ej. Mate de Luna 3200), ajustar levemente la longitud para realismo
       const numMatch = clean.match(/\b(\d{2,4})\b/);
       if (numMatch) {
         const streetNum = parseInt(numMatch[1], 10);
@@ -182,6 +192,18 @@ export function resolveTucumanAddressCoords(addressText: string): { lat: number;
   };
 }
 
+interface UnifiedPredictionItem {
+  id: string;
+  mainText: string;
+  secondaryText: string;
+  description: string;
+  distanceMeters?: number;
+  source: "google" | "local";
+  placeId?: string;
+  lat?: number;
+  lng?: number;
+}
+
 interface GoogleAddressAutocompleteProps {
   value: string;
   onChange: (val: string) => void;
@@ -189,6 +211,12 @@ interface GoogleAddressAutocompleteProps {
   placeholder?: string;
   className?: string;
   error?: boolean;
+  /** Coordenadas de sesgo explícitas. Si se omite (`undefined`), el componente solicita el GPS del dispositivo automáticamente. */
+  biasCoords?: GeoCoords | null;
+  /** Radio de priorización en metros (por defecto 25 km, sin restringir búsquedas fuera del radio). */
+  biasRadiusMeters?: number;
+  /** Etiqueta informativa mostrada en el encabezado del listado desplegable. */
+  biasLabel?: string;
 }
 
 export const GoogleAddressAutocomplete: React.FC<GoogleAddressAutocompleteProps> = ({
@@ -198,23 +226,121 @@ export const GoogleAddressAutocomplete: React.FC<GoogleAddressAutocompleteProps>
   placeholder = "Buscar dirección o lugar...",
   className = "",
   error = false,
+  biasCoords,
+  biasRadiusMeters = DEFAULT_BIAS_RADIUS_METERS,
+  biasLabel,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const autocompleteRef = useRef<google.maps.places.Autocomplete | null>(null);
+  const placesAttrDivRef = useRef<HTMLDivElement>(null);
+  const autocompleteServiceRef = useRef<google.maps.places.AutocompleteService | null>(null);
+  const placesServiceRef = useRef<google.maps.places.PlacesService | null>(null);
+  const sessionTokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null);
   const onSelectRef = useRef(onSelect);
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestSeqRef = useRef(0);
+  const selectedExactRef = useRef<{ text: string; coords: GeoCoords } | null>(null);
 
   const [showDropdown, setShowDropdown] = useState(false);
-  const [hasResolvedCoords, setHasResolvedCoords] = useState(Boolean(value && value.trim().length >= 3));
+  const [googlePredictions, setGooglePredictions] = useState<UnifiedPredictionItem[]>([]);
+  const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
+  const [selfDeviceCoords, setSelfDeviceCoords] = useState<GeoCoords | null>(null);
+  const [selfDeviceTried, setSelfDeviceTried] = useState(false);
+  const [googlePlacesReady, setGooglePlacesReady] = useState(false);
+
+  const usesSelfGeolocation = biasCoords === undefined;
+  const hasResolvedCoords = Boolean(value && value.trim().length >= 3);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
   }, [onSelect]);
 
   useEffect(() => {
-    setHasResolvedCoords(Boolean(value && value.trim().length >= 3));
+    if (
+      selectedExactRef.current &&
+      value.trim().toLowerCase() !== selectedExactRef.current.text.trim().toLowerCase()
+    ) {
+      selectedExactRef.current = null;
+    }
   }, [value]);
+
+  // Si el padre no pasa biasCoords explícito, obtener ubicación real del dispositivo automáticamente
+  useEffect(() => {
+    if (!usesSelfGeolocation) return;
+    let mounted = true;
+    getDeviceGeoLocation().then((coords) => {
+      if (!mounted) return;
+      if (coords) setSelfDeviceCoords(coords);
+      setSelfDeviceTried(true);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [usesSelfGeolocation]);
+
+  const activeBiasCoords = useMemo<GeoCoords>(() => {
+    if (isValidGeoCoords(biasCoords)) return biasCoords;
+    if (usesSelfGeolocation && isValidGeoCoords(selfDeviceCoords)) return selfDeviceCoords;
+    return DEFAULT_REFERENCE_COORDS;
+  }, [biasCoords, usesSelfGeolocation, selfDeviceCoords]);
+
+  const effectiveBiasLabel = useMemo(() => {
+    if (biasLabel) return biasLabel;
+    if (usesSelfGeolocation) {
+      if (isValidGeoCoords(selfDeviceCoords)) return "Mi ubicación";
+      if (selfDeviceTried) return "San Miguel de Tucumán (respaldo)";
+      return "Detectando ubicación...";
+    }
+    return isValidGeoCoords(biasCoords) ? "Referencia activa" : "San Miguel de Tucumán (respaldo)";
+  }, [biasLabel, usesSelfGeolocation, selfDeviceCoords, selfDeviceTried, biasCoords]);
+
+  const ensureGoogleServices = (): boolean => {
+    if (typeof window === "undefined" || !window.google?.maps?.places?.AutocompleteService) {
+      return false;
+    }
+    if (!autocompleteServiceRef.current) {
+      autocompleteServiceRef.current = new window.google.maps.places.AutocompleteService();
+    }
+    if (!placesServiceRef.current && placesAttrDivRef.current && window.google.maps.places.PlacesService) {
+      placesServiceRef.current = new window.google.maps.places.PlacesService(placesAttrDivRef.current);
+    }
+    if (!sessionTokenRef.current && window.google.maps.places.AutocompleteSessionToken) {
+      sessionTokenRef.current = new window.google.maps.places.AutocompleteSessionToken();
+    }
+    return true;
+  };
+
+  // Esperar dinámicamente a que el SDK de Google Maps termine de cargar (sin limitarse a 1 segundo)
+  useEffect(() => {
+    let mounted = true;
+    if (ensureGoogleServices()) {
+      const readyTimer = setTimeout(() => {
+        if (mounted) setGooglePlacesReady(true);
+      }, 0);
+      return () => {
+        mounted = false;
+        clearTimeout(readyTimer);
+      };
+    }
+
+    let attempts = 0;
+    const maxAttempts = 40; // ~20s
+    const interval = setInterval(() => {
+      attempts += 1;
+      if (ensureGoogleServices()) {
+        if (mounted) setGooglePlacesReady(true);
+        clearInterval(interval);
+      } else if (attempts >= maxAttempts) {
+        clearInterval(interval);
+      }
+    }, 500);
+
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   // Cerrar dropdown al hacer clic fuera
   useEffect(() => {
@@ -227,108 +353,209 @@ export const GoogleAddressAutocomplete: React.FC<GoogleAddressAutocompleteProps>
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Intentar inicializar Google Places Autocomplete si está disponible, manteniendo siempre el fallback local
   useEffect(() => {
-    let mounted = true;
-
-    const initAutocomplete = () => {
-      if (!mounted || !inputRef.current || autocompleteRef.current) return;
-      if (typeof window === "undefined" || !window.google?.maps?.places?.Autocomplete) return;
-
-      try {
-        const tucumanBounds = {
-          north: -26.7,
-          south: -26.92,
-          east: -65.08,
-          west: -65.38,
-        };
-
-        const autocomplete = new window.google.maps.places.Autocomplete(inputRef.current, {
-          types: ["geocode", "establishment"],
-          componentRestrictions: { country: "ar" },
-          bounds: tucumanBounds,
-          strictBounds: false,
-          fields: ["formatted_address", "geometry", "name"],
-        });
-
-        autocomplete.addListener("place_changed", () => {
-          const place = autocomplete.getPlace();
-          if (place?.geometry?.location) {
-            const lat = place.geometry.location.lat();
-            const lng = place.geometry.location.lng();
-            const address = place.formatted_address || place.name || inputRef.current?.value || "";
-            setHasResolvedCoords(true);
-            setShowDropdown(false);
-            onSelectRef.current(address, { lat, lng });
-          } else if (inputRef.current?.value) {
-            const txt = inputRef.current.value;
-            const fallbackCoords = resolveTucumanAddressCoords(txt);
-            setHasResolvedCoords(true);
-            setShowDropdown(false);
-            onSelectRef.current(txt, fallbackCoords);
-          }
-        });
-
-        autocompleteRef.current = autocomplete;
-      } catch {
-        // Silencioso: nuestro motor geocodificador local + Geocoder se encarga automáticamente
-      }
-    };
-
-    initAutocomplete();
-    const timer = setTimeout(initAutocomplete, 1000);
-
     return () => {
-      mounted = false;
-      clearTimeout(timer);
-      if (autocompleteRef.current && typeof window !== "undefined" && window.google?.maps?.event) {
-        window.google.maps.event.clearInstanceListeners(autocompleteRef.current);
-      }
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      if (fetchTimerRef.current) clearTimeout(fetchTimerRef.current);
     };
   }, []);
 
-  // Resolver dirección mediante Google Geocoder o Nomenclador Local de Tucumán
-  const resolveAndEmitAddress = (rawText: string) => {
+  const fetchGooglePredictions = (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (fetchTimerRef.current) {
+      clearTimeout(fetchTimerRef.current);
+    }
+
+    if (trimmed.length < 3) {
+      requestSeqRef.current += 1;
+      setGooglePredictions([]);
+      setIsLoadingSuggestions(false);
+      return;
+    }
+
+    if (!ensureGoogleServices() || !autocompleteServiceRef.current) {
+      setGooglePredictions([]);
+      setIsLoadingSuggestions(false);
+      return;
+    }
+
+    const reqId = ++requestSeqRef.current;
+    setIsLoadingSuggestions(true);
+
+    fetchTimerRef.current = setTimeout(() => {
+      const service = autocompleteServiceRef.current;
+      if (!service) {
+        if (reqId === requestSeqRef.current) setIsLoadingSuggestions(false);
+        return;
+      }
+
+      if (!sessionTokenRef.current && window.google?.maps?.places?.AutocompleteSessionToken) {
+        sessionTokenRef.current = new window.google.maps.places.AutocompleteSessionToken();
+      }
+
+      const request: google.maps.places.AutocompletionRequest = {
+        input: trimmed,
+        componentRestrictions: { country: "ar" },
+        language: "es",
+        region: "ar",
+        locationBias: {
+          center: { lat: activeBiasCoords.lat, lng: activeBiasCoords.lng },
+          radius: biasRadiusMeters,
+        },
+        origin: { lat: activeBiasCoords.lat, lng: activeBiasCoords.lng },
+        ...(sessionTokenRef.current ? { sessionToken: sessionTokenRef.current } : {}),
+      };
+
+      service.getPlacePredictions(request, (predictions, status) => {
+        if (reqId !== requestSeqRef.current) return;
+        setIsLoadingSuggestions(false);
+
+        if (
+          status === window.google.maps.places.PlacesServiceStatus.OK &&
+          Array.isArray(predictions) &&
+          predictions.length > 0
+        ) {
+          const sorted = sortGooglePredictionsByProximity(predictions, 35000);
+          const mapped: UnifiedPredictionItem[] = sorted.slice(0, 7).map((p) => ({
+            id: p.place_id,
+            placeId: p.place_id,
+            source: "google",
+            description: p.description,
+            mainText: p.structured_formatting?.main_text || p.description,
+            secondaryText: p.structured_formatting?.secondary_text || "",
+            distanceMeters: typeof p.distance_meters === "number" ? p.distance_meters : undefined,
+          }));
+          setGooglePredictions(mapped);
+        } else {
+          setGooglePredictions([]);
+        }
+      });
+    }, 260);
+  };
+
+  // Re-consultar si el dropdown está abierto y cambió la ubicación de referencia o terminó de cargar Google Maps
+  useEffect(() => {
+    if (!showDropdown || value.trim().length < 3 || !googlePlacesReady) return;
+    const trimmed = value.trim();
+    const timer = setTimeout(() => {
+      if (!ensureGoogleServices() || !autocompleteServiceRef.current) return;
+      const reqId = ++requestSeqRef.current;
+      if (!sessionTokenRef.current && window.google?.maps?.places?.AutocompleteSessionToken) {
+        sessionTokenRef.current = new window.google.maps.places.AutocompleteSessionToken();
+      }
+      const request: google.maps.places.AutocompletionRequest = {
+        input: trimmed,
+        componentRestrictions: { country: "ar" },
+        language: "es",
+        region: "ar",
+        locationBias: {
+          center: { lat: activeBiasCoords.lat, lng: activeBiasCoords.lng },
+          radius: biasRadiusMeters,
+        },
+        origin: { lat: activeBiasCoords.lat, lng: activeBiasCoords.lng },
+        ...(sessionTokenRef.current ? { sessionToken: sessionTokenRef.current } : {}),
+      };
+      autocompleteServiceRef.current.getPlacePredictions(request, (predictions, status) => {
+        if (reqId !== requestSeqRef.current) return;
+        setIsLoadingSuggestions(false);
+        if (
+          status === window.google.maps.places.PlacesServiceStatus.OK &&
+          Array.isArray(predictions) &&
+          predictions.length > 0
+        ) {
+          const sorted = sortGooglePredictionsByProximity(predictions, 35000);
+          setGooglePredictions(
+            sorted.slice(0, 7).map((p) => ({
+              id: p.place_id,
+              placeId: p.place_id,
+              source: "google",
+              description: p.description,
+              mainText: p.structured_formatting?.main_text || p.description,
+              secondaryText: p.structured_formatting?.secondary_text || "",
+              distanceMeters: typeof p.distance_meters === "number" ? p.distance_meters : undefined,
+            }))
+          );
+        } else {
+          setGooglePredictions([]);
+        }
+      });
+    }, 260);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBiasCoords.lat, activeBiasCoords.lng, biasRadiusMeters, googlePlacesReady]);
+
+  // Resolver dirección libre mediante Google Geocoder (con sesgo en `bounds` del dispositivo) o Nomenclador Local
+  const resolveAndEmitAddress = (rawText: string, forceGeocode = false) => {
     const trimmed = rawText.trim();
     if (trimmed.length < 3) return;
 
-    // 1. Primero calculamos coordenada inmediata con el nomenclador local para respuesta instantánea
-    const immediateCoords = resolveTucumanAddressCoords(trimmed);
-    setHasResolvedCoords(true);
-    onSelectRef.current(trimmed, immediateCoords);
+    // Si ya se seleccionó una sugerencia exacta de Google para este texto, no pisar sus coordenadas
+    if (
+      !forceGeocode &&
+      selectedExactRef.current &&
+      selectedExactRef.current.text.trim().toLowerCase() === trimmed.toLowerCase()
+    ) {
+      return;
+    }
 
-    // 2. Si Google Maps Geocoder está disponible y no es un preset exacto, refinamos en segundo plano
+    const emitFallback = () => {
+      const immediateCoords = resolveTucumanAddressCoords(trimmed);
+      onSelectRef.current(trimmed, immediateCoords);
+    };
+
     const isExactPreset = TUCUMAN_PLACES_GAZETTEER.some(
       (p) => p.label.toLowerCase() === trimmed.toLowerCase()
     );
-    if (!isExactPreset && typeof window !== "undefined" && window.google?.maps?.Geocoder) {
+
+    if (isExactPreset) {
+      const exact = TUCUMAN_PLACES_GAZETTEER.find(
+        (p) => p.label.toLowerCase() === trimmed.toLowerCase()
+      )!;
+      selectedExactRef.current = { text: trimmed, coords: { lat: exact.lat, lng: exact.lng } };
+      onSelectRef.current(trimmed, { lat: exact.lat, lng: exact.lng });
+      return;
+    }
+
+    const isNearTucuman =
+      calculateDistanceKm(activeBiasCoords, DEFAULT_REFERENCE_COORDS) <= 45;
+
+    if (isNearTucuman) {
+      emitFallback();
+    }
+
+    if (typeof window !== "undefined" && window.google?.maps?.Geocoder) {
       try {
         const geocoder = new window.google.maps.Geocoder();
-        const searchQuery = trimmed.toLowerCase().includes("tucum")
-          ? trimmed
-          : `${trimmed}, Tucumán, Argentina`;
+        const biasBounds = coordsToBounds(activeBiasCoords, biasRadiusMeters);
 
         geocoder.geocode(
           {
-            address: searchQuery,
+            address: trimmed,
             region: "AR",
+            bounds: biasBounds,
           },
           (results, status) => {
             if (status === "OK" && results && results[0]?.geometry?.location) {
               const lat = results[0].geometry.location.lat();
               const lng = results[0].geometry.location.lng();
+              selectedExactRef.current = { text: trimmed, coords: { lat, lng } };
               onSelectRef.current(trimmed, { lat, lng });
+            } else if (!isNearTucuman) {
+              emitFallback();
             }
           }
         );
       } catch {
-        // Ya se emitió immediateCoords
+        if (!isNearTucuman) emitFallback();
       }
+    } else if (!isNearTucuman) {
+      emitFallback();
     }
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nextVal = e.target.value;
+    selectedExactRef.current = null;
     onChange(nextVal);
     setShowDropdown(true);
 
@@ -336,61 +563,147 @@ export const GoogleAddressAutocomplete: React.FC<GoogleAddressAutocompleteProps>
       clearTimeout(debounceTimerRef.current);
     }
 
+    fetchGooglePredictions(nextVal);
+
     if (nextVal.trim().length >= 3) {
       debounceTimerRef.current = setTimeout(() => {
         resolveAndEmitAddress(nextVal);
-      }, 380);
-    } else {
-      setHasResolvedCoords(false);
+      }, 600);
     }
   };
 
-  const handleSelectSuggestion = (item: PlaceSuggestion) => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-    }
-    onChange(item.label);
-    setHasResolvedCoords(true);
+  const handleSelectItem = (item: UnifiedPredictionItem) => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (fetchTimerRef.current) clearTimeout(fetchTimerRef.current);
+    requestSeqRef.current += 1;
+
     setShowDropdown(false);
-    onSelectRef.current(item.label, { lat: item.lat, lng: item.lng });
+    setIsLoadingSuggestions(false);
+    onChange(item.description);
+
+    if (item.source === "local" && typeof item.lat === "number" && typeof item.lng === "number") {
+      const coords = { lat: item.lat, lng: item.lng };
+      selectedExactRef.current = { text: item.description, coords };
+      onSelectRef.current(item.description, coords);
+      return;
+    }
+
+    if (item.source === "google" && item.placeId) {
+      ensureGoogleServices();
+      const service = placesServiceRef.current;
+
+      if (service) {
+        const currentToken = sessionTokenRef.current;
+        service.getDetails(
+          {
+            placeId: item.placeId,
+            fields: ["geometry", "formatted_address", "name"],
+            ...(currentToken ? { sessionToken: currentToken } : {}),
+          },
+          (place, status) => {
+            sessionTokenRef.current = null; // Reinicia sesión para la próxima búsqueda
+            if (
+              status === window.google.maps.places.PlacesServiceStatus.OK &&
+              place?.geometry?.location
+            ) {
+              const coords = {
+                lat: place.geometry.location.lat(),
+                lng: place.geometry.location.lng(),
+              };
+              const finalAddr = place.formatted_address || item.description || place.name || "";
+              selectedExactRef.current = { text: finalAddr, coords };
+              onChange(finalAddr);
+              onSelectRef.current(finalAddr, coords);
+            } else {
+              resolveAndEmitAddress(item.description, true);
+            }
+          }
+        );
+        return;
+      }
+
+      resolveAndEmitAddress(item.description, true);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      if (fetchTimerRef.current) clearTimeout(fetchTimerRef.current);
+      if (googlePredictions.length > 0 && value.trim().length >= 3) {
+        handleSelectItem(googlePredictions[0]);
+      } else {
+        resolveAndEmitAddress(value);
+        setShowDropdown(false);
       }
-      resolveAndEmitAddress(value);
+    } else if (e.key === "Escape") {
       setShowDropdown(false);
     }
   };
 
-  // Filtrar sugerencias según texto escrito
-  const filteredSuggestions = TUCUMAN_PLACES_GAZETTEER.filter((item) => {
+  // Sugerencias locales filtradas y ordenadas por cercanía al punto de referencia
+  const isNearTucuman = useMemo(
+    () => calculateDistanceKm(activeBiasCoords, DEFAULT_REFERENCE_COORDS) <= 60,
+    [activeBiasCoords]
+  );
+
+  const localSuggestions = useMemo<UnifiedPredictionItem[]>(() => {
     const q = (value || "").toLowerCase().trim();
-    if (!q) return true;
-    return (
-      item.label.toLowerCase().includes(q) ||
-      item.subtitle.toLowerCase().includes(q) ||
-      item.keywords.some((k) => k.includes(q) || q.includes(k))
-    );
-  }).slice(0, 6);
+    const filtered = TUCUMAN_PLACES_GAZETTEER.filter((item) => {
+      if (!q) return true;
+      return (
+        item.label.toLowerCase().includes(q) ||
+        item.subtitle.toLowerCase().includes(q) ||
+        item.keywords.some((k) => k.includes(q) || q.includes(k))
+      );
+    });
+
+    return filtered
+      .map((item) => {
+        const distKm = calculateDistanceKm(activeBiasCoords, { lat: item.lat, lng: item.lng });
+        return {
+          id: `local-${item.label}`,
+          source: "local" as const,
+          mainText: item.label,
+          secondaryText: item.subtitle,
+          description: item.label,
+          lat: item.lat,
+          lng: item.lng,
+          distanceMeters: Math.round(distKm * 1000),
+        };
+      })
+      .sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity))
+      .slice(0, 6);
+  }, [value, activeBiasCoords]);
+
+  const showGoogleResults = googlePredictions.length > 0 && value.trim().length >= 3;
+  const visibleLocalFallback =
+    !showGoogleResults && (value.trim().length < 3 || isNearTucuman) ? localSuggestions : [];
 
   return (
     <div ref={containerRef} className="relative w-full">
+      {/* Contenedor oculto requerido por google.maps.places.PlacesService */}
+      <div ref={placesAttrDivRef} className="hidden" aria-hidden="true" />
+
       <div className="relative flex items-center">
         <MapPin className="h-4 w-4 text-vial-orange absolute left-3 pointer-events-none" />
         <input
           ref={inputRef}
           type="text"
+          autoComplete="off"
           placeholder={placeholder}
           value={value}
-          onFocus={() => setShowDropdown(true)}
+          onFocus={() => {
+            setShowDropdown(true);
+            if (value.trim().length >= 3 && googlePredictions.length === 0) {
+              fetchGooglePredictions(value);
+            }
+          }}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
           onBlur={() => {
-            if (value.trim().length >= 3) {
+            if (value.trim().length >= 3 && !selectedExactRef.current) {
               resolveAndEmitAddress(value);
             }
           }}
@@ -400,25 +713,42 @@ export const GoogleAddressAutocomplete: React.FC<GoogleAddressAutocompleteProps>
               : "border-slate-200 focus:border-vial-orange focus:ring-2 focus:ring-vial-orange/15"
           } ${className}`}
         />
-        {hasResolvedCoords && value.trim().length >= 3 && (
-          <span
-            title="Coordenadas ubicadas en el mapa"
-            className="absolute right-2.5 text-emerald-600 flex items-center"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-          </span>
+        {isLoadingSuggestions ? (
+          <Loader2 className="h-4 w-4 text-vial-orange animate-spin absolute right-2.5" />
+        ) : (
+          hasResolvedCoords &&
+          value.trim().length >= 3 && (
+            <span
+              title="Coordenadas ubicadas en el mapa"
+              className="absolute right-2.5 text-emerald-600 flex items-center"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+            </span>
+          )
         )}
       </div>
 
-      {/* Dropdown interactivo de ubicaciones rápidas + dirección escrita */}
+      {/* Dropdown unificado (Google Places priorizado por cercanía + respaldo local) */}
       {showDropdown && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-50 rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden max-h-60 overflow-y-auto">
+        <div className="absolute left-0 right-0 top-full mt-1 z-50 rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden max-h-64 overflow-y-auto">
+          <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2 text-[10px] font-bold text-slate-500">
+            <span className="flex items-center gap-1 truncate">
+              <LocateFixed className="h-3 w-3 text-vial-orange shrink-0" />
+              <span className="truncate">Priorizando: {effectiveBiasLabel}</span>
+            </span>
+            {showGoogleResults && (
+              <span className="uppercase tracking-wider text-[9px] text-slate-400 shrink-0">
+                Google Maps
+              </span>
+            )}
+          </div>
+
           {value.trim().length >= 3 && (
             <button
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
-                resolveAndEmitAddress(value);
+                resolveAndEmitAddress(value, true);
                 setShowDropdown(false);
               }}
               className="w-full px-3.5 py-2.5 text-left bg-orange-50/70 hover:bg-orange-100/70 border-b border-slate-100 flex items-center justify-between gap-2 transition-colors"
@@ -430,32 +760,88 @@ export const GoogleAddressAutocomplete: React.FC<GoogleAddressAutocompleteProps>
                 </span>
               </div>
               <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-vial-orange text-gray-950 shrink-0">
-                Cotizar
+                Usar
               </span>
             </button>
           )}
 
-          <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-black uppercase tracking-wider text-slate-400">
-            Puntos Frecuentes & Hoteles (Tucumán / NOA)
-          </div>
+          {showGoogleResults &&
+            googlePredictions.map((item) => {
+              const distText = formatDistanceMeters(item.distanceMeters);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    handleSelectItem(item);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-start justify-between gap-2 border-b border-slate-100 last:border-b-0 transition-colors"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <MapPin className="h-3.5 w-3.5 text-vial-orange mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-800 truncate">{item.mainText}</p>
+                      {item.secondaryText && (
+                        <p className="text-[10px] text-slate-500 truncate">{item.secondaryText}</p>
+                      )}
+                    </div>
+                  </div>
+                  {distText && (
+                    <span className="text-[10px] font-bold text-slate-400 shrink-0 mt-0.5">
+                      {distText}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
 
-          {filteredSuggestions.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                handleSelectSuggestion(item);
-              }}
-              className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-start gap-2.5 border-b border-slate-100 last:border-b-0 transition-colors"
-            >
-              <MapPin className="h-3.5 w-3.5 text-slate-400 mt-0.5 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-800 truncate">{item.label}</p>
-                <p className="text-[10px] text-slate-500 truncate">{item.subtitle}</p>
+          {visibleLocalFallback.length > 0 && (
+            <>
+              <div className="px-3 py-1 bg-slate-50/70 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                Puntos Frecuentes &amp; Hoteles (Tucumán / NOA)
               </div>
-            </button>
-          ))}
+              {visibleLocalFallback.map((item) => {
+                const distText =
+                  isNearTucuman && typeof item.distanceMeters === "number"
+                    ? formatDistanceMeters(item.distanceMeters)
+                    : "";
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      handleSelectItem(item);
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-start justify-between gap-2 border-b border-slate-100 last:border-b-0 transition-colors"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <MapPin className="h-3.5 w-3.5 text-slate-400 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-800 truncate">{item.mainText}</p>
+                        <p className="text-[10px] text-slate-500 truncate">{item.secondaryText}</p>
+                      </div>
+                    </div>
+                    {distText && (
+                      <span className="text-[10px] font-bold text-slate-400 shrink-0 mt-0.5">
+                        {distText}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {!isLoadingSuggestions &&
+            !showGoogleResults &&
+            visibleLocalFallback.length === 0 &&
+            value.trim().length >= 3 && (
+              <div className="px-3.5 py-2.5 text-[11px] text-slate-500">
+                No se encontraron sugerencias. Podés presionar &ldquo;Usar&rdquo; o Enter para geocodificar la dirección.
+              </div>
+            )}
         </div>
       )}
     </div>

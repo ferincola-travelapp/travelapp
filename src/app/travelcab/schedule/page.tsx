@@ -1,15 +1,27 @@
 ﻿'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Calendar, Clock, Car, Users, Plus, Search, Filter,
   Phone, MessageSquare, AlertTriangle, CheckCircle2, ChevronRight,
   Plane, MapPin, DollarSign, X, Check, Eye, UserCheck, RefreshCw,
-  Compass, ArrowRight, ShieldCheck, Tag
+  Compass, ArrowRight, ShieldCheck, Tag, LocateFixed
 } from 'lucide-react';
 import { collection, onSnapshot, doc, updateDoc, addDoc, Timestamp, query, orderBy } from 'firebase/firestore';
+import { useJsApiLoader } from '@react-google-maps/api';
 import { db } from '@/lib/firebase';
 import Link from 'next/link';
+import { GoogleAddressAutocomplete, resolveTucumanAddressCoords } from '@/components/travelcab/GoogleAddressAutocomplete';
+import {
+  buildBranchReferenceAddress,
+  DEFAULT_REFERENCE_COORDS,
+  GeoCoords,
+  GOOGLE_MAPS_LIBRARIES,
+  GOOGLE_MAPS_LOADER_ID,
+  isValidGeoCoords,
+} from '@/lib/geoBias';
+import { useDeviceGeoLocation } from '@/hooks/useDeviceGeoLocation';
+import { Branch } from '@/types/logistics';
 
 interface ScheduledTrip {
   id: string;
@@ -63,6 +75,17 @@ export default function TravelCabSchedulePage() {
 
   // Modal para Crear Viaje Manual Programado
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [searchBiasMode, setSearchBiasMode] = useState<'device' | 'reference'>('device');
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
+  const [geocodedBranchMap, setGeocodedBranchMap] = useState<Record<string, GeoCoords>>({});
+  const { coords: deviceGeoCoords, status: deviceGeoStatus } = useDeviceGeoLocation(true);
+  const { isLoaded: isGoogleMapsLoaded } = useJsApiLoader({
+    id: GOOGLE_MAPS_LOADER_ID,
+    googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '',
+    libraries: GOOGLE_MAPS_LIBRARIES,
+  });
+
   const [createForm, setCreateForm] = useState({
     serviceCategory: 'MU' as 'MU' | 'TRANSFER' | 'ARC',
     passengerName: '',
@@ -70,6 +93,8 @@ export default function TravelCabSchedulePage() {
     passengerEmail: '',
     origin: '',
     destination: '',
+    originCoords: null as GeoCoords | null,
+    destinationCoords: null as GeoCoords | null,
     date: new Date().toISOString().split('T')[0],
     time: '08:00',
     flightNumber: '',
@@ -118,11 +143,82 @@ export default function TravelCabSchedulePage() {
       setDrivers(driverList);
     });
 
+    // 3. Escuchar Sucursales activas para priorización opcional por sucursal
+    const unsubBranches = onSnapshot(collection(db, 'branches'), (snap) => {
+      const list = snap.docs
+        .map(d => ({ id: d.id, ...d.data() } as Branch))
+        .filter(b => b.active !== false);
+      setBranches(list);
+    }, () => {});
+
     return () => {
       unsubTrips();
       unsubDrivers();
+      unsubBranches();
     };
   }, []);
+
+  const selectedBranch = useMemo(
+    () => branches.find(b => b.id === selectedBranchId) || null,
+    [branches, selectedBranchId]
+  );
+
+  const branchQueryAddr = useMemo(
+    () => (selectedBranch ? buildBranchReferenceAddress(selectedBranch) : ''),
+    [selectedBranch]
+  );
+
+  useEffect(() => {
+    if (!branchQueryAddr || !isGoogleMapsLoaded) return;
+    if (typeof window === 'undefined' || !window.google?.maps?.Geocoder) return;
+    const cacheKey = branchQueryAddr.toLowerCase();
+    if (geocodedBranchMap[cacheKey]) return;
+
+    let cancelled = false;
+    const geocoder = new window.google.maps.Geocoder();
+    geocoder.geocode({ address: branchQueryAddr, region: 'AR' }, (results, status) => {
+      if (cancelled) return;
+      if (status === 'OK' && results && results[0]?.geometry?.location) {
+        const coords = {
+          lat: results[0].geometry.location.lat(),
+          lng: results[0].geometry.location.lng(),
+        };
+        setGeocodedBranchMap(prev => ({ ...prev, [cacheKey]: coords }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [branchQueryAddr, isGoogleMapsLoaded, geocodedBranchMap]);
+
+  const branchRefCoords = useMemo<GeoCoords>(() => {
+    if (!branchQueryAddr) return DEFAULT_REFERENCE_COORDS;
+    const cacheKey = branchQueryAddr.toLowerCase();
+    if (geocodedBranchMap[cacheKey]) return geocodedBranchMap[cacheKey];
+    const isTucuman =
+      cacheKey.includes('tucum') ||
+      cacheKey.includes('yerba buena') ||
+      cacheKey.includes('tafi') ||
+      cacheKey.includes('tafí');
+    return isTucuman ? resolveTucumanAddressCoords(branchQueryAddr) : DEFAULT_REFERENCE_COORDS;
+  }, [branchQueryAddr, geocodedBranchMap]);
+
+  const activeSearchBiasCoords = useMemo<GeoCoords>(() => {
+    if (searchBiasMode === 'device' && isValidGeoCoords(deviceGeoCoords)) {
+      return deviceGeoCoords;
+    }
+    return branchRefCoords || DEFAULT_REFERENCE_COORDS;
+  }, [searchBiasMode, deviceGeoCoords, branchRefCoords]);
+
+  const activeSearchBiasLabel = useMemo(() => {
+    const refLabel = selectedBranch?.name || 'San Miguel de Tucumán';
+    if (searchBiasMode === 'device') {
+      if (isValidGeoCoords(deviceGeoCoords)) return 'Mi ubicación';
+      if (deviceGeoStatus === 'loading') return 'Detectando GPS...';
+      return `${refLabel} (respaldo sin GPS)`;
+    }
+    return refLabel;
+  }, [searchBiasMode, deviceGeoCoords, deviceGeoStatus, selectedBranch]);
 
   // Formatear Fecha y Hora
   const formatTripDateTime = (trip: ScheduledTrip) => {
@@ -210,6 +306,8 @@ export default function TravelCabSchedulePage() {
         passengerEmail: createForm.passengerEmail,
         origin: createForm.origin,
         destination: createForm.destination,
+        ...(createForm.originCoords ? { originCoords: createForm.originCoords } : {}),
+        ...(createForm.destinationCoords ? { destinationCoords: createForm.destinationCoords } : {}),
         scheduledDate: createForm.date,
         scheduledTime: createForm.time,
         scheduledDateTime: new Date(scheduledDateTimeStr),
@@ -243,6 +341,8 @@ export default function TravelCabSchedulePage() {
         passengerEmail: '',
         origin: '',
         destination: '',
+        originCoords: null,
+        destinationCoords: null,
         date: new Date().toISOString().split('T')[0],
         time: '08:00',
         flightNumber: '',
@@ -819,27 +919,73 @@ export default function TravelCabSchedulePage() {
               </div>
 
               {/* Origen y Destino */}
-              <div className="space-y-2">
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                    <LocateFixed className="h-3 w-3 text-vial-orange" />
+                    Priorizar búsqueda:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="inline-flex rounded-lg bg-slate-100 p-0.5 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setSearchBiasMode('device')}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                          searchBiasMode === 'device'
+                            ? 'bg-white text-[#0a2a5b] shadow-xs'
+                            : 'text-slate-500 hover:text-slate-700'
+                        }`}
+                      >
+                        📍 Mi ubicación
+                        {searchBiasMode === 'device' && deviceGeoStatus === 'unavailable' && ' (s/GPS)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSearchBiasMode('reference')}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                          searchBiasMode === 'reference'
+                            ? 'bg-white text-[#0a2a5b] shadow-xs'
+                            : 'text-slate-500 hover:text-slate-700'
+                        }`}
+                      >
+                        🏢 Sucursal / Base
+                      </button>
+                    </div>
+                    {searchBiasMode === 'reference' && branches.length > 0 && (
+                      <select
+                        value={selectedBranchId}
+                        onChange={(e) => setSelectedBranchId(e.target.value)}
+                        className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-[10px] font-bold text-[#0a2a5b] focus:outline-none focus:border-amber-500"
+                      >
+                        <option value="all">Base Tucumán</option>
+                        {branches.map(b => (
+                          <option key={b.id} value={b.id}>{b.name}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
+
                 <div>
                   <label className="text-xs font-bold text-slate-600 mb-1 block">Origen (Dirección exacta):</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Ej. Hotel Hilton Garden Inn, Tucumán"
+                  <GoogleAddressAutocomplete
                     value={createForm.origin}
-                    onChange={(e) => setCreateForm({ ...createForm, origin: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-[#0a2a5b] focus:outline-none focus:border-amber-500"
+                    onChange={(val) => setCreateForm(prev => ({ ...prev, origin: val, originCoords: null }))}
+                    onSelect={(addr, coords) => setCreateForm(prev => ({ ...prev, origin: addr, originCoords: coords }))}
+                    placeholder="Ej. Hotel Hilton Garden Inn, Tucumán"
+                    biasCoords={activeSearchBiasCoords}
+                    biasLabel={activeSearchBiasLabel}
                   />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-600 mb-1 block">Destino:</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Ej. Aeropuerto Internacional Benjamín Matienzo (TUC)"
+                  <GoogleAddressAutocomplete
                     value={createForm.destination}
-                    onChange={(e) => setCreateForm({ ...createForm, destination: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-[#0a2a5b] focus:outline-none focus:border-amber-500"
+                    onChange={(val) => setCreateForm(prev => ({ ...prev, destination: val, destinationCoords: null }))}
+                    onSelect={(addr, coords) => setCreateForm(prev => ({ ...prev, destination: addr, destinationCoords: coords }))}
+                    placeholder="Ej. Aeropuerto Internacional Benjamín Matienzo (TUC)"
+                    biasCoords={activeSearchBiasCoords}
+                    biasLabel={activeSearchBiasLabel}
                   />
                 </div>
               </div>
