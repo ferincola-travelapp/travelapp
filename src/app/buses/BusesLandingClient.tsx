@@ -44,7 +44,7 @@ import {
 export type BrandVariant = "ecosistema" | "experience" | "lunaviajera";
 
 export const CDP_IFRAME_URL =
-  "https://ecommerce.centraldepasajes.com.ar/agenciaframe.aspx?Token=vRHEzGOK7U1J9jMzlp9Erv4izja%2bN5UJ4ttcpTvXwcc%3d&age=cag";
+  "https://ecommerce.centraldepasajes.com.ar/agenciaframe.aspx?Token=vRHEzGOK7U0toaRGxQzXT6S3NtKxrsNKoiRUQC%2bXFqE%3d&age=cag";
 
 interface SlideItem {
   id: string;
@@ -569,10 +569,10 @@ export default function BusesLandingClient({ initialCms }: { initialCms?: any })
             </div>
           </div>
 
-          {/* GRILLA PRINCIPAL: IZQUIERDA SLIDER PERSONALIZADO (8 COLS) | DERECHA IFRAME CDP (4 COLS) */}
+          {/* GRILLA PRINCIPAL: IZQUIERDA SLIDER PERSONALIZADO | DERECHA IFRAME CDP */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
             {/* COLUMNA IZQUIERDA: SLIDER DINÁMICO CON IMAGEN LIMPIA + TEXTO FLOTANTE */}
-            <div className="lg:col-span-8 flex flex-col justify-between rounded-sm overflow-hidden relative min-h-[494px] shadow-xl border border-white/20 group">
+            <div className="lg:col-span-7 xl:col-span-8 flex flex-col justify-between rounded-sm overflow-hidden relative min-h-[494px] shadow-xl border border-white/20 group">
               {/* Imagen pura y limpia del slide activo */}
               <div
                 className="absolute inset-0 bg-cover bg-center transition-all duration-700"
@@ -678,10 +678,10 @@ export default function BusesLandingClient({ initialCms }: { initialCms?: any })
               </div>
             </div>
 
-            {/* COLUMNA DERECHA: CÁPSULA OFICIAL PARA EL IFRAME DE 230x494px */}
-            <div className="lg:col-span-4 flex flex-col items-center justify-center">
+            {/* COLUMNA DERECHA: CÁPSULA OFICIAL PARA EL IFRAME (ANCHO MÍNIMO >= 300px PARA EVITAR RECORTE DEL CALENDARIO) */}
+            <div className="lg:col-span-5 xl:col-span-4 flex flex-col items-center justify-center">
               <div
-                className={`w-full h-full rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col items-center justify-between border ${
+                className={`w-full h-full rounded-3xl p-3 sm:p-5 shadow-2xl flex flex-col items-center justify-between border ${
                   isLuna
                     ? "bg-[#0A2E20] border-[#DFB15B]/40 text-[#F5F2EB]"
                     : "bg-white border-slate-200/80 text-slate-900"
@@ -714,15 +714,15 @@ export default function BusesLandingClient({ initialCms }: { initialCms?: any })
                   </p>
                 </div>
 
-                {/* CONTENEDOR EXACTO DEL IFRAME DE CENTRAL DE PASAJES (230x494) */}
-                <div className="bg-white rounded-2xl p-2 shadow-inner border border-slate-200 flex items-center justify-center">
+                {/* CONTENEDOR DEL IFRAME DE CENTRAL DE PASAJES (304-340px x 620px para que el calendario de jQuery UI de ~272px y "Ida y vuelta" no queden recortados) */}
+                <div className="w-full max-w-[340px] bg-[#f5f5f5] rounded-2xl shadow-inner border border-slate-200 overflow-hidden">
                   <iframe
                     src={CDP_IFRAME_URL}
                     style={{
                       border: "none",
-                      width: "230px",
-                      height: "494px",
-                      overflow: "hidden",
+                      width: "100%",
+                      height: "620px",
+                      display: "block",
                     }}
                     title="Buscador Oficial Central de Pasajes - TravelApp"
                     loading="lazy"

@@ -4558,41 +4558,45 @@ export default function HomeScreen() {
                   </TouchableOpacity>
                 </View>
 
-                {/* Contenedor del Buscador Oficial de Central de Pasajes (230x494 centrado) */}
+                {/* Contenedor del Buscador Oficial de Central de Pasajes (ancho >= 306px x 620px para que el calendario de ~272px y "Ida y vuelta" entren completos) */}
                 <View
                   style={{
                     backgroundColor: Colors.white,
                     borderRadius: 20,
-                    padding: 16,
+                    paddingHorizontal: 6,
+                    paddingVertical: 14,
                     marginBottom: 16,
                     alignItems: 'center',
                     borderWidth: 1,
                     borderColor: '#E2E8F0',
                   }}
                 >
-                  <Text style={{ color: Colors.primary, fontSize: 15, fontFamily: Fonts.bold, marginBottom: 4 }}>
+                  <Text style={{ color: Colors.primary, fontSize: 15, fontFamily: Fonts.bold, marginBottom: 4, textAlign: 'center', paddingHorizontal: 10 }}>
                     Buscador Oficial Central de Pasajes
                   </Text>
-                  <Text style={{ color: Colors.textSecondary, fontSize: 12, fontFamily: Fonts.regular, marginBottom: 12, textAlign: 'center' }}>
+                  <Text style={{ color: Colors.textSecondary, fontSize: 12, fontFamily: Fonts.regular, marginBottom: 12, textAlign: 'center', paddingHorizontal: 10 }}>
                     Seleccioná origen, destino y fecha de viaje
                   </Text>
 
-                  <View style={{ width: 246, height: 506, borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' }}>
+                  <View style={{ width: '100%', maxWidth: 340, height: 620, borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: '#CBD5E1', backgroundColor: '#F5F5F5' }}>
                     {Platform.OS === 'web' ? (
                       React.createElement('iframe', {
-                        src: 'https://ecommerce.centraldepasajes.com.ar/agenciaframe.aspx?Token=vRHEzGOK7U1J9jMzlp9Erv4izja%2bN5UJ4ttcpTvXwcc%3d&age=cag',
-                        style: { border: 'none', width: '230px', height: '494px', overflow: 'hidden' },
+                        src: 'https://ecommerce.centraldepasajes.com.ar/agenciaframe.aspx?Token=vRHEzGOK7U0toaRGxQzXT6S3NtKxrsNKoiRUQC%2bXFqE%3d&age=cag',
+                        style: { border: 'none', width: '100%', height: '620px', display: 'block' },
                         title: 'Central de Pasajes TravelApp',
                       })
                     ) : (
                       <WebView
                         source={{
-                          uri: 'https://ecommerce.centraldepasajes.com.ar/agenciaframe.aspx?Token=vRHEzGOK7U1J9jMzlp9Erv4izja%2bN5UJ4ttcpTvXwcc%3d&age=cag',
+                          uri: 'https://ecommerce.centraldepasajes.com.ar/agenciaframe.aspx?Token=vRHEzGOK7U0toaRGxQzXT6S3NtKxrsNKoiRUQC%2bXFqE%3d&age=cag',
                         }}
-                        style={{ width: 230, height: 494 }}
+                        style={{ width: '100%', height: 620, backgroundColor: '#F5F5F5' }}
                         originWhitelist={['*']}
                         javaScriptEnabled={true}
                         domStorageEnabled={true}
+                        nestedScrollEnabled={true}
+                        showsVerticalScrollIndicator={true}
+                        textZoom={100}
                       />
                     )}
                   </View>
